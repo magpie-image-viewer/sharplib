@@ -370,14 +370,21 @@ static inline void row16_stats(const float *a, const float *b, float &s1, float 
     }
 }
 
-/* sums of (a - b) and (a - b)^2 over rows [ya, yb) of a 16-wide column strip (row stride W) */
+/* sums of (a - b) and (a - b)^2 over rows [ya, yb) of a 16-wide column strip (row stride W);
+ * vector accumulators, one horizontal sum per strip */
 static inline void strip_diff_stats(const float *a, const float *b, int W, int ya, int yb, double &s1, double &s2)
 {
+    VF acc1 = VF::zero(), acc2 = VF::zero();
     for (int yy = ya; yy < yb; yy++) {
-        float u, v;
-        row16_stats(a + (size_t)yy * W, b + (size_t)yy * W, u, v);
-        s1 += u; s2 += v;
+        const float *pa = a + (size_t)yy * W, *pb = b + (size_t)yy * W;
+        for (int i = 0; i < 16; i += N) {
+            VF d = VF::load(pa + i) - VF::load(pb + i);
+            acc1 = acc1 + d;
+            acc2 = acc2 + d * d;
+        }
     }
+    s1 += hsum(acc1);
+    s2 += hsum(acc2);
 }
 
 /* ------------------------------------------------------------------ the measurement */
@@ -414,11 +421,14 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     /* --- half-res image, local ranges, blurs, noise ----------------------------------------- */
     bin2(Y, W, w, h, Yb);
     local_range_half(Yb, w, h, P.range_kb, RG, HA, HT);
+    sw_.mark(6);
     gblur(Yb, Ybs, HT, pad, w, h, P.gs_half);          /* Ybs = G_0.75(Yb): the binned image with the grain suppressed */
     local_range_half(Ybs, w, h, P.range_kb, RGs, HA, HT);   /* RGs: local range that noise does not inflate */
+    sw_.mark(7);
     gblur(Y, B1, T, pad, W, H, P.g1);                  /* B1 = G_1(Y) */
     gblur(Y, B2, T, pad, W, H, P.g05);                 /* B2 = G_0.5(Y) */
     gblur(Y, B3, T, pad, W, H, P.g2);                  /* B3 = G_2(Y) */
+    sw_.mark(8);
     {
         int nb_y = H / 16, nb_x = W / 16;
         std::vector<float> rb, hb, bmean;
@@ -511,63 +521,116 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
      *   value:     sqrt(mean((|grad Y|^2 - expected noise energy) / range^2)) over the selection,
      *              with the range taken on the pre-smoothed binned image (RGs). */
     {
-        std::vector<float> tv, tvn, ratios;
-        std::vector<std::pair<float, float>> cand;     /* (|grad|, |grad| / range) of the candidate pixels */
-        std::vector<std::pair<float, uint32_t>> ncand; /* (G1 |grad|^2, full-res index) of the es_n candidates */
+        std::vector<float> tv, tvn;
         const float n_gy = std::isfinite(Nop[NOP_GY]) ? Nop[NOP_GY] : 0.0f;
+        /* Per tile, one fused pass collects the gated (key, value) pairs of both measures:
+         *   legacy: key |grad Y| (MG) where HA >= coh and RG >= floor; value |grad Y| / RG
+         *   es_n:   key |grad G1|^2 where HCO >= coh and RGs >= floor; value (|grad Y|^2 - expected
+         *           noise energy at the pixel's grey) / max(RGs, 1)^2
+         * The gates, ranges and the per-pixel noise terms live on the half grid (each sample covers
+         * 2 x 2 pixels), so the pass reads only MG, B1 and the half-res maps; nothing full-res is written. */
+        float *S2h = HB, *IRh = HC;                    /* free after the coarse coherence */
+        for (size_t i = 0; i < nh; i++) {
+            S2h[i] = n_gy * nlf2_at(Yb[i]);
+            float r = std::max(RGs[i], 1.0f);
+            IRh[i] = 1.0f / (r * r);
+        }
+        const size_t tcap = (size_t)P.tile * P.tile + 2 * N;
+        std::vector<float> lk(tcap), lv(tcap), nk(tcap), nv(tcap), tmp(tcap), sel;
+        auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl, size_t &cn) {
+            const size_t hi = hr + (size_t)std::min(xx >> 1, w - 1), fi = (size_t)yy * W + xx;
+            const float m = MG[fi];
+            float g1x = 0.0f, g1y = 0.0f;
+            if (xx >= 1 && xx < W - 1) g1x = 0.5f * (B1[fi + 1] - B1[fi - 1]);
+            if (yy >= 1 && yy < H - 1) g1y = 0.5f * (B1[fi + W] - B1[fi - W]);
+            if (HA[hi] >= P.coh && RG[hi] >= P.floor) { lk[cl] = m; lv[cl] = m / RG[hi]; cl++; }
+            if (HCO[hi] >= P.coh && RGs[hi] >= P.floor) {
+                nk[cn] = g1x * g1x + g1y * g1y;
+                nv[cn] = (m * m - S2h[hi]) * IRh[hi];
+                cn++;
+            }
+        };
+        auto collect = [&](int tx, int tf, int ty, int te, size_t &cl, size_t &cn) {
+            cl = cn = 0;
+            const VF vcoh = VF::set1(P.coh), vfl = VF::set1(P.floor), vh = VF::set1(0.5f);
+            for (int yy = ty; yy < te; yy++) {
+                const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w, fr = (size_t)yy * W;
+                int xx = tx;
+                if (N > 1 && yy >= 1 && yy < H - 1) {
+                    if (xx & 1) collect_px(yy, xx++, hr, cl, cn);
+                    const int xe = std::min({tf, W - 1, 2 * w});
+                    const float *mg = MG + fr, *b = B1 + fr;
+                    for (; xx + N <= xe && xx >= 1; xx += N) {
+                        const int xh = xx >> 1;
+                        const VF m = VF::load(mg + xx), rg = dup_half(RG + hr + xh), rs = dup_half(RGs + hr + xh);
+                        const VF gx = vh * (VF::load(b + xx + 1) - VF::load(b + xx - 1));
+                        const VF gy = vh * (VF::load(b + xx + W) - VF::load(b + xx - W));
+                        const VM gl = mand(cmp_ge(dup_half(HA + hr + xh), vcoh), cmp_ge(rg, vfl));
+                        const VM gn = mand(cmp_ge(dup_half(HCO + hr + xh), vcoh), cmp_ge(rs, vfl));
+                        cl += (size_t)compress2(lk.data() + cl, lv.data() + cl, gl, m, m / rg);
+                        cn += (size_t)compress2(nk.data() + cn, nv.data() + cn, gn, gx * gx + gy * gy,
+                                                (m * m - dup_half(S2h + hr + xh)) * dup_half(IRh + hr + xh));
+                    }
+                }
+                for (; xx < tf; xx++) collect_px(yy, xx, hr, cl, cn);
+            }
+        };
+        /* the values of the top (c - k) keys, k = 0.9 (c - 1). The k-th smallest key is found with a
+         * linear histogram (keys >= 0, 2048 bins up to the tile maximum) and a partial sort of only the
+         * keys in the bin that holds rank k; same threshold as a full nth_element, a fraction of the cost. */
+        const int NBIN = 2048;
+        std::vector<uint32_t> hist(NBIN);
+        std::vector<uint16_t> bin(tcap);
+        auto top_values = [&](const float *dk, const float *dv, size_t c, std::vector<float> &out) {
+            const size_t k = (size_t)(0.9 * (double)(c - 1));
+            float mx = 0.0f;
+            for (size_t i = 0; i < c; i++) mx = std::max(mx, dk[i]);
+            const float sc = mx > 0.0f ? (float)(NBIN - 1) / mx : 0.0f;
+            std::fill(hist.begin(), hist.end(), 0u);
+            for (size_t i = 0; i < c; i++) {
+                const int bi = std::min((int)(dk[i] * sc), NBIN - 1);
+                bin[i] = (uint16_t)bi;
+                hist[bi]++;
+            }
+            size_t cum = 0;
+            int bk = 0;
+            for (; bk < NBIN - 1 && cum + hist[bk] <= k; bk++) cum += hist[bk];
+            size_t nt = 0;
+            for (size_t i = 0; i < c; i++)
+                if (bin[i] == bk) tmp[nt++] = dk[i];
+            std::nth_element(tmp.begin(), tmp.begin() + (ptrdiff_t)(k - cum), tmp.begin() + (ptrdiff_t)nt);
+            const float thr = tmp[k - cum];
+            const size_t need = c - k;
+            out.clear();
+            for (size_t i = 0; i < c; i++)
+                if (bin[i] >= bk && dk[i] > thr) out.push_back(dv[i]);
+            for (size_t i = 0; i < c && out.size() < need; i++)
+                if (dk[i] == thr) out.push_back(dv[i]);
+        };
         int tiles_total = 0;
         f.edge_px = 0;
         for (int ty = y0; ty < std::max(y0 + 1, y1 - P.tile / 2); ty += P.tile)
             for (int tx = x0; tx < std::max(x0 + 1, x1 - P.tile / 2); tx += P.tile) {
                 tiles_total++;
                 int te = std::min(ty + P.tile, y1), tf = std::min(tx + P.tile, x1);
-                cand.clear();
-                ncand.clear();
-                for (int yy = ty; yy < te; yy++) {
-                    const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w;
-                    const float *co = HA + hr, *rg = RG + hr, *mg = MG + (size_t)yy * W;
-                    const float *cc = HCO + hr, *rs = RGs + hr;
-                    const float *b1 = B1 + (size_t)yy * W, *b1u = B1 + (size_t)std::max(yy - 1, 0) * W, *b1d = B1 + (size_t)std::min(yy + 1, H - 1) * W;
-                    for (int xx = tx; xx < tf; xx++) {
-                        int xh = std::min(xx >> 1, w - 1);
-                        if (co[xh] >= P.coh && rg[xh] >= P.floor)
-                            cand.emplace_back(mg[xx], mg[xx] / rg[xh]);
-                        if (cc[xh] >= P.coh && rs[xh] >= P.floor) {
-                            float gx = b1[std::min(xx + 1, W - 1)] - b1[std::max(xx - 1, 0)], gy = b1d[xx] - b1u[xx];
-                            ncand.emplace_back(gx * gx + gy * gy, (uint32_t)((size_t)yy * W + xx));
-                        }
-                    }
-                }
-                if ((int)ncand.size() >= P.min_cand) {
-                    size_t k = (size_t)(0.9 * (double)(ncand.size() - 1));
-                    std::nth_element(ncand.begin(), ncand.begin() + (ptrdiff_t)k, ncand.end(),
-                                     [](const std::pair<float, uint32_t> &a, const std::pair<float, uint32_t> &b) { return a.first < b.first; });
-                    if ((int)(ncand.size() - k) >= P.min_edge_px) {
+                size_t nl, nn;
+                collect(tx, tf, ty, te, nl, nn);
+                if ((int)nn >= P.min_cand) {
+                    top_values(nk.data(), nv.data(), nn, sel);
+                    if ((int)sel.size() >= P.min_edge_px) {
                         double acc = 0.0;
-                        for (size_t j = k; j < ncand.size(); j++) {
-                            uint32_t fi = ncand[j].second;
-                            int yy = (int)(fi / (uint32_t)W), xx = (int)(fi % (uint32_t)W);
-                            size_t hi = (size_t)std::min(yy >> 1, h - 1) * w + std::min(xx >> 1, w - 1);
-                            float g2 = GX[fi] * GX[fi] + GY[fi] * GY[fi] - n_gy * nlf2_at(Yb[hi]);
-                            float rg = std::max(RGs[hi], 1.0f);
-                            acc += g2 / (rg * rg);
-                        }
-                        tvn.push_back((float)std::sqrt(std::max(acc / (double)(ncand.size() - k), 0.0)));
+                        for (float v : sel) acc += v;
+                        tvn.push_back((float)std::sqrt(std::max(acc / (double)sel.size(), 0.0)));
                     }
                 }
-                if ((int)cand.size() < P.min_cand)
+                if ((int)nl < P.min_cand)
                     continue;
                 /* the strongest 10 % gradients: everything from the 90th-percentile position up */
-                size_t k = (size_t)(0.9 * (double)(cand.size() - 1));
-                std::nth_element(cand.begin(), cand.begin() + (ptrdiff_t)k, cand.end(),
-                                 [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
-                ratios.clear();
-                for (size_t i = k; i < cand.size(); i++)
-                    ratios.push_back(cand[i].second);
-                if ((int)ratios.size() < P.min_edge_px)
+                top_values(lk.data(), lv.data(), nl, sel);
+                if ((int)sel.size() < P.min_edge_px)
                     continue;
-                f.edge_px += (int)ratios.size();
-                tv.push_back(quantile_sorted(ratios, 0.5));
+                f.edge_px += (int)sel.size();
+                tv.push_back(quantile_sorted(sel, 0.5));
             }
         f.tiles = (int)tv.size();
         f.tiles_total = tiles_total;

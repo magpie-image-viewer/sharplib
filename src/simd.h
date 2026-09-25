@@ -3,10 +3,11 @@
  * Each ISA translation unit (kernels_scalar.cpp, kernels_avx2.cpp, kernels_avx512.cpp) defines
  * SHARP_ISA_LEVEL before including this header, and the header selects a vector type of width
  * VF::N: 1 (scalar), 8 (AVX2) or 16 (AVX-512). The kernels are written once against this type
- * (kernels_impl.inl), so every path performs the same per-lane operations in the same order: no
- * fused multiply-add is ever emitted (mul and add are separate intrinsics; the scalar build uses
- * -ffp-contract=off / MSVC /fp:precise), so element-wise results are bit-identical across paths.
- * Only horizontal reductions (sums over many pixels) differ in summation order.
+ * (kernels_impl.inl), so every path performs the same per-lane operations in the same order. The
+ * paths are not required to be bit-identical: horizontal reductions differ in summation order, and
+ * the AVX-512 unit may be built with FMA contraction (SHARP_AVX512_OPTS); the tests check agreement
+ * within a tolerance. SHARP_AVX512_YMM=1 builds the AVX-512 unit with the 256-bit type (AVX-512VL
+ * compress), for measuring 512- against 256-bit vectors on double-pumped cores (Zen 4 / Zen 5 mobile).
  */
 #pragma once
 #include <cmath>
@@ -65,6 +66,20 @@ static inline float hsum(VF a) { return _mm512_reduce_add_ps(a.v); }
 static inline float hmax(VF a) { return _mm512_reduce_max_ps(a.v); }
 static inline void mask_store(float *p, VM m, VF a) { _mm512_mask_storeu_ps(p, m, a.v); }
 static inline int popcnt32(uint32_t x) { return _mm_popcnt_u32(x); }
+/* lanes p[0], p[0], p[1], p[1], ..., p[7], p[7] (reads 8 floats) */
+static inline VF dup_half(const float *p)
+{
+    const __m512i ix = _mm512_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7);
+    return VF(_mm512_permutexvar_ps(ix, _mm512_castps256_ps512(_mm256_loadu_ps(p))));
+}
+static inline VM lanes_lt(int m) { return (VM)((1u << m) - 1u); }
+/* append the lanes of k and v selected by m to dk / dv (each may receive N values); returns the count */
+static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
+{
+    _mm512_storeu_ps(dk, _mm512_maskz_compress_ps(m, k.v));
+    _mm512_storeu_ps(dv, _mm512_maskz_compress_ps(m, v.v));
+    return _mm_popcnt_u32((uint32_t)m);
+}
 
 #elif SHARP_ISA_LEVEL == 1
 /* ---------------------------------------------------------------- AVX2 (no FMA used) */
@@ -125,6 +140,32 @@ static inline float hmax(VF a) {
 }
 static inline void mask_store(float *p, VM m, VF a) { _mm256_maskstore_ps(p, _mm256_castps_si256(m), a.v); }
 static inline int popcnt32(uint32_t x) { return _mm_popcnt_u32(x); }
+/* lanes p[0], p[0], p[1], p[1], p[2], p[2], p[3], p[3] (reads 4 floats) */
+static inline VF dup_half(const float *p)
+{
+    return VF(_mm256_permutevar8x32_ps(_mm256_castps128_ps256(_mm_loadu_ps(p)), _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)));
+}
+static inline VM lanes_lt(int m) { return _mm256_castsi256_ps(VF::nmask(m)); }
+static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
+{
+#if defined(__AVX512VL__)
+    const __mmask8 b = (__mmask8)_mm256_movemask_ps(m);
+    _mm256_storeu_ps(dk, _mm256_maskz_compress_ps(b, k.v));
+    _mm256_storeu_ps(dv, _mm256_maskz_compress_ps(b, v.v));
+    return _mm_popcnt_u32(b);
+#endif
+    alignas(32) float tk[8], tv[8];
+    _mm256_store_ps(tk, k.v);
+    _mm256_store_ps(tv, v.v);
+    uint32_t bits = (uint32_t)_mm256_movemask_ps(m);
+    int c = 0;
+    while (bits) {
+        int b = __builtin_ctz(bits);
+        bits &= bits - 1u;
+        dk[c] = tk[b]; dv[c] = tv[b]; c++;
+    }
+    return c;
+}
 
 #else
 /* ---------------------------------------------------------------- portable scalar */
@@ -163,6 +204,13 @@ static inline float hsum(VF a) { return a.v; }
 static inline float hmax(VF a) { return a.v; }
 static inline void mask_store(float *p, VM m, VF a) { if (m) *p = a.v; }
 static inline int popcnt32(uint32_t x) { int c = 0; while (x) { c += (int)(x & 1u); x >>= 1; } return c; }
+static inline VF dup_half(const float *p) { return VF(*p); }   /* unused with N == 1 */
+static inline VM lanes_lt(int m) { return m > 0; }
+static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
+{
+    dk[0] = k.v; dv[0] = v.v;
+    return m ? 1 : 0;
+}
 #endif
 
 } // namespace sharp
