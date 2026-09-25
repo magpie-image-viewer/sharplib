@@ -84,6 +84,11 @@ typedef struct sharp_features {
     int   tiles_n;        /* tiles that qualified for es_n */
     float hf_n, hp_n;     /* natural log of the band-pass (G0.5 - G1) / high-pass (Y - G1) energy over the box
                              minus the grain's energy in that band, floored at 0.05 grey levels^2 */
+    float es_c50, es_c75; /* noise-corrected coherent-edge steepness per 160 px tile: gate on the coherence of
+                             the pixel-gradient structure tensor with 0.8 of the expected grain energy removed
+                             from its trace (>= 0.7) and the pre-smoothed local range (>= 40); selection and
+                             value as es_n (A's es_c, hiso-a) */
+    int   tiles_c;        /* tiles that qualified for es_c */
 } sharp_features;
 
 /* Logistic decision model, p = sigmoid(b0 + b_es * ES + b_hf * HF + b_hp * HP + b_ob * ob_q25
@@ -131,6 +136,9 @@ SHARP_API const char *sharp_band_name(int band);
  * analysed is the box plus a 32 px margin. iso: the frame's ISO for the decision (<= 0 = none). */
 SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
                                const int box[4], float iso, sharp_features *out);
+/* same, from a float grey image (grey levels 0-255 scale); stride in floats */
+SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
+                                const int box[4], float iso, sharp_features *out);
 
 /* The same on a JPEG in memory: only the needed crop is decoded (libjpeg-turbo 3, grey plane).
  * Returns SHARP_E_JPEG if the library was built without turbojpeg. */

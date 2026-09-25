@@ -61,6 +61,7 @@ struct Params {
      * mid-tones), measured on the flat blocks of R5 II ISO 6400 - 12800 frames */
     float nlf2[256];
     GKernel gs_half;                 /* half res: pre-smoothing of the binned image for the local range */
+    float coh_nc = 0.8f;             /* es_c: share of the expected grain energy removed from the structure tensor */
     float hf_n_floor = 0.05f;        /* floor of the noise-subtracted band energies (hf_n, hp_n), grey levels^2 */
     Params()
     {

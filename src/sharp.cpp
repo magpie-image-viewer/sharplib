@@ -251,6 +251,7 @@ static void init_features(sharp_features *f)
     f->version = SHARP_VERSION;
     f->noise_sigma = f->es_q50 = f->es_q75 = f->es_max = NAN;
     f->hf_snr = f->hp_snr = f->band_energy = f->hp_energy = NAN;
+    f->noise_ref = f->es_n50 = f->es_n75 = f->hf_n = f->hp_n = f->es_c50 = f->es_c75 = NAN;
     f->ob_med = f->ob_q25 = f->ob_q75 = NAN;
     f->p_sharp = NAN;
     f->band = SHARP_BAND_NODATA;
@@ -475,6 +476,30 @@ SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdif
     int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
     memcpy(out->box, b, sizeof(int) * 4);
     return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out);
+}
+
+SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
+                                const int box[4], float iso, sharp_features *out)
+{
+    if (!img || !box || !out || width <= 0 || height <= 0) return SHARP_E_ARG;
+    init_features(out);
+    int b[4], R[4];
+    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+    memcpy(out->box, b, sizeof(int) * 4);
+    auto t0 = std::chrono::steady_clock::now();
+    const KernelTable *kt = table_for(current_isa());
+    TLS &t = tls();
+    const int W = R[2] - R[0], H = R[3] - R[1];
+    size_t n = (size_t)W * H;
+    if (t.Y.size() < n) t.Y.resize(n);
+    for (int y = 0; y < H; y++)
+        memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
+    out->crop_w = W; out->crop_h = H;
+    kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    classify(out, iso, model());
+    out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return SHARP_OK;
 }
 
 SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *height)

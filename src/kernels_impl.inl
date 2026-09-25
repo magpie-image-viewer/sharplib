@@ -225,6 +225,24 @@ static void bin2(const float *y, int W, int w, int h, float *b)
     }
 }
 
+/* noise-corrected coherence into out: sqrt((a-b)^2 + 4c^2) / (a + b - k nl), 0 where the corrected trace
+ * is not positive (only compared against the gate threshold, so not clamped) */
+static void coherence_nc(const float *a, const float *b, const float *c, const float *nl, size_t n, float k, float *out)
+{
+    const VF four = VF::set1(4.0f), vk = VF::set1(k), tiny = VF::set1(1e-6f);
+    size_t i = 0;
+    for (; i + N <= n; i += N) {
+        VF va = VF::load(a + i), vb = VF::load(b + i), vc = VF::load(c + i);
+        VF d = va - vb, tr = va + vb - vk * VF::load(nl + i);
+        VF co = vsqrt(d * d + four * (vc * vc)) / vmax(tr, tiny);
+        blend(cmp_gt(tr, tiny), VF::zero(), co).store(out + i);
+    }
+    for (; i < n; i++) {
+        float d = a[i] - b[i], tr = a[i] + b[i] - k * nl[i];
+        out[i] = tr > 1e-6f ? std::sqrt(d * d + 4.0f * c[i] * c[i]) / tr : 0.0f;
+    }
+}
+
 /* coherence = sqrt((a-b)^2 + 4c^2) / (a + b + eps) of a blurred structure tensor; written over a */
 static void coherence(float *a, const float *b, const float *c, size_t n, float eps)
 {
@@ -414,6 +432,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     float *Yb = ws.buf(7, nh), *RG = ws.buf(8, nh), *HA = ws.buf(9, nh), *HB = ws.buf(10, nh), *HC = ws.buf(11, nh);
     float *HT = ws.buf(12, nh + (size_t)(w + 32) * (h + 32)), *HCX = ws.buf(13, nh), *HCY = ws.buf(14, nh), *HP = ws.buf(15, nh);
     float *HCO = ws.buf(16, nh), *Ybs = ws.buf(18, nh), *RGs = ws.buf(19, nh);
+    float *HN = ws.buf(20, nh), *NLh = ws.buf(21, nh);
     float Nop[NOP_COUNT];
     for (int i = 0; i < NOP_COUNT; i++) Nop[i] = NAN;
     auto nlf2_at = [&](float grey) { return P.nlf2[clampi((int)(grey + 0.5f), 0, 255)]; };
@@ -424,6 +443,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     sw_.mark(6);
     gblur(Yb, Ybs, HT, pad, w, h, P.gs_half);          /* Ybs = G_0.75(Yb): the binned image with the grain suppressed */
     local_range_half(Ybs, w, h, P.range_kb, RGs, HA, HT);   /* RGs: local range that noise does not inflate */
+    for (size_t i = 0; i < nh; i++) NLh[i] = nlf2_at(Yb[i]);   /* relative grain variance at each half-res pixel */
     sw_.mark(7);
     gblur(Y, B1, T, pad, W, H, P.g1);                  /* B1 = G_1(Y) */
     gblur(Y, B2, T, pad, W, H, P.g05);                 /* B2 = G_0.5(Y) */
@@ -498,6 +518,10 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     gblur(HA, HA, HT, pad, w, h, P.gt_half);
     gblur(HB, HB, HT, pad, w, h, P.gt_half);
     gblur(HC, HC, HT, pad, w, h, P.gt_half);
+    /* es_c gate: the grain adds E|n_g|^2 / 2 to each diagonal element per pixel (isotropic), 4 pixels
+     * per binned cell, so trace - 2 * coh_nc * 2 N(grey) is the structure's trace; (a - b) and c are
+     * unchanged in expectation. coh_nc = 0.8 (chosen label-free: it zeroes es_c's bias on the ladder) */
+    coherence_nc(HA, HB, HC, NLh, nh, 4.0f * P.coh_nc * (std::isfinite(Nop[NOP_GY]) ? Nop[NOP_GY] : 0.0f), HN);
     coherence(HA, HB, HC, nh, 1e-6f);                  /* HA = coherence (half) */
     sw_.mark(1);
 
@@ -521,12 +545,13 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
      *   value:     sqrt(mean((|grad Y|^2 - expected noise energy) / range^2)) over the selection,
      *              with the range taken on the pre-smoothed binned image (RGs). */
     {
-        std::vector<float> tv, tvn;
+        std::vector<float> tv, tvn, tvc;
         const float n_gy = std::isfinite(Nop[NOP_GY]) ? Nop[NOP_GY] : 0.0f;
-        /* Per tile, one fused pass collects the gated (key, value) pairs of both measures:
+        /* Per tile, one fused pass collects the gated (key, value) pairs of the three measures:
          *   legacy: key |grad Y| (MG) where HA >= coh and RG >= floor; value |grad Y| / RG
          *   es_n:   key |grad G1|^2 where HCO >= coh and RGs >= floor; value (|grad Y|^2 - expected
          *           noise energy at the pixel's grey) / max(RGs, 1)^2
+         *   es_c:   as es_n with the gate HN >= coh (noise-corrected fine coherence) and RGs >= floor
          * The gates, ranges and the per-pixel noise terms live on the half grid (each sample covers
          * 2 x 2 pixels), so the pass reads only MG, B1 and the half-res maps; nothing full-res is written. */
         float *S2h = HB, *IRh = HC;                    /* free after the coarse coherence */
@@ -536,8 +561,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             IRh[i] = 1.0f / (r * r);
         }
         const size_t tcap = (size_t)P.tile * P.tile + 2 * N;
-        std::vector<float> lk(tcap), lv(tcap), nk(tcap), nv(tcap), tmp(tcap), sel;
-        auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl, size_t &cn) {
+        std::vector<float> lk(tcap), lv(tcap), nk(tcap), nv(tcap), ck(tcap), cv(tcap), tmp(tcap), sel;
+        auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl, size_t &cn, size_t &cc) {
             const size_t hi = hr + (size_t)std::min(xx >> 1, w - 1), fi = (size_t)yy * W + xx;
             const float m = MG[fi];
             float g1x = 0.0f, g1y = 0.0f;
@@ -549,15 +574,20 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 nv[cn] = (m * m - S2h[hi]) * IRh[hi];
                 cn++;
             }
+            if (HN[hi] >= P.coh && RGs[hi] >= P.floor) {
+                ck[cc] = g1x * g1x + g1y * g1y;
+                cv[cc] = (m * m - S2h[hi]) * IRh[hi];
+                cc++;
+            }
         };
-        auto collect = [&](int tx, int tf, int ty, int te, size_t &cl, size_t &cn) {
-            cl = cn = 0;
+        auto collect = [&](int tx, int tf, int ty, int te, size_t &cl, size_t &cn, size_t &cc) {
+            cl = cn = cc = 0;
             const VF vcoh = VF::set1(P.coh), vfl = VF::set1(P.floor), vh = VF::set1(0.5f);
             for (int yy = ty; yy < te; yy++) {
                 const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w, fr = (size_t)yy * W;
                 int xx = tx;
                 if (N > 1 && yy >= 1 && yy < H - 1) {
-                    if (xx & 1) collect_px(yy, xx++, hr, cl, cn);
+                    if (xx & 1) collect_px(yy, xx++, hr, cl, cn, cc);
                     const int xe = std::min({tf, W - 1, 2 * w});
                     const float *mg = MG + fr, *b = B1 + fr;
                     for (; xx + N <= xe && xx >= 1; xx += N) {
@@ -566,13 +596,16 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         const VF gx = vh * (VF::load(b + xx + 1) - VF::load(b + xx - 1));
                         const VF gy = vh * (VF::load(b + xx + W) - VF::load(b + xx - W));
                         const VM gl = mand(cmp_ge(dup_half(HA + hr + xh), vcoh), cmp_ge(rg, vfl));
-                        const VM gn = mand(cmp_ge(dup_half(HCO + hr + xh), vcoh), cmp_ge(rs, vfl));
                         cl += (size_t)compress2(lk.data() + cl, lv.data() + cl, gl, m, m / rg);
-                        cn += (size_t)compress2(nk.data() + cn, nv.data() + cn, gn, gx * gx + gy * gy,
-                                                (m * m - dup_half(S2h + hr + xh)) * dup_half(IRh + hr + xh));
+                        const VM rsok = cmp_ge(rs, vfl);
+                        const VM gn = mand(cmp_ge(dup_half(HCO + hr + xh), vcoh), rsok);
+                        const VM gc = mand(cmp_ge(dup_half(HN + hr + xh), vcoh), rsok);
+                        const VF g1 = gx * gx + gy * gy, v = (m * m - dup_half(S2h + hr + xh)) * dup_half(IRh + hr + xh);
+                        cn += (size_t)compress2(nk.data() + cn, nv.data() + cn, gn, g1, v);
+                        cc += (size_t)compress2(ck.data() + cc, cv.data() + cc, gc, g1, v);
                     }
                 }
-                for (; xx < tf; xx++) collect_px(yy, xx, hr, cl, cn);
+                for (; xx < tf; xx++) collect_px(yy, xx, hr, cl, cn, cc);
             }
         };
         /* the values of the top (c - k) keys, k = 0.9 (c - 1). The k-th smallest key is found with a
@@ -613,16 +646,19 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             for (int tx = x0; tx < std::max(x0 + 1, x1 - P.tile / 2); tx += P.tile) {
                 tiles_total++;
                 int te = std::min(ty + P.tile, y1), tf = std::min(tx + P.tile, x1);
-                size_t nl, nn;
-                collect(tx, tf, ty, te, nl, nn);
-                if ((int)nn >= P.min_cand) {
-                    top_values(nk.data(), nv.data(), nn, sel);
-                    if ((int)sel.size() >= P.min_edge_px) {
-                        double acc = 0.0;
-                        for (float v : sel) acc += v;
-                        tvn.push_back((float)std::sqrt(std::max(acc / (double)sel.size(), 0.0)));
-                    }
-                }
+                size_t nl, nn, nc;
+                collect(tx, tf, ty, te, nl, nn, nc);
+                /* es_n, es_c tile value: sqrt of the mean grain-subtracted squared steepness */
+                auto rms_tile = [&](const float *dk, const float *dv, size_t c, std::vector<float> &tvx) {
+                    if ((int)c < P.min_cand) return;
+                    top_values(dk, dv, c, sel);
+                    if ((int)sel.size() < P.min_edge_px) return;
+                    double acc = 0.0;
+                    for (float v : sel) acc += v;
+                    tvx.push_back((float)std::sqrt(std::max(acc / (double)sel.size(), 0.0)));
+                };
+                rms_tile(nk.data(), nv.data(), nn, tvn);
+                rms_tile(ck.data(), cv.data(), nc, tvc);
                 if ((int)nl < P.min_cand)
                     continue;
                 /* the strongest 10 % gradients: everything from the 90th-percentile position up */
@@ -648,6 +684,13 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         } else {
             f.es_n50 = quantile_sorted(tvn, 0.5);
             f.es_n75 = quantile_sorted(tvn, 0.75);
+        }
+        f.tiles_c = (int)tvc.size();
+        if (tvc.empty()) {
+            f.es_c50 = f.es_c75 = NAN;
+        } else {
+            f.es_c50 = quantile_sorted(tvc, 0.5);
+            f.es_c75 = quantile_sorted(tvc, 0.75);
         }
     }
     sw_.mark(2);

@@ -54,12 +54,12 @@ static void print_row(FILE *f, const std::string &path, const sharp_features &r,
             r.noise_sigma, r.es_q50, r.es_q75, r.es_max, r.tiles, r.tiles_total, r.edge_px,
             r.hf_snr, r.hp_snr, r.band_energy, r.hp_energy, r.ob_med, r.ob_q25, r.ob_q75, r.ob_n, r.ob_cand,
             r.p_sharp, sharp_band_name(r.band), r.ms);
-    fprintf(f, ",%.5g,%.5g,%.5g,%d,%.5g,%.5g\n", r.noise_ref, r.es_n50, r.es_n75, r.tiles_n, r.hf_n, r.hp_n);
+    fprintf(f, ",%.5g,%.5g,%.5g,%d,%.5g,%.5g,%.5g,%.5g,%d\n", r.noise_ref, r.es_n50, r.es_n75, r.tiles_n, r.hf_n, r.hp_n, r.es_c50, r.es_c75, r.tiles_c);
 }
 
 static const char *HEADER = "path,rc,crop_w,crop_h,bx0,by0,bx1,by1,noise_sigma,es_q50,es_q75,es_max,tiles,tiles_total,edge_px,"
                             "hf_snr,hp_snr,band_energy,hp_energy,ob_med,ob_q25,ob_q75,ob_n,ob_cand,p_sharp,band,ms,"
-                            "noise_ref,es_n50,es_n75,tiles_n,hf_n,hp_n\n";
+                            "noise_ref,es_n50,es_n75,tiles_n,hf_n,hp_n,es_c50,es_c75,tiles_c\n";
 
 int main(int argc, char **argv)
 {
