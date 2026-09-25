@@ -23,7 +23,23 @@
 #include <immintrin.h>
 #endif
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 namespace sharp {
+
+/* index of the lowest set bit (x != 0) */
+static inline int ctz32(uint32_t x)
+{
+#if defined(_MSC_VER)
+    unsigned long i;
+    _BitScanForward(&i, x);
+    return (int)i;
+#else
+    return __builtin_ctz(x);
+#endif
+}
 
 #if SHARP_ISA_LEVEL == 2
 /* ---------------------------------------------------------------- AVX-512 (F/BW/VL/DQ) */
@@ -160,7 +176,7 @@ static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
     uint32_t bits = (uint32_t)_mm256_movemask_ps(m);
     int c = 0;
     while (bits) {
-        int b = __builtin_ctz(bits);
+        int b = ctz32(bits);
         bits &= bits - 1u;
         dk[c] = tk[b]; dv[c] = tv[b]; c++;
     }
