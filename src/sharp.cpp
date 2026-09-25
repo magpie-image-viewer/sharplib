@@ -251,6 +251,7 @@ static void init_features(sharp_features *f)
     f->version = SHARP_VERSION;
     f->noise_sigma = f->es_q50 = f->es_q75 = f->es_max = NAN;
     f->hf_snr = f->hp_snr = f->band_energy = f->hp_energy = NAN;
+    f->noise_ref = f->es_n50 = f->es_n75 = f->hf_n = f->hp_n = f->es_c50 = f->es_c75 = NAN;
     f->ob_med = f->ob_q25 = f->ob_q75 = NAN;
     f->p_sharp = NAN;
     f->band = SHARP_BAND_NODATA;

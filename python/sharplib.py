@@ -23,6 +23,7 @@ _FIELDS = [
     ('p_sharp', ctypes.c_float), ('band', ctypes.c_int), ('ms', ctypes.c_float),
     ('noise_ref', ctypes.c_float), ('es_n50', ctypes.c_float), ('es_n75', ctypes.c_float), ('tiles_n', ctypes.c_int),
     ('hf_n', ctypes.c_float), ('hp_n', ctypes.c_float),
+    ('es_c50', ctypes.c_float), ('es_c75', ctypes.c_float), ('tiles_c', ctypes.c_int),
 ]
 MODEL_LEGACY, MODEL_NOISE_ROBUST = 0, 1
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')

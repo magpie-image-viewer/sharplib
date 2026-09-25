@@ -225,6 +225,24 @@ static void bin2(const float *y, int W, int w, int h, float *b)
     }
 }
 
+/* noise-corrected coherence into out: sqrt((a-b)^2 + 4c^2) / (a + b - k nl), 0 where the corrected trace
+ * is not positive (only compared against the gate threshold, so not clamped) */
+static void coherence_nc(const float *a, const float *b, const float *c, const float *nl, size_t n, float k, float *out)
+{
+    const VF four = VF::set1(4.0f), vk = VF::set1(k), tiny = VF::set1(1e-6f);
+    size_t i = 0;
+    for (; i + N <= n; i += N) {
+        VF va = VF::load(a + i), vb = VF::load(b + i), vc = VF::load(c + i);
+        VF d = va - vb, tr = va + vb - vk * VF::load(nl + i);
+        VF co = vsqrt(d * d + four * (vc * vc)) / vmax(tr, tiny);
+        blend(cmp_gt(tr, tiny), VF::zero(), co).store(out + i);
+    }
+    for (; i < n; i++) {
+        float d = a[i] - b[i], tr = a[i] + b[i] - k * nl[i];
+        out[i] = tr > 1e-6f ? std::sqrt(d * d + 4.0f * c[i] * c[i]) / tr : 0.0f;
+    }
+}
+
 /* coherence = sqrt((a-b)^2 + 4c^2) / (a + b + eps) of a blurred structure tensor; written over a */
 static void coherence(float *a, const float *b, const float *c, size_t n, float eps)
 {
@@ -407,6 +425,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     float *Yb = ws.buf(7, nh), *RG = ws.buf(8, nh), *HA = ws.buf(9, nh), *HB = ws.buf(10, nh), *HC = ws.buf(11, nh);
     float *HT = ws.buf(12, nh + (size_t)(w + 32) * (h + 32)), *HCX = ws.buf(13, nh), *HCY = ws.buf(14, nh), *HP = ws.buf(15, nh);
     float *HCO = ws.buf(16, nh), *Ybs = ws.buf(18, nh), *RGs = ws.buf(19, nh);
+    float *HN = ws.buf(20, nh), *NLh = ws.buf(21, nh), *RGc = ws.buf(22, nh);
     float Nop[NOP_COUNT];
     for (int i = 0; i < NOP_COUNT; i++) Nop[i] = NAN;
     auto nlf2_at = [&](float grey) { return P.nlf2[clampi((int)(grey + 0.5f), 0, 255)]; };
@@ -416,6 +435,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     local_range_half(Yb, w, h, P.range_kb, RG, HA, HT);
     gblur(Yb, Ybs, HT, pad, w, h, P.gs_half);          /* Ybs = G_0.75(Yb): the binned image with the grain suppressed */
     local_range_half(Ybs, w, h, P.range_kb, RGs, HA, HT);   /* RGs: local range that noise does not inflate */
+    gblur(Yb, Ybs, HT, pad, w, h, P.gsc_half);         /* Ybs = G_0.5(Yb) (only RGc needs it from here on) */
+    local_range_half(Ybs, w, h, P.range_kb, RGc, HA, HT);   /* RGc: es_c's local range */
+    for (size_t i = 0; i < nh; i++) NLh[i] = nlf2_at(Yb[i]);   /* relative grain variance at each half-res pixel */
     gblur(Y, B1, T, pad, W, H, P.g1);                  /* B1 = G_1(Y) */
     gblur(Y, B2, T, pad, W, H, P.g05);                 /* B2 = G_0.5(Y) */
     gblur(Y, B3, T, pad, W, H, P.g2);                  /* B3 = G_2(Y) */
@@ -488,6 +510,10 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     gblur(HA, HA, HT, pad, w, h, P.gt_half);
     gblur(HB, HB, HT, pad, w, h, P.gt_half);
     gblur(HC, HC, HT, pad, w, h, P.gt_half);
+    /* es_c gate: the grain adds E|n_g|^2 / 2 to each diagonal element per pixel (isotropic), 4 pixels
+     * per binned cell, so trace - 2 * coh_nc * 2 N(grey) is the structure's trace; (a - b) and c are
+     * unchanged in expectation */
+    coherence_nc(HA, HB, HC, NLh, nh, 4.0f * P.coh_nc * (std::isfinite(Nop[NOP_GY]) ? Nop[NOP_GY] : 0.0f), HN);
     coherence(HA, HB, HC, nh, 1e-6f);                  /* HA = coherence (half) */
     sw_.mark(1);
 
@@ -514,6 +540,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         std::vector<float> tv, tvn, ratios;
         std::vector<std::pair<float, float>> cand;     /* (|grad|, |grad| / range) of the candidate pixels */
         std::vector<std::pair<float, uint32_t>> ncand; /* (G1 |grad|^2, full-res index) of the es_n candidates */
+        std::vector<std::pair<float, float>> ccand;    /* (|grad|, sqrt(|grad|^2 - noise) / range) of the es_c candidates */
+        std::vector<float> tvc;
         const float n_gy = std::isfinite(Nop[NOP_GY]) ? Nop[NOP_GY] : 0.0f;
         int tiles_total = 0;
         f.edge_px = 0;
@@ -523,10 +551,11 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 int te = std::min(ty + P.tile, y1), tf = std::min(tx + P.tile, x1);
                 cand.clear();
                 ncand.clear();
+                ccand.clear();
                 for (int yy = ty; yy < te; yy++) {
                     const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w;
                     const float *co = HA + hr, *rg = RG + hr, *mg = MG + (size_t)yy * W;
-                    const float *cc = HCO + hr, *rs = RGs + hr;
+                    const float *cc = HCO + hr, *rs = RGs + hr, *cn = HN + hr, *rc = RGc + hr, *nl = NLh + hr;
                     const float *b1 = B1 + (size_t)yy * W, *b1u = B1 + (size_t)std::max(yy - 1, 0) * W, *b1d = B1 + (size_t)std::min(yy + 1, H - 1) * W;
                     for (int xx = tx; xx < tf; xx++) {
                         int xh = std::min(xx >> 1, w - 1);
@@ -535,6 +564,17 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         if (cc[xh] >= P.coh && rs[xh] >= P.floor) {
                             float gx = b1[std::min(xx + 1, W - 1)] - b1[std::max(xx - 1, 0)], gy = b1d[xx] - b1u[xx];
                             ncand.emplace_back(gx * gx + gy * gy, (uint32_t)((size_t)yy * W + xx));
+                        }
+                        if (cn[xh] >= P.coh && rc[xh] >= P.floor) {
+                            const float m2 = mg[xx] * mg[xx] - n_gy * nl[xh];
+                            float rk = mg[xx];
+                            if (P.esc_rank) {
+                                const float *s = P.esc_rank == 1 ? B2 : B1;
+                                const float *su = s + (size_t)std::max(yy - 1, 0) * W, *sd = s + (size_t)std::min(yy + 1, H - 1) * W, *sr = s + (size_t)yy * W;
+                                float gx = sr[std::min(xx + 1, W - 1)] - sr[std::max(xx - 1, 0)], gy = sd[xx] - su[xx];
+                                rk = gx * gx + gy * gy;
+                            }
+                            ccand.emplace_back(rk, P.esc_rms ? m2 / (rc[xh] * rc[xh]) : std::sqrt(std::max(m2, 0.0f)) / rc[xh]);
                         }
                     }
                 }
@@ -553,6 +593,22 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                             acc += g2 / (rg * rg);
                         }
                         tvn.push_back((float)std::sqrt(std::max(acc / (double)(ncand.size() - k), 0.0)));
+                    }
+                }
+                if ((int)ccand.size() >= P.min_cand) {
+                    size_t k = (size_t)(P.esc_top * (double)(ccand.size() - 1));
+                    std::nth_element(ccand.begin(), ccand.begin() + (ptrdiff_t)k, ccand.end(),
+                                     [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
+                    if ((int)(ccand.size() - k) >= P.min_edge_px) {
+                        if (P.esc_rms) {
+                            double acc = 0.0;
+                            for (size_t i = k; i < ccand.size(); i++) acc += ccand[i].second;
+                            tvc.push_back((float)std::sqrt(std::max(acc / (double)(ccand.size() - k), 0.0)));
+                        } else {
+                            ratios.clear();
+                            for (size_t i = k; i < ccand.size(); i++) ratios.push_back(ccand[i].second);
+                            tvc.push_back(quantile_sorted(ratios, 0.5));
+                        }
                     }
                 }
                 if ((int)cand.size() < P.min_cand)
@@ -585,6 +641,13 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         } else {
             f.es_n50 = quantile_sorted(tvn, 0.5);
             f.es_n75 = quantile_sorted(tvn, 0.75);
+        }
+        f.tiles_c = (int)tvc.size();
+        if (tvc.empty()) {
+            f.es_c50 = f.es_c75 = NAN;
+        } else {
+            f.es_c50 = quantile_sorted(tvc, 0.5);
+            f.es_c75 = quantile_sorted(tvc, 0.75);
         }
     }
     sw_.mark(2);

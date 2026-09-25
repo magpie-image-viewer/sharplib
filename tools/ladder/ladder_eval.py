@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'python'))
 import sharplib  # noqa: E402
 
-FEATS = ['noise_sigma', 'es_q50', 'es_q75', 'tiles', 'hf_snr', 'hp_snr', 'ob_med', 'ob_q25', 'ob_n', 'p_sharp']
+FEATS = ['noise_sigma', 'es_q50', 'es_q75', 'es_n50', 'es_c50', 'es_c75', 'tiles_c', 'hf_snr', 'hf_n', 'ob_q25', 'p_sharp']
 PASS = ('sharp', 'likely')
 SSD = '$R52_DATA'
 
