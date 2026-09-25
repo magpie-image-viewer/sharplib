@@ -136,7 +136,7 @@ static sharp_model g_model;
 static bool g_model_init = false;
 static std::mutex g_model_mutex;
 
-static void model_default(sharp_model *m)
+static void model_legacy(sharp_model *m)
 {
     /* The r52 fa4 box logistic (field/focus_abs.py: B0 -6.2068, B_TILE 19.9578, B_HF 0.6478,
      * B_ISO 0.2835) expressed in this library's features.  es_q75 reproduces fa_tile75
@@ -149,6 +149,19 @@ static void model_default(sharp_model *m)
     m->ob_missing = 0.0f;
     m->t_sharp = 0.80f; m->t_likely = 0.50f; m->t_unsure = 0.20f;
     m->ob_soft = 3.0f; m->ob_min_n = 22;
+    m->kind = SHARP_MODEL_LEGACY;
+}
+
+static void model_default(sharp_model *m)
+{
+    /* Noise-robust features, no ISO term: logistic regression (ridge 1e-2 on standardised
+     * features, as tools/evaluate.py) of the user's pass/fail ratings on es_n50, hf_n and ob_q25
+     * over the 249 rated frames of the 837-frame testsel manifest. Out-of-fold accuracy of this
+     * specification: README, "Accuracy"; refit with tools/hiso/fit_default.py. */
+    model_legacy(m);
+    m->b0 = -1.18211f; m->b_es = 5.17731f; m->b_hf = 0.43741f; m->b_hp = 0.0f; m->b_ob = -0.65695f; m->b_iso = 0.0f;
+    m->ob_missing = -0.77724f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
+    m->kind = SHARP_MODEL_NOISE_ROBUST;
 }
 
 static const sharp_model &model()
@@ -162,14 +175,17 @@ static void classify(sharp_features *f, float iso, const sharp_model &m)
 {
     f->p_sharp = NAN;
     f->band = SHARP_BAND_NODATA;
-    if (f->tiles == 0 && std::isfinite(f->hf_snr)) {
+    const bool robust = m.kind == SHARP_MODEL_NOISE_ROBUST;
+    const float es = robust ? f->es_n50 : f->es_q75, hf = robust ? f->hf_n : f->hf_snr, hp = robust ? f->hp_n : f->hp_snr;
+    const int tiles = robust ? f->tiles_n : f->tiles;
+    if (tiles == 0 && std::isfinite(hf)) {
         f->band = SHARP_BAND_NOEDGE;
         return;
     }
-    if (!(std::isfinite(f->es_q75) && std::isfinite(f->hf_snr)))
+    if (!(std::isfinite(es) && std::isfinite(hf)))
         return;
-    float z = m.b0 + m.b_es * f->es_q75 + m.b_hf * f->hf_snr;
-    if (m.b_hp != 0.0f && std::isfinite(f->hp_snr)) z += m.b_hp * f->hp_snr;
+    float z = m.b0 + m.b_es * es + m.b_hf * hf;
+    if (m.b_hp != 0.0f && std::isfinite(hp)) z += m.b_hp * hp;
     if (m.b_ob != 0.0f) z += std::isfinite(f->ob_q25) ? m.b_ob * f->ob_q25 : m.ob_missing;
     if (m.b_iso != 0.0f && iso > 0.0f) z += m.b_iso * (float)std::log2(iso / 1600.0);
     float p = 1.0f / (1.0f + std::exp(-z));
@@ -433,6 +449,7 @@ SHARP_API int sharp_set_isa(int isa)
 }
 
 SHARP_API void sharp_model_default(sharp_model *m) { model_default(m); }
+SHARP_API void sharp_model_legacy(sharp_model *m) { model_legacy(m); }
 SHARP_API void sharp_model_get(sharp_model *m) { *m = model(); }
 SHARP_API void sharp_model_set(const sharp_model *m)
 {

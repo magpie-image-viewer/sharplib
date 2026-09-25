@@ -21,8 +21,10 @@ _FIELDS = [
     ('ob_med', ctypes.c_float), ('ob_q25', ctypes.c_float), ('ob_q75', ctypes.c_float),
     ('ob_n', ctypes.c_int), ('ob_cand', ctypes.c_int),
     ('p_sharp', ctypes.c_float), ('band', ctypes.c_int), ('ms', ctypes.c_float),
-    ('xf', ctypes.c_float * 16),
+    ('noise_ref', ctypes.c_float), ('es_n50', ctypes.c_float), ('es_n75', ctypes.c_float), ('tiles_n', ctypes.c_int),
+    ('hf_n', ctypes.c_float), ('hp_n', ctypes.c_float),
 ]
+MODEL_LEGACY, MODEL_NOISE_ROBUST = 0, 1
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
 ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
 ERRORS = {0: 'ok', -1: 'bad argument', -2: 'out of memory', -3: 'box too small', -4: 'jpeg decode failed',
@@ -36,10 +38,6 @@ class Features(ctypes.Structure):
         d = {}
         for name, _ in _FIELDS:
             v = getattr(self, name)
-            if name == 'xf':
-                for i in range(16):
-                    d['xf%d' % i] = v[i]
-                continue
             d[name] = tuple(v) if name == 'box' else v
         d['band_name'] = BANDS[self.band] if 0 <= self.band < len(BANDS) else '?'
         return d
@@ -52,7 +50,7 @@ class Model(ctypes.Structure):
     _fields_ = [('b0', ctypes.c_float), ('b_es', ctypes.c_float), ('b_hf', ctypes.c_float), ('b_hp', ctypes.c_float),
                 ('b_ob', ctypes.c_float), ('b_iso', ctypes.c_float), ('ob_missing', ctypes.c_float),
                 ('t_sharp', ctypes.c_float), ('t_likely', ctypes.c_float), ('t_unsure', ctypes.c_float),
-                ('ob_soft', ctypes.c_float), ('ob_min_n', ctypes.c_int)]
+                ('ob_soft', ctypes.c_float), ('ob_min_n', ctypes.c_int), ('kind', ctypes.c_int)]
 
     def as_dict(self):
         return {n: getattr(self, n) for n, _ in self._fields_}
@@ -87,7 +85,8 @@ def load():
     for p in _candidates():
         try:
             lib = ctypes.CDLL(p)
-            lib.sharp_version
+            if lib.sharp_version() != 2:
+                raise OSError('%s is libsharp version %d, this binding needs 2' % (p, lib.sharp_version()))
             break
         except (OSError, AttributeError) as e:
             err = e
@@ -101,6 +100,7 @@ def load():
     lib.sharp_get_isa.restype = ctypes.c_int
     lib.sharp_set_isa.argtypes = [ctypes.c_int]
     lib.sharp_model_default.argtypes = [P(Model)]
+    lib.sharp_model_legacy.argtypes = [P(Model)]
     lib.sharp_model_get.argtypes = [P(Model)]
     lib.sharp_model_set.argtypes = [P(Model)]
     lib.sharp_classify.argtypes = [P(Features), ctypes.c_float]
@@ -150,6 +150,13 @@ def get_model():
 def default_model():
     m = Model()
     load().sharp_model_default(ctypes.byref(m))
+    return m
+
+
+def legacy_model():
+    """the version-1 model: es_q75, hf_snr and an ISO term (kind 0)"""
+    m = Model()
+    load().sharp_model_legacy(ctypes.byref(m))
     return m
 
 

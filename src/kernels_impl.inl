@@ -370,7 +370,26 @@ static inline void row16_stats(const float *a, const float *b, float &s1, float 
     }
 }
 
+/* sums of (a - b) and (a - b)^2 over rows [ya, yb) of a 16-wide column strip (row stride W) */
+static inline void strip_diff_stats(const float *a, const float *b, int W, int ya, int yb, double &s1, double &s2)
+{
+    for (int yy = ya; yy < yb; yy++) {
+        float u, v;
+        row16_stats(a + (size_t)yy * W, b + (size_t)yy * W, u, v);
+        s1 += u; s2 += v;
+    }
+}
+
 /* ------------------------------------------------------------------ the measurement */
+
+/* Noise model used by the noise-robust features. The grain of the embedded JPEG is not white and
+ * its level depends on the grey level (Canon's noise reduction, demosaic and tone curve), so no
+ * analytic white-noise gain is used: for every linear operator a feature applies (high pass Y - G1,
+ * band pass G0.5 - G1, central-difference gradient of Y, gradient of G2), its noise energy is
+ * measured directly in the flattest quarter of the 16 px blocks, divided by the relative noise
+ * variance P.nlf2 at the block's grey level, and the median over those blocks is taken. The noise
+ * energy expected at a pixel or over the box is then that value times nlf2 at the local grey. */
+enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_COUNT };
 
 /* Y: float crop W x H; box (x0, y0, x1, y1) inside it. Fills every feature of `f`. */
 static void measure_crop(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f)
@@ -383,30 +402,29 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     const size_t nh = (size_t)w * h;
     /* full-res buffers */
     float *B1 = ws.buf(0, n), *B2 = ws.buf(1, n), *GX = ws.buf(2, n), *GY = ws.buf(3, n), *MG = ws.buf(4, n);
-    float *T = ws.buf(5, n), *pad = ws.buf(6, (size_t)W + 64);
+    float *T = ws.buf(5, n), *pad = ws.buf(6, (size_t)W + 64), *B3 = ws.buf(17, n);
     /* half-res buffers */
     float *Yb = ws.buf(7, nh), *RG = ws.buf(8, nh), *HA = ws.buf(9, nh), *HB = ws.buf(10, nh), *HC = ws.buf(11, nh);
     float *HT = ws.buf(12, nh + (size_t)(w + 32) * (h + 32)), *HCX = ws.buf(13, nh), *HCY = ws.buf(14, nh), *HP = ws.buf(15, nh);
-    float *HCO = ws.buf(16, nh);
-    float *B3 = ws.buf(17, n), *Ybs = ws.buf(18, nh), *RGs = ws.buf(19, nh);
-    float *GX1 = ws.buf(20, n), *GY1 = ws.buf(21, n), *HA1 = ws.buf(22, nh), *HB1 = ws.buf(23, nh), *HC1 = ws.buf(24, nh);
-    for (int i = 0; i < 16; i++) f.xf[i] = NAN;
-    float Nop[7];                                  /* NLF-normalised noise energy per operator (see below) */
-    for (int i = 0; i < 7; i++) Nop[i] = NAN;
+    float *HCO = ws.buf(16, nh), *Ybs = ws.buf(18, nh), *RGs = ws.buf(19, nh);
+    float Nop[NOP_COUNT];
+    for (int i = 0; i < NOP_COUNT; i++) Nop[i] = NAN;
+    auto nlf2_at = [&](float grey) { return P.nlf2[clampi((int)(grey + 0.5f), 0, 255)]; };
 
-    /* --- half-res image, local range, noise sigma ---------------------------------------- */
+    /* --- half-res image, local ranges, blurs, noise ----------------------------------------- */
     bin2(Y, W, w, h, Yb);
     local_range_half(Yb, w, h, P.range_kb, RG, HA, HT);
-    gblur(Yb, Ybs, HT, pad, w, h, P.gs_half);         /* Ybs = G_0.75(Yb): noise-suppressed half-res image */
-    local_range_half(Ybs, w, h, P.range_kb, RGs, HA, HT);
-    gblur(Y, B1, T, pad, W, H, P.g1);                 /* B1 = G_1(Y) */
-    gblur(Y, B2, T, pad, W, H, P.g05);                /* B2 = G_0.5(Y) */
-    gblur(Y, B3, T, pad, W, H, P.g2);                 /* B3 = G_2(Y) */
+    gblur(Yb, Ybs, HT, pad, w, h, P.gs_half);          /* Ybs = G_0.75(Yb): the binned image with the grain suppressed */
+    local_range_half(Ybs, w, h, P.range_kb, RGs, HA, HT);   /* RGs: local range that noise does not inflate */
+    gblur(Y, B1, T, pad, W, H, P.g1);                  /* B1 = G_1(Y) */
+    gblur(Y, B2, T, pad, W, H, P.g05);                 /* B2 = G_0.5(Y) */
+    gblur(Y, B3, T, pad, W, H, P.g2);                  /* B3 = G_2(Y) */
     {
         int nb_y = H / 16, nb_x = W / 16;
         std::vector<float> rb, hb, bmean;
         rb.reserve((size_t)nb_y * nb_x);
         hb.reserve((size_t)nb_y * nb_x);
+        bmean.reserve((size_t)nb_y * nb_x);
         for (int by = 0; by < nb_y; by++)
             for (int bx = 0; bx < nb_x; bx++) {
                 float sr = 0.0f, sm = 0.0f;
@@ -415,13 +433,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                     const float *ry = RG + (size_t)yy * w + bx * 8, *my = Yb + (size_t)yy * w + bx * 8;
                     for (int xx = 0; xx < 8; xx++) { sr += ry[xx]; sm += my[xx]; }
                 }
-                bmean.push_back(sm / 64.0f);
-                for (int yy = by * 16; yy < by * 16 + 16; yy++) {
-                    float a, b;
-                    row16_stats(Y + (size_t)yy * W + bx * 16, B1 + (size_t)yy * W + bx * 16, a, b);
-                    s1 += a; s2 += b;
-                }
+                strip_diff_stats(Y + bx * 16, B1 + bx * 16, W, by * 16, by * 16 + 16, s1, s2);
                 rb.push_back(sr / 64.0f);
+                bmean.push_back(sm / 64.0f);
                 double m = s1 / 256.0;
                 hb.push_back((float)std::sqrt(std::max(0.0, s2 / 256.0 - m * m)));
             }
@@ -429,47 +443,33 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         if (nb_y >= 2 && nb_x >= 2) {
             std::vector<float> rs(rb);
             float thr = quantile_sorted(rs, 0.25);
-            std::vector<float> sel;
-            std::vector<float> ev[7];
-            for (size_t i = 0; i < rb.size(); i++)
-                if (rb[i] <= thr) {
-                    sel.push_back(hb[i]);
-                    /* noise energy of every operator the features use, in this flat block */
-                    const int by = (int)(i / (size_t)nb_x), bx = (int)(i % (size_t)nb_x);
-                    const float s2 = P.nlf2[clampi((int)(bmean[i] + 0.5f), 0, 255)];
-                    double a[7][3];
-                    for (int k = 0; k < 7; k++) a[k][0] = a[k][1] = a[k][2] = 0.0;
-                    int cnt = 0, cntg = 0;
-                    for (int yy = by * 16; yy < by * 16 + 16; yy++) {
-                        const float *yr = Y + (size_t)yy * W, *b1 = B1 + (size_t)yy * W, *b2 = B2 + (size_t)yy * W, *b3 = B3 + (size_t)yy * W;
-                        for (int xx = bx * 16; xx < bx * 16 + 16; xx++) {
-                            float d1 = b2[xx] - b1[xx], d2 = b1[xx] - b3[xx];
-                            a[1][0] += d1; a[1][2] += (double)d1 * d1;
-                            a[2][0] += d2; a[2][2] += (double)d2 * d2;
-                            cnt++;
-                            if (yy < 1 || yy > H - 2 || xx < 1 || xx > W - 2) continue;
-                            const float *img[4] = {yr, b2, b1, b3};
-                            for (int k = 0; k < 4; k++) {
-                                const float *q = img[k];
-                                float gx = 0.5f * (q[xx + 1] - q[xx - 1]), gy = 0.5f * (q[xx + W] - q[xx - W]);
-                                a[3 + k][0] += gx; a[3 + k][1] += gy; a[3 + k][2] += (double)gx * gx + (double)gy * gy;
-                            }
-                            cntg++;
-                        }
-                    }
-                    ev[0].push_back(hb[i] * hb[i] / s2);
-                    for (int k = 1; k < 3; k++) {
-                        double m = a[k][0] / cnt;
-                        ev[k].push_back((float)((a[k][2] / cnt - m * m) / s2));
-                    }
-                    if (cntg > 16)
-                        for (int k = 3; k < 7; k++) {
-                            double mx = a[k][0] / cntg, my = a[k][1] / cntg;
-                            ev[k].push_back((float)((a[k][2] / cntg - mx * mx - my * my) / s2));
-                        }
+            std::vector<float> sel, ev[NOP_COUNT];
+            for (size_t i = 0; i < rb.size(); i++) {
+                if (rb[i] > thr) continue;
+                sel.push_back(hb[i]);
+                const int by = (int)(i / (size_t)nb_x), bx = (int)(i % (size_t)nb_x);
+                const double s2 = nlf2_at(bmean[i]);
+                ev[NOP_HP].push_back((float)(hb[i] * hb[i] / s2));
+                double d1 = 0.0, d2 = 0.0;
+                strip_diff_stats(B2 + bx * 16, B1 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
+                ev[NOP_DOG].push_back((float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2));
+                /* gradient energy (central differences, factor 0.5), interior blocks only */
+                const int xs = bx * 16, ya = std::max(by * 16, 1), yb = std::min(by * 16 + 16, H - 1);
+                if (xs < 1 || xs + 17 > W || yb - ya < 8) continue;
+                const float *img[2] = {Y, B3};
+                const int k_of[2] = {NOP_GY, NOP_G2};
+                for (int k = 0; k < 2; k++) {
+                    const float *q = img[k] + xs;
+                    double gx1 = 0.0, gx2 = 0.0, gy1 = 0.0, gy2 = 0.0;
+                    strip_diff_stats(q + 1, q - 1, W, ya, yb, gx1, gx2);
+                    strip_diff_stats(q + W, q - W, W, ya, yb, gy1, gy2);
+                    const double cnt = 16.0 * (yb - ya);
+                    double mx = 0.5 * gx1 / cnt, my = 0.5 * gy1 / cnt;
+                    ev[k_of[k]].push_back((float)((0.25 * (gx2 + gy2) / cnt - mx * mx - my * my) / s2));
                 }
-            for (int k = 0; k < 7; k++)
-                if (!ev[k].empty()) Nop[k] = quantile_sorted(ev[k], 0.5);
+            }
+            for (int k = 0; k < NOP_COUNT; k++)
+                if (!ev[k].empty()) Nop[k] = std::max(quantile_sorted(ev[k], 0.5), 0.0f);
             if (!sel.empty()) {
                 float med = quantile_sorted(sel, 0.5);
                 float s = med / 0.62f;
@@ -478,6 +478,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         }
     }
     const float sn = f.noise_sigma;
+    f.noise_ref = std::isfinite(Nop[NOP_HP]) && Nop[NOP_HP] > 0.0f ? std::sqrt(Nop[NOP_HP]) : NAN;
     sw_.mark(0);
 
     /* --- gradients; structure-tensor coherence on the half grid -------------------------- */
@@ -488,194 +489,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     gblur(HB, HB, HT, pad, w, h, P.gt_half);
     gblur(HC, HC, HT, pad, w, h, P.gt_half);
     coherence(HA, HB, HC, nh, 1e-6f);                  /* HA = coherence (half) */
-    const int gate = getenv("SHARP_GATE") ? atoi(getenv("SHARP_GATE")) : 1;
-    const bool userg = getenv("SHARP_RG") != nullptr;
-    const bool aggmed = getenv("SHARP_AGG") != nullptr;
-    grads(gate == 3 ? B3 : B1, W, H, 0.5f, GX1, GY1);                   /* coherence of the G1 gradient: noise-robust gate */
-    products_bin2(GX1, GY1, W, w, h, HA1, HB1, HC1);
-    gblur(HA1, HA1, HT, pad, w, h, P.gt_half);
-    gblur(HB1, HB1, HT, pad, w, h, P.gt_half);
-    gblur(HC1, HC1, HT, pad, w, h, P.gt_half);
-    coherence(HA1, HB1, HC1, nh, 1e-6f);
     sw_.mark(1);
-
-    /* --- per-tile coherent edge steepness ------------------------------------------------ */
-    {
-        std::vector<float> tv, ratios;
-        std::vector<std::pair<float, float>> cand;     /* (|grad|, |grad| / range) of the candidate pixels */
-        std::vector<std::pair<uint32_t, uint32_t>> cpos;   /* (full-res index, half-res index) of the candidates */
-        std::vector<float> tvv[5];
-        double dbg_g2 = 0, dbg_n2 = 0, dbg_rg = 0, dbg_cnt = 0;
-        std::vector<std::pair<float, float>> vc;
-        int tiles_total = 0;
-        f.edge_px = 0;
-        for (int ty = y0; ty < std::max(y0 + 1, y1 - P.tile / 2); ty += P.tile)
-            for (int tx = x0; tx < std::max(x0 + 1, x1 - P.tile / 2); tx += P.tile) {
-                tiles_total++;
-                int te = std::min(ty + P.tile, y1), tf = std::min(tx + P.tile, x1);
-                cand.clear();
-                cpos.clear();
-                for (int yy = ty; yy < te; yy++) {
-                    const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w;
-                    const float *co = HA + hr, *rg = RG + hr, *mg = MG + (size_t)yy * W;
-                    int xx = tx;
-                    const int xe = std::min(tf, 2 * w - 2);      /* xx >> 1 <= w - 2 here: no clamp needed */
-                    for (; xx < xe; xx++) {
-                        int xh = xx >> 1;
-                        if (co[xh] >= P.coh && rg[xh] >= P.floor)
-                            cand.emplace_back(mg[xx], mg[xx] / rg[xh]);
-                        if ((gate == 0 ? true : gate == 2 ? co[xh] >= P.coh : HA1[hr + xh] >= P.coh) && RGs[hr + xh] >= P.floor)
-                            cpos.emplace_back((uint32_t)((size_t)yy * W + xx), (uint32_t)(hr + xh));
-                    }
-                    for (; xx < tf; xx++) {
-                        int xh = std::min(xx >> 1, w - 1);
-                        if (co[xh] >= P.coh && rg[xh] >= P.floor)
-                            cand.emplace_back(mg[xx], mg[xx] / rg[xh]);
-                        if ((gate == 0 ? true : gate == 2 ? co[xh] >= P.coh : HA1[hr + xh] >= P.coh) && RGs[hr + xh] >= P.floor)
-                            cpos.emplace_back((uint32_t)((size_t)yy * W + xx), (uint32_t)(hr + xh));
-                    }
-                }
-                if ((int)cand.size() < P.min_cand)
-                    continue;
-                if ((int)cpos.size() >= P.min_cand / 2)
-                /* noise-robust variants: the strongest 10 % selected by the G1 gradient (5 x less
-                 * noise than the pixel gradient, so the selection does not pick noise peaks), then
-                 * the mean of (|grad|^2 - NLF noise energy) / range^2 of Y / G0.5 / G1 over them */
-                {
-                    vc.clear();
-                    for (size_t i = 0; i < cpos.size(); i++) {
-                        uint32_t fi = cpos[i].first;
-                        int yy = (int)(fi / (uint32_t)W), xx = (int)(fi % (uint32_t)W);
-                        int xl = std::max(xx - 1, 0), xr = std::min(xx + 1, W - 1), yu = std::max(yy - 1, 0), yd = std::min(yy + 1, H - 1);
-                        const float *SEL = getenv("SHARP_SEL") && getenv("SHARP_SEL")[0] == '1' ? B1 : B3;
-                        float gx = SEL[(size_t)yy * W + xr] - SEL[(size_t)yy * W + xl];
-                        float gy = SEL[(size_t)yd * W + xx] - SEL[(size_t)yu * W + xx];
-                        vc.emplace_back(gx * gx + gy * gy, (float)i);
-                    }
-                    size_t kk = (size_t)(0.9 * (double)(vc.size() - 1));
-                    std::nth_element(vc.begin(), vc.begin() + (ptrdiff_t)kk, vc.end(),
-                                     [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
-                    for (int v = 0; v < 4; v++) {
-                        const float *img = v == 0 || v == 3 ? Y : v == 1 ? B2 : B1;
-                        const int nk = v == 0 || v == 3 ? 3 : v == 1 ? 4 : 5;
-                        const bool corr = v < 3;
-                        double acc = 0.0;
-                        std::vector<float> rr;
-                        for (size_t j = kk; j < vc.size(); j++) {
-                            size_t i = (size_t)vc[j].second;
-                            uint32_t fi = cpos[i].first, hi = cpos[i].second;
-                            int yy = (int)(fi / (uint32_t)W), xx = (int)(fi % (uint32_t)W);
-                            int xl = std::max(xx - 1, 0), xr = std::min(xx + 1, W - 1), yu = std::max(yy - 1, 0), yd = std::min(yy + 1, H - 1);
-                            float gx = 0.5f * (img[(size_t)yy * W + xr] - img[(size_t)yy * W + xl]);
-                            float gy = 0.5f * (img[(size_t)yd * W + xx] - img[(size_t)yu * W + xx]);
-                            float g2 = gx * gx + gy * gy;
-                            float nn = Nop[nk] * P.nlf2[clampi((int)(Yb[hi] + 0.5f), 0, 255)];
-                            if (v == 0) { dbg_g2 += g2; dbg_n2 += nn; dbg_rg += RGs[hi]; dbg_cnt += 1; }
-                            if (corr) g2 = g2 - nn;
-                            float rg = std::max(userg ? RG[hi] : RGs[hi], 1.0f);
-                            acc += g2 / (rg * rg);
-                            rr.push_back(std::sqrt(std::max(g2, 0.0f)) / rg);
-                        }
-                        acc /= (double)(vc.size() - kk);
-                        if (aggmed) tvv[v].push_back(quantile_sorted(rr, 0.5));
-                        else tvv[v].push_back((float)std::sqrt(std::max(acc, 0.0)));
-                    }
-                }
-                /* the strongest 10 % gradients: everything from the 90th-percentile position up */
-                size_t k = (size_t)(0.9 * (double)(cand.size() - 1));
-                std::nth_element(cand.begin(), cand.begin() + (ptrdiff_t)k, cand.end(),
-                                 [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
-                ratios.clear();
-                for (size_t i = k; i < cand.size(); i++)
-                    ratios.push_back(cand[i].second);
-                if ((int)ratios.size() < P.min_edge_px)
-                    continue;
-                f.edge_px += (int)ratios.size();
-                tv.push_back(quantile_sorted(ratios, 0.5));
-            }
-        {
-            const int slot[4][2] = {{5, 6}, {7, 8}, {9, 10}, {-1, -1}};
-            for (int v = 0; v < 4; v++) {
-                if (tvv[v].empty()) continue;
-                std::vector<float> t2(tvv[v]);
-                if (slot[v][0] >= 0) f.xf[slot[v][0]] = quantile_sorted(t2, 0.5);
-                if (slot[v][1] >= 0) f.xf[slot[v][1]] = quantile_sorted(t2, 0.75);
-            }
-        }
-        f.tiles = (int)tv.size();
-        if (dbg_cnt > 0) { f.xf[13] = (float)(dbg_g2 / dbg_cnt); f.xf[14] = (float)(dbg_n2 / dbg_cnt); f.xf[15] = (float)(dbg_rg / dbg_cnt); }
-        f.tiles_total = tiles_total;
-        if (tv.empty()) {
-            f.es_q50 = f.es_q75 = f.es_max = NAN;
-        } else {
-            std::vector<float> t2(tv);
-            f.es_q50 = quantile_sorted(t2, 0.5);
-            f.es_q75 = quantile_sorted(t2, 0.75);
-            f.es_max = *std::max_element(tv.begin(), tv.end());
-        }
-    }
-    sw_.mark(2);
-
-    /* --- hf band (G0.5 - G1) and high pass (Y - G1) energy over the box ------------------ */
-    {
-        double e_dog = 0.0, e_hp = 0.0, e_lo = 0.0;
-        for (int yy = y0; yy < y1; yy++) {
-            const float *b1 = B1 + (size_t)yy * W, *b2 = B2 + (size_t)yy * W, *yr = Y + (size_t)yy * W, *b3 = B3 + (size_t)yy * W;
-            VF acc1 = VF::zero(), acc2 = VF::zero(), acc3 = VF::zero();
-            int xx = x0;
-            for (; xx + N <= x1; xx += N) {
-                VF v1 = VF::load(b1 + xx), v2 = VF::load(b2 + xx), vy = VF::load(yr + xx), v3 = VF::load(b3 + xx);
-                VF d = v2 - v1, hp = vy - v1, lo = v1 - v3;
-                acc1 = acc1 + d * d;
-                acc2 = acc2 + hp * hp;
-                acc3 = acc3 + lo * lo;
-            }
-            if (xx < x1) {
-                int m = x1 - xx;
-                VF v1 = VF::loadn(b1 + xx, m), v2 = VF::loadn(b2 + xx, m), vy = VF::loadn(yr + xx, m), v3 = VF::loadn(b3 + xx, m);
-                VF d = v2 - v1, hp = vy - v1, lo = v1 - v3;
-                acc1 = acc1 + d * d;
-                acc2 = acc2 + hp * hp;
-                acc3 = acc3 + lo * lo;
-            }
-            e_dog += hsum(acc1);
-            e_hp += hsum(acc2);
-            e_lo += hsum(acc3);
-        }
-        /* NLF over the box: mean relative noise variance at the box's grey levels */
-        double s2b = 0.0;
-        int ns2 = 0;
-        for (int yy = std::max(0, y0 / 2); yy < std::min(h, y1 / 2); yy++)
-            for (int xx = std::max(0, x0 / 2); xx < std::min(w, x1 / 2); xx++) {
-                s2b += P.nlf2[clampi((int)(Yb[(size_t)yy * w + xx] + 0.5f), 0, 255)];
-                ns2++;
-            }
-        s2b = ns2 ? s2b / ns2 : 1.0;
-
-        f.xf[0] = std::sqrt(Nop[0]);
-        if (std::isfinite(Nop[1]) && std::isfinite(Nop[2])) {
-            double px = (double)bw * bh;
-            double sd = e_dog / px - Nop[1] * s2b, sl = e_lo / px - Nop[2] * s2b, sh = e_hp / px - Nop[0] * s2b;
-            double fl = std::max(sl, 1e-3);
-            f.xf[1] = (float)std::log(std::max(sd, 0.02 * fl) / fl);
-            f.xf[2] = (float)std::log(std::max(sd, 0.05));
-
-            f.xf[3] = (float)std::log(std::max(sh, 0.02 * fl) / fl);
-            f.xf[4] = (float)std::log(std::max(sh, 0.05));
-        }
-        double px = (double)bw * bh;
-        f.band_energy = (float)(e_dog / px);
-        f.hp_energy = (float)(e_hp / px);
-        if (std::isfinite(sn) && sn > 0) {
-            f.hf_snr = (float)std::log((e_dog / px) / ((double)sn * sn * P.dog_norm));
-            f.hp_snr = (float)std::log((e_hp / px) / ((double)sn * sn * P.hp_norm));
-        } else {
-            f.hf_snr = f.hp_snr = NAN;
-        }
-    }
-    /* --- fine scale (sigma 2, full res) for the outline blur ----------------------------- */
-    grad_mag(B3, W, H, 0.5f, MG);                      /* MG = fine |grad| (full res) */
-    sw_.mark(3);
 
     /* --- coarse scale on the half grid: G_2(Yb) ~ G_4(Y); gradient in full-res units ------ */
     gblur(Yb, HB, HT, pad, w, h, P.gc_half);           /* HB = coarse image */
@@ -688,15 +502,159 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     coherence(HCO, HB, HC, nh, 1e-9f);                 /* HCO = coarse coherence */
     sw_.mark(4);
 
+    /* --- per-tile coherent edge steepness: legacy (es_*) and noise-robust (es_n*) ----------
+     * es_n differs from es in the three places where noise enters es:
+     *   gate:      coherence of the coarse (sigma ~4) structure tensor instead of the pixel-gradient
+     *              tensor, whose coherence noise lowers, which shifts the population to strong edges;
+     *   selection: the strongest 10 % by the G1 gradient instead of the pixel gradient, whose noise
+     *              would pick the pixels where noise adds to the edge (positive bias 2 g.n);
+     *   value:     sqrt(mean((|grad Y|^2 - expected noise energy) / range^2)) over the selection,
+     *              with the range taken on the pre-smoothed binned image (RGs). */
+    {
+        std::vector<float> tv, tvn, ratios;
+        std::vector<std::pair<float, float>> cand;     /* (|grad|, |grad| / range) of the candidate pixels */
+        std::vector<std::pair<float, uint32_t>> ncand; /* (G1 |grad|^2, full-res index) of the es_n candidates */
+        const float n_gy = std::isfinite(Nop[NOP_GY]) ? Nop[NOP_GY] : 0.0f;
+        int tiles_total = 0;
+        f.edge_px = 0;
+        for (int ty = y0; ty < std::max(y0 + 1, y1 - P.tile / 2); ty += P.tile)
+            for (int tx = x0; tx < std::max(x0 + 1, x1 - P.tile / 2); tx += P.tile) {
+                tiles_total++;
+                int te = std::min(ty + P.tile, y1), tf = std::min(tx + P.tile, x1);
+                cand.clear();
+                ncand.clear();
+                for (int yy = ty; yy < te; yy++) {
+                    const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w;
+                    const float *co = HA + hr, *rg = RG + hr, *mg = MG + (size_t)yy * W;
+                    const float *cc = HCO + hr, *rs = RGs + hr;
+                    const float *b1 = B1 + (size_t)yy * W, *b1u = B1 + (size_t)std::max(yy - 1, 0) * W, *b1d = B1 + (size_t)std::min(yy + 1, H - 1) * W;
+                    for (int xx = tx; xx < tf; xx++) {
+                        int xh = std::min(xx >> 1, w - 1);
+                        if (co[xh] >= P.coh && rg[xh] >= P.floor)
+                            cand.emplace_back(mg[xx], mg[xx] / rg[xh]);
+                        if (cc[xh] >= P.coh && rs[xh] >= P.floor) {
+                            float gx = b1[std::min(xx + 1, W - 1)] - b1[std::max(xx - 1, 0)], gy = b1d[xx] - b1u[xx];
+                            ncand.emplace_back(gx * gx + gy * gy, (uint32_t)((size_t)yy * W + xx));
+                        }
+                    }
+                }
+                if ((int)ncand.size() >= P.min_cand) {
+                    size_t k = (size_t)(0.9 * (double)(ncand.size() - 1));
+                    std::nth_element(ncand.begin(), ncand.begin() + (ptrdiff_t)k, ncand.end(),
+                                     [](const std::pair<float, uint32_t> &a, const std::pair<float, uint32_t> &b) { return a.first < b.first; });
+                    if ((int)(ncand.size() - k) >= P.min_edge_px) {
+                        double acc = 0.0;
+                        for (size_t j = k; j < ncand.size(); j++) {
+                            uint32_t fi = ncand[j].second;
+                            int yy = (int)(fi / (uint32_t)W), xx = (int)(fi % (uint32_t)W);
+                            size_t hi = (size_t)std::min(yy >> 1, h - 1) * w + std::min(xx >> 1, w - 1);
+                            float g2 = GX[fi] * GX[fi] + GY[fi] * GY[fi] - n_gy * nlf2_at(Yb[hi]);
+                            float rg = std::max(RGs[hi], 1.0f);
+                            acc += g2 / (rg * rg);
+                        }
+                        tvn.push_back((float)std::sqrt(std::max(acc / (double)(ncand.size() - k), 0.0)));
+                    }
+                }
+                if ((int)cand.size() < P.min_cand)
+                    continue;
+                /* the strongest 10 % gradients: everything from the 90th-percentile position up */
+                size_t k = (size_t)(0.9 * (double)(cand.size() - 1));
+                std::nth_element(cand.begin(), cand.begin() + (ptrdiff_t)k, cand.end(),
+                                 [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
+                ratios.clear();
+                for (size_t i = k; i < cand.size(); i++)
+                    ratios.push_back(cand[i].second);
+                if ((int)ratios.size() < P.min_edge_px)
+                    continue;
+                f.edge_px += (int)ratios.size();
+                tv.push_back(quantile_sorted(ratios, 0.5));
+            }
+        f.tiles = (int)tv.size();
+        f.tiles_total = tiles_total;
+        if (tv.empty()) {
+            f.es_q50 = f.es_q75 = f.es_max = NAN;
+        } else {
+            std::vector<float> t2(tv);
+            f.es_q50 = quantile_sorted(t2, 0.5);
+            f.es_q75 = quantile_sorted(t2, 0.75);
+            f.es_max = *std::max_element(tv.begin(), tv.end());
+        }
+        f.tiles_n = (int)tvn.size();
+        if (tvn.empty()) {
+            f.es_n50 = f.es_n75 = NAN;
+        } else {
+            f.es_n50 = quantile_sorted(tvn, 0.5);
+            f.es_n75 = quantile_sorted(tvn, 0.75);
+        }
+    }
+    sw_.mark(2);
+
+    /* --- hf band (G0.5 - G1) and high pass (Y - G1) energy over the box ------------------ */
+    {
+        double e_dog = 0.0, e_hp = 0.0;
+        for (int yy = y0; yy < y1; yy++) {
+            const float *b1 = B1 + (size_t)yy * W, *b2 = B2 + (size_t)yy * W, *yr = Y + (size_t)yy * W;
+            VF acc1 = VF::zero(), acc2 = VF::zero();
+            int xx = x0;
+            for (; xx + N <= x1; xx += N) {
+                VF v1 = VF::load(b1 + xx), v2 = VF::load(b2 + xx), vy = VF::load(yr + xx);
+                VF d = v2 - v1, hp = vy - v1;
+                acc1 = acc1 + d * d;
+                acc2 = acc2 + hp * hp;
+            }
+            if (xx < x1) {
+                int m = x1 - xx;
+                VF v1 = VF::loadn(b1 + xx, m), v2 = VF::loadn(b2 + xx, m), vy = VF::loadn(yr + xx, m);
+                VF d = v2 - v1, hp = vy - v1;
+                acc1 = acc1 + d * d;
+                acc2 = acc2 + hp * hp;
+            }
+            e_dog += hsum(acc1);
+            e_hp += hsum(acc2);
+        }
+        double px = (double)bw * bh;
+        f.band_energy = (float)(e_dog / px);
+        f.hp_energy = (float)(e_hp / px);
+        if (std::isfinite(sn) && sn > 0) {
+            f.hf_snr = (float)std::log((e_dog / px) / ((double)sn * sn * P.dog_norm));
+            f.hp_snr = (float)std::log((e_hp / px) / ((double)sn * sn * P.hp_norm));
+        } else {
+            f.hf_snr = f.hp_snr = NAN;
+        }
+        /* noise-robust: band energy minus the grain's energy in that band at the box's grey levels
+         * (mean relative noise variance over the box), floored, natural log */
+        f.hf_n = f.hp_n = NAN;
+        if (std::isfinite(Nop[NOP_DOG]) && std::isfinite(Nop[NOP_HP])) {
+            const int hx0 = std::max(0, x0 / 2), hx1 = std::min(w, x1 / 2);
+            double s2b = 0.0;
+            int ns2 = 0;
+            for (int yy = std::max(0, y0 / 2); yy < std::min(h, y1 / 2); yy++) {
+                const float *yb = Yb + (size_t)yy * w;
+                for (int xx = hx0; xx < hx1; xx++) s2b += nlf2_at(yb[xx]);
+                ns2 += std::max(hx1 - hx0, 0);
+            }
+            s2b = ns2 ? s2b / ns2 : 1.0;
+            f.hf_n = (float)std::log(std::max(e_dog / px - Nop[NOP_DOG] * s2b, (double)P.hf_n_floor));
+            f.hp_n = (float)std::log(std::max(e_hp / px - Nop[NOP_HP] * s2b, (double)P.hf_n_floor));
+        }
+    }
+    /* --- fine scale (sigma 2, full res) for the outline blur ----------------------------- */
+    grad_mag(B3, W, H, 0.5f, MG);                      /* MG = fine |grad| (full res) */
+    sw_.mark(3);
+
     /* --- outline blur: NMS points of the coarse gradient inside the box ------------------ */
     {
         f.ob_n = f.ob_cand = 0;
         f.ob_med = f.ob_q25 = f.ob_q75 = NAN;
         if (std::isfinite(sn)) {
             const float tan225 = 0.41421356f;
-            std::vector<std::pair<float, float>> sw, swc;
+            std::vector<std::pair<float, float>> sw;
             const float sf2 = P.ob_sf * P.ob_sf, sc2 = P.ob_sc * P.ob_sc;
-            const float noise_bias = 2.0f * sn * sn / (4.0f * 3.14159265f * sf2 * sf2);
+            /* noise bias of the fine-gradient peak (the maximum over 7 samples along the normal):
+             * twice the measured G2-gradient noise energy at the point's grey level; the white-noise
+             * formula only when the flat blocks gave no measurement */
+            const bool have_g2 = std::isfinite(Nop[NOP_G2]);
+            const float noise_bias_white = 2.0f * sn * sn / (4.0f * 3.14159265f * sf2 * sf2);
             const float amin = std::max(P.ob_amin, 8.0f * sn);
             int cand = 0;
             const int hx0 = std::max(0, x0 / 2), hy0 = std::max(0, y0 / 2), hx1 = std::min(w, (x1 + 1) / 2), hy1 = std::min(h, (y1 + 1) / 2);
@@ -761,23 +719,14 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         int px = clampi((int)std::floor(fx + t * nx + 0.5f), 0, W - 1);
                         gfm = std::max(gfm, MG[(size_t)py * W + px]);
                     }
-                    float gfc = std::sqrt(std::max(gfm * gfm - noise_bias, 0.0f));
+                    const float nb2 = have_g2 ? 2.0f * Nop[NOP_G2] * nlf2_at(Yb[(size_t)yy * w + xx]) : noise_bias_white;
+                    float gfc = std::sqrt(std::max(gfm * gfm - nb2, 0.0f));
                     float r = std::max(gfc / (wgt + 1e-9f), 1.0005f);
                     float sb2 = (sc2 - r * r * sf2) / (r * r - 1.0f);
                     float sb = std::sqrt(std::min(std::max(sb2, 0.25f), 100.0f));
                     float amp = wgt * std::sqrt(2.0f * 3.14159265f * (sb * sb + sc2));
                     if (amp >= amin && r <= P.ob_rstep)
                         sw.emplace_back(sb, wgt);
-                    if (std::isfinite(Nop[6])) {
-                        float nb2 = 2.0f * Nop[6] * P.nlf2[clampi((int)(Yb[(size_t)yy * w + xx] + 0.5f), 0, 255)];
-                        float gc2 = std::sqrt(std::max(gfm * gfm - nb2, 0.0f));
-                        float rc = std::max(gc2 / (wgt + 1e-9f), 1.0005f);
-                        float sbc2 = (sc2 - rc * rc * sf2) / (rc * rc - 1.0f);
-                        float sbc = std::sqrt(std::min(std::max(sbc2, 0.25f), 100.0f));
-                        float ampc = wgt * std::sqrt(2.0f * 3.14159265f * (sbc * sbc + sc2));
-                        if (ampc >= amin && rc <= P.ob_rstep)
-                            swc.emplace_back(sbc, wgt);
-                    }
                 }
             }
             f.ob_cand = cand;
@@ -787,11 +736,6 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 f.ob_med = weighted_quantile(sw, 0.5);
                 f.ob_q25 = weighted_quantile(s2, 0.25);
                 f.ob_q75 = weighted_quantile(s2, 0.75);
-            }
-            if (cand >= P.ob_min_cand && (int)swc.size() >= P.ob_min_n) {
-                std::vector<std::pair<float, float>> s3(swc);
-                f.xf[11] = weighted_quantile(swc, 0.5);
-                f.xf[12] = weighted_quantile(s3, 0.25);
             }
         }
     }

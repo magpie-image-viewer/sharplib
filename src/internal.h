@@ -61,6 +61,7 @@ struct Params {
      * mid-tones), measured on the flat blocks of R5 II ISO 6400 - 12800 frames */
     float nlf2[256];
     GKernel gs_half;                 /* half res: pre-smoothing of the binned image for the local range */
+    float hf_n_floor = 0.05f;        /* floor of the noise-subtracted band energies (hf_n, hp_n), grey levels^2 */
     Params()
     {
         static const float nlf_sigma[16] = {0.567f, 0.681f, 0.846f, 0.975f, 1.051f, 1.048f, 0.992f, 0.918f,
