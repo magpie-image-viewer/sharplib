@@ -150,18 +150,24 @@ static void model_legacy(sharp_model *m)
     m->t_sharp = 0.80f; m->t_likely = 0.50f; m->t_unsure = 0.20f;
     m->ob_soft = 3.0f; m->ob_min_n = 22;
     m->kind = SHARP_MODEL_LEGACY;
+    m->b_es2 = 0.0f;
 }
 
 static void model_default(sharp_model *m)
 {
-    /* Noise-robust features, no ISO term: logistic regression (ridge 1e-2 on standardised
-     * features, as tools/evaluate.py) of the user's pass/fail ratings on es_n50, hf_n and ob_q25
-     * over the 249 rated frames of the 837-frame testsel manifest. Out-of-fold accuracy of this
-     * specification: README, "Accuracy"; refit with tools/hiso/fit_default.py. */
+    /* Contrast model, no ISO term: logistic regression (ridge 1e-2 on standardised features, as
+     * tools/evaluate.py) of the user's pass/fail ratings on es_c50, es_n50 and ob_q25 over the 245
+     * rated frames (of 249) of the 837-frame testsel manifest that have all three. The fit weighs
+     * es_c50 and es_n50 almost exactly oppositely, i.e. it reads their difference: the steepness of
+     * the edges that are coherent at the fine scale (feather detail) beyond that of the edges
+     * coherent at the coarse scale (outlines). Both are noise-corrected, so no ISO term is needed.
+     * Out-of-fold accuracy of this specification: README, "Accuracy"; refit with
+     * tools/hiso/fit_model.py --cols es_c50,es_n50,ob_q25. */
     model_legacy(m);
-    m->b0 = -1.18211f; m->b_es = 5.17731f; m->b_hf = 0.43741f; m->b_hp = 0.0f; m->b_ob = -0.65695f; m->b_iso = 0.0f;
-    m->ob_missing = -0.77724f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
-    m->kind = SHARP_MODEL_NOISE_ROBUST;
+    m->b0 = -1.41338f; m->b_es = 89.34243f; m->b_es2 = -89.53411f; m->b_hf = 0.0f; m->b_hp = 0.0f;
+    m->b_ob = -0.69320f; m->b_iso = 0.0f;
+    m->ob_missing = -0.82012f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
+    m->kind = SHARP_MODEL_CONTRAST;
 }
 
 static const sharp_model &model()
@@ -175,16 +181,19 @@ static void classify(sharp_features *f, float iso, const sharp_model &m)
 {
     f->p_sharp = NAN;
     f->band = SHARP_BAND_NODATA;
-    const bool robust = m.kind == SHARP_MODEL_NOISE_ROBUST;
-    const float es = robust ? f->es_n50 : f->es_q75, hf = robust ? f->hf_n : f->hf_snr, hp = robust ? f->hp_n : f->hp_snr;
-    const int tiles = robust ? f->tiles_n : f->tiles;
+    const bool contrast = m.kind == SHARP_MODEL_CONTRAST, robust = contrast || m.kind == SHARP_MODEL_NOISE_ROBUST;
+    const float es = contrast ? f->es_c50 : robust ? f->es_n50 : f->es_q75, hf = robust ? f->hf_n : f->hf_snr, hp = robust ? f->hp_n : f->hp_snr;
+    const float es2 = contrast ? f->es_n50 : NAN;
+    const int tiles = contrast ? f->tiles_c : robust ? f->tiles_n : f->tiles;
     if (tiles == 0 && std::isfinite(hf)) {
         f->band = SHARP_BAND_NOEDGE;
         return;
     }
-    if (!(std::isfinite(es) && std::isfinite(hf)))
+    if (!std::isfinite(es) || (m.b_hf != 0.0f && !std::isfinite(hf)) || (m.b_es2 != 0.0f && !std::isfinite(es2)))
         return;
-    float z = m.b0 + m.b_es * es + m.b_hf * hf;
+    float z = m.b0 + m.b_es * es;
+    if (m.b_es2 != 0.0f) z += m.b_es2 * es2;
+    if (m.b_hf != 0.0f) z += m.b_hf * hf;
     if (m.b_hp != 0.0f && std::isfinite(hp)) z += m.b_hp * hp;
     if (m.b_ob != 0.0f) z += std::isfinite(f->ob_q25) ? m.b_ob * f->ob_q25 : m.ob_missing;
     if (m.b_iso != 0.0f && iso > 0.0f) z += m.b_iso * (float)std::log2(iso / 1600.0);

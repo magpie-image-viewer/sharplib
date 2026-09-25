@@ -90,22 +90,25 @@ typedef struct sharp_features {
     int   tiles_c;        /* tiles that qualified for es_c */
 } sharp_features;
 
-/* Logistic decision model, p = sigmoid(b0 + b_es * ES + b_hf * HF + b_hp * HP + b_ob * ob_q25
- * + b_iso * log2(iso / 1600)), where (ES, HF, HP) are
- *   kind SHARP_MODEL_NOISE_ROBUST (the default): (es_n50, hf_n, hp_n);
- *   kind SHARP_MODEL_LEGACY (version 1):          (es_q75, hf_snr, hp_snr).
- * Missing terms (NaN feature) fall back to the submodel without that feature only for ob (b_ob
- * applies when ob_q25 is finite, else the bias shift ob_missing is added). Bands: p >= t_sharp
- * sharp, >= t_likely likely, >= t_unsure unsure, else soft; 'noedge' when no tile qualified
- * (tiles_n resp. tiles); 'wrongpart' when a sharp/likely region has ob_n >= ob_min_n and
- * ob_med >= ob_soft. */
+/* Logistic decision model, p = sigmoid(b0 + b_es * ES + b_es2 * ES2 + b_hf * HF + b_hp * HP
+ * + b_ob * ob_q25 + b_iso * log2(iso / 1600)), where (ES, ES2, HF, HP) are
+ *   kind SHARP_MODEL_CONTRAST (the default):   (es_c50, es_n50, hf_n, hp_n);
+ *   kind SHARP_MODEL_NOISE_ROBUST:             (es_n50, -,      hf_n, hp_n);
+ *   kind SHARP_MODEL_LEGACY (version 1):       (es_q75, -,      hf_snr, hp_snr).
+ * Terms with a zero coefficient are skipped. Missing terms (NaN feature) fall back to the submodel
+ * without that feature only for ob (b_ob applies when ob_q25 is finite, else the bias shift
+ * ob_missing is added). Bands: p >= t_sharp sharp, >= t_likely likely, >= t_unsure unsure, else
+ * soft; 'noedge' when no tile qualified (tiles_c, tiles_n resp. tiles); 'wrongpart' when a
+ * sharp/likely region has ob_n >= ob_min_n and ob_med >= ob_soft. */
 #define SHARP_MODEL_LEGACY       0
 #define SHARP_MODEL_NOISE_ROBUST 1
+#define SHARP_MODEL_CONTRAST     2
 typedef struct sharp_model {
     float b0, b_es, b_hf, b_hp, b_ob, b_iso, ob_missing;
     float t_sharp, t_likely, t_unsure;
     float ob_soft; int ob_min_n;
     int kind;             /* SHARP_MODEL_* (version 2) */
+    float b_es2;          /* coefficient of the second steepness (es_n50 in kind SHARP_MODEL_CONTRAST) */
 } sharp_model;
 
 SHARP_API int         sharp_version(void);

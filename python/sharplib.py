@@ -25,7 +25,7 @@ _FIELDS = [
     ('hf_n', ctypes.c_float), ('hp_n', ctypes.c_float),
     ('es_c50', ctypes.c_float), ('es_c75', ctypes.c_float), ('tiles_c', ctypes.c_int),
 ]
-MODEL_LEGACY, MODEL_NOISE_ROBUST = 0, 1
+MODEL_LEGACY, MODEL_NOISE_ROBUST, MODEL_CONTRAST = 0, 1, 2
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
 ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
 ERRORS = {0: 'ok', -1: 'bad argument', -2: 'out of memory', -3: 'box too small', -4: 'jpeg decode failed',
@@ -51,7 +51,7 @@ class Model(ctypes.Structure):
     _fields_ = [('b0', ctypes.c_float), ('b_es', ctypes.c_float), ('b_hf', ctypes.c_float), ('b_hp', ctypes.c_float),
                 ('b_ob', ctypes.c_float), ('b_iso', ctypes.c_float), ('ob_missing', ctypes.c_float),
                 ('t_sharp', ctypes.c_float), ('t_likely', ctypes.c_float), ('t_unsure', ctypes.c_float),
-                ('ob_soft', ctypes.c_float), ('ob_min_n', ctypes.c_int), ('kind', ctypes.c_int)]
+                ('ob_soft', ctypes.c_float), ('ob_min_n', ctypes.c_int), ('kind', ctypes.c_int), ('b_es2', ctypes.c_float)]
 
     def as_dict(self):
         return {n: getattr(self, n) for n, _ in self._fields_}
