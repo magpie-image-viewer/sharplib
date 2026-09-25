@@ -8,6 +8,10 @@ Configurations:
            below ISO 1600 (label-free: fa4's own features against the library's, where noise is
            negligible), ob_med; the ISO term is kept as in production ('robust') and, since the
            features no longer drift with noise, also neutralised ('robust_iso1600': iso = 1600)
+  es_c     as robust with es_c75 in place of es_n75 (ISO term neutralised)
+  lib_p    fa4's box probability replaced by the library's own p_sharp (the default contrast model,
+           no ISO term); the detector stage (p_bird, wrong-part and no-bird rules) is fa4's, unchanged.
+           fa4's p_bird weights were fitted on fa4's box p, so this is a drop-in check, not a refit.
 
     fa4_swap_n.py --box feat.csv [--repo <repo>]
 Accuracy is reported per ISO bin with a cluster-bootstrap CI over bursts. fa4's coefficients were
@@ -54,7 +58,9 @@ def main():
           f'fa_hf ~ {hf_map[0]:.4f} hf_n + {hf_map[1]:.4f}')
     det = pd.read_csv(a.det)
     det = det.set_index(det.dir + '/' + det.file)
-    cfg = {'fa4_ref': [], 'legacy': [], 'robust': [], 'robust_iso1600': []}
+    esc_map = affine(d.es_c75[lo].to_numpy(float), d.fa_tile75[lo].to_numpy(float))
+    cfg = {'fa4_ref': [], 'legacy': [], 'robust': [], 'robust_iso1600': [], 'es_c': [], 'lib_p': []}
+    p_fa4 = focus_abs.p_sharp
     for _, r in d.iterrows():
         key = r.dir + '/' + r.file
         s = det.loc[key] if key in det.index else {}
@@ -67,6 +73,14 @@ def main():
         hf = num(r.hf_n) * hf_map[0] + hf_map[1]
         for name, iv in (('robust', iso), ('robust_iso1600', 1600.0)):
             cfg[name].append(focus_abs.classify(es, int(num(r.tiles_n, 0)), hf, iv, num(r.ob_med), int(num(r.ob_n, 0)), *dd)[1])
+        esc = num(r.es_c75) * esc_map[0] + esc_map[1]
+        cfg['es_c'].append(focus_abs.classify(esc, int(num(r.tiles_c, 0)), hf, 1600.0, num(r.ob_med), int(num(r.ob_n, 0)), *dd)[1])
+        p_lib = num(r.p_sharp)
+        focus_abs.p_sharp = lambda t75, hf_, iso_: p_lib    # in-memory only: classify() looks p_sharp up at call time
+        try:
+            cfg['lib_p'].append(focus_abs.classify(float('nan'), int(num(r.tiles_c, 0)), hf, iso, num(r.ob_med), int(num(r.ob_n, 0)), *dd)[1])
+        finally:
+            focus_abs.p_sharp = p_fa4
     for k, v in cfg.items():
         d['band_' + k] = v
     r = d[d.rating.notna() & (d.rc == 0)].reset_index(drop=True)

@@ -80,7 +80,8 @@ typedef struct sharp_features {
     float noise_ref;      /* high-pass (Y - G1) noise sigma at the mid-tones, grey levels (NLF-normalised) */
     float es_n50, es_n75; /* noise-robust coherent-edge steepness per 160 px tile: gate on the coarse
                              (sigma ~4) structure-tensor coherence >= 0.7 and the pre-smoothed local range
-                             >= 40, top 10 % by the G1 gradient, sqrt(mean((|grad|^2 - noise energy) / range^2)) */
+                             >= 40, top 10 % by the G1 gradient, value sqrt(mean((|grad G0.5|^2 - its grain
+                             energy) / range^2)) with grad G0.5 the central difference of the G(0.5) image */
     int   tiles_n;        /* tiles that qualified for es_n */
     float hf_n, hp_n;     /* natural log of the band-pass (G0.5 - G1) / high-pass (Y - G1) energy over the box
                              minus the grain's energy in that band, floored at 0.05 grey levels^2 */

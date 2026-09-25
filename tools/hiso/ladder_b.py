@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure the shared realistic-noise ISO ladder (agent A's make_ladder.py output: ladder.csv with one
 JPEG crop per frame and rung) with this library and report invariance against the clean rung for any
-feature columns, including the experimental xf* slots.
+feature columns (tools/ladder/ladder_eval.py is the main ladder report).
 
     SHARP_LIB=build/libsharp.so ladder_b.py --ladder $W/hiso/A/ladder/ladder.csv --out feats.csv [--feats a,b,...]
 """
