@@ -87,6 +87,9 @@ static std::vector<uint8_t> add_grain(const std::vector<uint8_t> &img, int W, in
 
 /* noise-robustness limits: es_n50 relative change, hf_n change (log units), p_sharp change */
 static const float RB_ES = 0.05f, RB_HF = 0.35f, RB_P = 0.10f;
+/* limit on the change of the default model's contrast es_c50 - es_n50: 0.006, about a third of its
+ * spread over real frames (sd 0.019), i.e. under 0.7 logit units at the default model's weight */
+static const float RB_CON = 0.006f;
 
 static bool same(float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b; }
 static bool close(float a, float b, float tol) { return (std::isnan(a) && std::isnan(b)) || std::fabs(a - b) <= tol * std::max(1.0f, std::fabs(b)); }
@@ -117,8 +120,10 @@ int main()
                   "%s es %g/%g/%g vs %g/%g/%g", nm, f.es_q50, f.es_q75, f.es_max, ref.es_q50, ref.es_q75, ref.es_max);
             CHECK(close(f.es_n50, ref.es_n50, 0.01f) && close(f.es_n75, ref.es_n75, 0.01f),
                   "%s es_n %g/%g vs %g/%g", nm, f.es_n50, f.es_n75, ref.es_n50, ref.es_n75);
-            CHECK(std::abs(f.tiles - ref.tiles) <= 1 && std::abs(f.tiles_n - ref.tiles_n) <= 1,
-                  "%s tiles %d/%d vs %d/%d", nm, f.tiles, f.tiles_n, ref.tiles, ref.tiles_n);
+            CHECK(close(f.es_c50, ref.es_c50, 0.01f) && close(f.es_c75, ref.es_c75, 0.01f),
+                  "%s es_c %g/%g vs %g/%g", nm, f.es_c50, f.es_c75, ref.es_c50, ref.es_c75);
+            CHECK(std::abs(f.tiles - ref.tiles) <= 1 && std::abs(f.tiles_n - ref.tiles_n) <= 1 && std::abs(f.tiles_c - ref.tiles_c) <= 1,
+                  "%s tiles %d/%d/%d vs %d/%d/%d", nm, f.tiles, f.tiles_n, f.tiles_c, ref.tiles, ref.tiles_n, ref.tiles_c);
             CHECK(close(f.ob_med, ref.ob_med, 0.02f) && close(f.ob_q25, ref.ob_q25, 0.02f) && std::abs(f.ob_n - ref.ob_n) <= 2,
                   "%s ob %g/%g n %d vs %g/%g n %d", nm, f.ob_med, f.ob_q25, f.ob_n, ref.ob_med, ref.ob_q25, ref.ob_n);
             CHECK(close(f.hf_snr, ref.hf_snr, 1e-3f) && close(f.hp_snr, ref.hp_snr, 1e-3f) && close(f.hf_n, ref.hf_n, 1e-3f) && close(f.hp_n, ref.hp_n, 1e-3f),
@@ -142,12 +147,16 @@ int main()
         auto base = add_grain(scene(W, H, s, 0.0f), W, H, 1.5f, 99u);
         sharp_features f0;
         CHECK(sharp_measure_u8(base.data(), W, H, W, box, 800.0f, &f0) == 0, "grain base");
-        printf("  grain, sigma %.1f: base es_q50 %.4f es_n50 %.4f hf_snr %.3f hf_n %.3f p %.3f\n", s, f0.es_q50, f0.es_n50, f0.hf_snr, f0.hf_n, f0.p_sharp);
+        printf("  grain, sigma %.1f: base es_q50 %.4f es_n50 %.4f es_c50 %.4f hf_snr %.3f hf_n %.3f p %.3f\n", s, f0.es_q50, f0.es_n50, f0.es_c50, f0.hf_snr, f0.hf_n, f0.p_sharp);
         for (float sd : {3.0f, 5.0f, 7.0f}) {
             auto img = add_grain(scene(W, H, s, 0.0f), W, H, std::sqrt(1.5f * 1.5f + sd * sd), 99u);
             sharp_features f;
             CHECK(sharp_measure_u8(img.data(), W, H, W, box, 800.0f, &f) == 0, "grain %g", sd);
-            const float d_esq = f.es_q50 - f0.es_q50, d_esn = f.es_n50 - f0.es_n50;
+            const float d_esq = f.es_q50 - f0.es_q50, d_esn = f.es_n50 - f0.es_n50, d_esc = f.es_c50 - f0.es_c50;
+            const float d_con = (f.es_c50 - f.es_n50) - (f0.es_c50 - f0.es_n50);
+            printf("    sd %.0f: d es_c50 %+.4f contrast es_c50 - es_n50 %+.4f\n", sd, d_esc, d_con);
+            CHECK(std::fabs(d_esc) < RB_ES * std::fabs(f0.es_c50), "es_c50 moved %g at grain %g, sigma %g", d_esc, sd, s);
+            CHECK(std::fabs(d_con) < RB_CON, "contrast moved %g at grain %g, sigma %g", d_con, sd, s);
             const float d_hfs = f.hf_snr - f0.hf_snr, d_hfn = f.hf_n - f0.hf_n;
             printf("    sd %.0f: d es_q50 %+.4f es_n50 %+.4f  d hf_snr %+.3f hf_n %+.3f  p %.3f (d %+.3f) %s\n", sd, d_esq, d_esn, d_hfs, d_hfn,
                    f.p_sharp, f.p_sharp - f0.p_sharp, sharp_band_name(f.band));
@@ -169,6 +178,14 @@ int main()
         sharp_model_legacy(&leg);
         CHECK(leg.kind == SHARP_MODEL_LEGACY, "legacy model kind %d", leg.kind);
         const float p_def = f.p_sharp;
+        {   /* the default (contrast) kind: z = b0 + b_es es_c50 + b_es2 es_n50 + ob term, no ISO term */
+            const float zc = m.b0 + m.b_es * f.es_c50 + m.b_es2 * f.es_n50 + (std::isfinite(f.ob_q25) ? m.b_ob * f.ob_q25 : m.ob_missing);
+            CHECK(close(p_def, 1.0f / (1.0f + std::exp(-zc)), 1e-4f), "contrast classify p %g vs %g", p_def, 1.0f / (1.0f + std::exp(-zc)));
+            CHECK(m.b_es > 0.0f && m.b_es2 < 0.0f, "contrast weights b_es %g b_es2 %g", m.b_es, m.b_es2);
+            sharp_features g = f;
+            sharp_classify(&g, 25600.0f);
+            CHECK(close(g.p_sharp, p_def, 1e-6f), "default p depends on ISO: %g vs %g", g.p_sharp, p_def);
+        }
         sharp_model_set(&leg);
         sharp_classify(&f, 3200.0f);
         const float es = f.es_q75, hf = f.hf_snr, hp = f.hp_snr;
