@@ -231,6 +231,21 @@ gradient for the value) was chosen after trying about 14 specifications on the s
 frames. The figures below are out of fold for a fixed specification, but the choice of the
 specification was not, so the gain over the legacy model is suggestive, not proven.
 
+**Tried and rejected** (same labels, out of fold, and the ladder):
+
+- lower-noise variants of the contrast: log ratio instead of difference, per-tile paired
+  difference, shared selection for both gates, fine-only candidate set, mean instead of median
+  over tiles, tile sizes 96 / 128 / 224 px, top 20 / 30 / 50 % instead of 10 %, soft coherence
+  gates. None reduced the contrast's ladder spread by more than about 10 %; top 20 % was more
+  accurate but its logit noisier, so it was not adopted;
+- `hf_n` as an extra term (+0.012 [-0.019, +0.043] LOBO, costs ladder invariance), `noise_ref`
+  or an ISO term (worse out of fold);
+- an edge-profile blur width (erf fit across coherent edges, sRGB-linearised): univariate AUC
+  0.780 but redundant with es_c50 (Spearman -0.82); as an added term AUC +0.002
+  [-0.022, +0.024];
+- motion anisotropy (second harmonic of the directional blur): it separates motion blur only
+  through the overall blur, and there are only 5 motion bursts.
+
 ## Accuracy
 
 Ground truth is the user's own ratings only (249 rated single-box `testsel` frames in 53
