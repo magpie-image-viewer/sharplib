@@ -84,10 +84,9 @@ typedef struct sharp_features {
     int   tiles_n;        /* tiles that qualified for es_n */
     float hf_n, hp_n;     /* natural log of the band-pass (G0.5 - G1) / high-pass (Y - G1) energy over the box
                              minus the grain's energy in that band, floored at 0.05 grey levels^2 */
-    float es_c50, es_c75; /* noise-corrected coherent-edge steepness per 160 px tile: gate on the coherence of
-                             the pixel-gradient structure tensor with the expected grain energy removed from
-                             its trace (>= 0.7) and the G0.5-smoothed local range (>= 40), top 10 % by the G1
-                             gradient, sqrt(mean((|grad|^2 - noise energy) / range^2)) */
+    float es_c50, es_c75; /* es_n with a fine-scale gate: coherence of the pixel-gradient structure tensor with
+                             the expected grain energy removed from its trace >= 0.7 (instead of the coarse
+                             tensor's); range, selection and value as es_n */
     int   tiles_c;        /* tiles that qualified for es_c */
 } sharp_features;
 

@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <cstdio>
 #include <cmath>
 #include <vector>
 #include <chrono>
@@ -62,11 +61,10 @@ struct Params {
      * mid-tones), measured on the flat blocks of R5 II ISO 6400 - 12800 frames */
     float nlf2[256];
     GKernel gs_half;                 /* half res: pre-smoothing of the binned image for the local range */
-    GKernel gsc_half;                /* half res: pre-smoothing of the binned image for es_c's local range */
-    float coh_nc = 1.0f;             /* es_c: share of the expected grain energy removed from the structure tensor */
-    int esc_rank = 2;                /* es_c selection: 0 pixel |grad|, 1 |grad G0.5|, 2 |grad G1| */
-    int esc_rms = 1;                 /* es_c tile value: 0 median of the ratios, 1 sqrt(mean((|g|^2 - N) / range^2)) */
-    float esc_top = 0.9f;            /* es_c: selection starts at this quantile of the ranking gradient */
+    /* es_c gate: share of the expected grain energy removed from the structure tensor's trace. 0.8
+     * (not the first-order 1.0) because the noisy tensor's anisotropy term is itself inflated by the
+     * grain; chosen label-free on the ISO ladder, where it zeroes the bias of es_c (README). */
+    float coh_nc = 0.8f;
     float hf_n_floor = 0.05f;        /* floor of the noise-subtracted band energies (hf_n, hp_n), grey levels^2 */
     Params()
     {
@@ -82,12 +80,6 @@ struct Params {
             nlf2[v] = (float)(s * s);
         }
         gs_half.init(0.75);
-        gsc_half.init(0.5);
-        if (const char *e = std::getenv("SHARP_ESC")) {   /* development: "rank,rms,top,coh_nc,range_sigma" */
-            float r = 2, m = 1, t = 0.9f, c = 1.0f, g = 0.5f;
-            sscanf(e, "%f,%f,%f,%f,%f", &r, &m, &t, &c, &g);
-            esc_rank = (int)r; esc_rms = (int)m; esc_top = t; coh_nc = c; gsc_half.init(g);
-        }
         g05.init(0.5); g1.init(1.0); g2.init(2.0);
         gt_half.init(0.75); gc_half.init(2.0); gct_half.init(1.5);
         /* ||a (x) a - b (x) b||^2 = (a.a)^2 + (b.b)^2 - 2 (a.b)^2 */
