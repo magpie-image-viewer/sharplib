@@ -95,6 +95,7 @@ struct Params {
 /* per-thread scratch buffers, grown on demand */
 struct Workspace {
     std::vector<std::vector<float>> bufs;
+    std::vector<std::vector<uint64_t>> raw;
     float *buf(int i, size_t n)
     {
         if ((int)bufs.size() <= i)
@@ -102,6 +103,16 @@ struct Workspace {
         if (bufs[(size_t)i].size() < n)
             bufs[(size_t)i].resize(n);
         return bufs[(size_t)i].data();
+    }
+    /* scratch of n trivially copyable T (uninitialised in the sense that it keeps old contents) */
+    template <class T> T *tbuf(int i, size_t n)
+    {
+        if ((int)raw.size() <= i)
+            raw.resize((size_t)i + 1);
+        const size_t words = (n * sizeof(T) + 7) / 8;
+        if (raw[(size_t)i].size() < words)
+            raw[(size_t)i].resize(words);
+        return reinterpret_cast<T *>(raw[(size_t)i].data());
     }
 };
 

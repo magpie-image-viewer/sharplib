@@ -729,8 +729,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         struct Tab { float *p; float *data() const { return p; } float &operator[](size_t i) const { return p[i]; } };
         const Tab lk{ws.buf(22, rcap)}, lv{ws.buf(23, rcap)}, nk{ws.buf(24, rcap)}, nv{ws.buf(25, rcap)};
         const Tab ck{ws.buf(26, rcap)}, cv{ws.buf(27, rcap)};
-        std::vector<float> tmp(tcap), sel;
-        std::vector<float> tk(tcap), tvv(tcap);        /* one assembled tile */
+        float *const tmp = ws.buf(31, tcap);
+        std::vector<float> sel;
+        const Tab tk{ws.buf(32, tcap)}, tvv{ws.buf(33, tcap)};   /* one assembled tile */
         std::vector<size_t> cell_l((size_t)ncx * ncy + 1), cell_n(cell_l.size()), cell_c(cell_l.size());
         auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl, size_t &cn, size_t &cc) {
             const size_t hi = hr + (size_t)std::min(xx >> 1, w - 1), fi = (size_t)yy * W + xx;
@@ -778,14 +779,19 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         if (!full && !(xx + N <= W - 1 && (xx >> 1) + N / 2 <= w)) break;
                         const VM lm = full ? lanes_lt(N) : lanes_lt(xe - xx);
                         const int xh = xx >> 1;
-                        const VF m = VF::load(mg + xx), rg = dup_half(RGp + hr + xh), rs = dup_half(RGsp + hr + xh);
-                        const VF gx = vh * (VF::load(b + xx + 1) - VF::load(b + xx - 1));
-                        const VF gy = vh * (VF::load(b + xx + Wl) - VF::load(b + xx - Wl));
+                        const VF rg = dup_half(RGp + hr + xh), rs = dup_half(RGsp + hr + xh);
                         const VM gl = mand(lm, mand(cmp_ge(dup_half(HAp + hr + xh), vcoh), cmp_ge(rg, vfl)));
-                        cl += (size_t)compress2(lkp + cl, lvp + cl, gl, m, m / rg);
                         const VM rsok = mand(lm, cmp_ge(rs, vfl));
                         const VM gn = mand(cmp_ge(dup_half(HCOp + hr + xh), vcoh), rsok);
                         const VM gc = mand(cmp_ge(dup_half(HNp + hr + xh), vcoh), rsok);
+                        if (!mbits(mor(gl, mor(gn, gc)))) {   /* no lane passes a gate (about 2/3 of the vectors) */
+                            if (!full) { xx = xe; break; }
+                            continue;
+                        }
+                        const VF m = VF::load(mg + xx);
+                        const VF gx = vh * (VF::load(b + xx + 1) - VF::load(b + xx - 1));
+                        const VF gy = vh * (VF::load(b + xx + Wl) - VF::load(b + xx - Wl));
+                        cl += (size_t)compress2(lkp + cl, lvp + cl, gl, m, m / rg);
                         const VF hx = vh * (VF::load(b2 + xx + 1) - VF::load(b2 + xx - 1));
                         const VF hy = vh * (VF::load(b2 + xx + Wl) - VF::load(b2 + xx - Wl));
                         const VF g1 = gx * gx + gy * gy, v = (hx * hx + hy * hy - dup_half(S2p + hr + xh)) * dup_half(IRp + hr + xh);
@@ -803,7 +809,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
          * keys in the bin that holds rank k; same threshold as a full nth_element, a fraction of the cost. */
         const int NBIN = 2048;
         std::vector<uint32_t> hist(NBIN);
-        std::vector<uint16_t> bin(tcap);
+        uint16_t *const bin = ws.tbuf<uint16_t>(1, tcap);
         auto top_values = [&](const float *dk, const float *dv, size_t c, std::vector<float> &out) {
             const size_t k = (size_t)(0.9 * (double)(c - 1));
             float mx = 0.0f;
@@ -821,7 +827,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             size_t nt = 0;
             for (size_t i = 0; i < c; i++)
                 if (bin[i] == bk) tmp[nt++] = dk[i];
-            std::nth_element(tmp.begin(), tmp.begin() + (ptrdiff_t)(k - cum), tmp.begin() + (ptrdiff_t)nt);
+            std::nth_element(tmp, tmp + (k - cum), tmp + nt);
             const float thr = tmp[k - cum];
             const size_t need = c - k;
             out.clear();
@@ -863,7 +869,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
          * candidates inside that bin are partially sorted. The selected set is the top (c - k) keys,
          * k = 0.9 (c - 1), as in top_values (ties at the threshold broken by value). */
         const int HBN = 256, HB1 = HBN + 1;
-        struct SetIdx { std::vector<uint32_t> cum; std::vector<double> suf; std::vector<float> sk, sv; };
+        struct SetIdx { uint32_t *cum; double *suf; float *sk, *sv; };   /* workspace storage */
         auto prep = [&](const float *dk, const float *dv, const std::vector<size_t> &cs, SetIdx &si) {
             const size_t ncell = (size_t)ncx * ncy, total = cs[ncell];
             VF vmx = VF::zero();                       /* keys >= 0, so the zero padding of loadn is harmless */
@@ -877,17 +883,15 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             const VF vsc = VF::set1(sc);
             for (i0 = 0; i0 + N <= total; i0 += N) (vsqrt(VF::load(dk + i0)) * vsc).store(bpos + i0);
             if (i0 < total) (vsqrt(VF::loadn(dk + i0, (int)(total - i0))) * vsc).storen(bpos + i0, (int)(total - i0));
-            si.cum.assign(ncell * HB1, 0u);
-            si.suf.assign(ncell * HB1, 0.0);
-            si.sk.resize(total);
-            si.sv.resize(total);
-            std::vector<uint8_t> bi(tcap);
+            memset(si.cum, 0, sizeof(uint32_t) * ncell * HB1);
+            uint8_t *const bi = ws.tbuf<uint8_t>(7, tcap);
             uint32_t pos[HBN];
             double vs[HBN];
             for (size_t ci = 0; ci < ncell; ci++) {
                 const size_t a0 = cs[ci], n = cs[ci + 1] - a0;
-                uint32_t *cu = si.cum.data() + ci * HB1;
-                double *su = si.suf.data() + ci * HB1;
+                uint32_t *cu = si.cum + ci * HB1;
+                double *su = si.suf + ci * HB1;
+                su[HBN] = 0.0;
                 std::fill(vs, vs + HBN, 0.0);
                 for (size_t i = 0; i < n; i++) {
                     const int bb = std::min((int)bpos[a0 + i], HBN - 1);
@@ -904,10 +908,14 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 }
             }
         };
-        SetIdx sin_, sic_;
+        const size_t ncell_all = (size_t)ncx * ncy;
+        SetIdx sin_{ws.tbuf<uint32_t>(2, ncell_all * HB1), ws.tbuf<double>(3, ncell_all * HB1),
+                    ws.buf(34, cell_n[ncell_all] + 1), ws.buf(35, cell_n[ncell_all] + 1)};
+        SetIdx sic_{ws.tbuf<uint32_t>(4, ncell_all * HB1), ws.tbuf<double>(5, ncell_all * HB1),
+                    ws.buf(36, cell_c[ncell_all] + 1), ws.buf(37, cell_c[ncell_all] + 1)};
         prep(nk.data(), nv.data(), cell_n, sin_);
         prep(ck.data(), cv.data(), cell_c, sic_);
-        std::vector<std::pair<float, float>> tb(tcap);
+        std::pair<float, float> *const tb = ws.tbuf<std::pair<float, float>>(6, tcap);
         auto rms_tile = [&](const SetIdx &si, const std::vector<size_t> &cs, int cx0, int cx1, int cy0, int cy1,
                             std::vector<float> &tvx) {
             size_t cell[64];
@@ -940,7 +948,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             auto gt = [](const std::pair<float, float> &x, const std::pair<float, float> &y) {
                 return x.first > y.first || (x.first == y.first && x.second > y.second);
             };
-            if (take < nt) std::nth_element(tb.begin(), tb.begin() + (ptrdiff_t)take, tb.begin() + (ptrdiff_t)nt, gt);
+            if (take < nt) std::nth_element(tb, tb + take, tb + nt, gt);
             for (size_t i = 0; i < take && i < nt; i++) acc += tb[i].second;
             tvx.push_back((float)std::sqrt(std::max(acc / (double)need, 0.0)));
         };
