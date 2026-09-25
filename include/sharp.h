@@ -72,6 +72,7 @@ typedef struct sharp_features {
     float p_sharp;        /* probability that the region is sharp */
     int   band;           /* SHARP_BAND_* */
     float ms;             /* wall time of the measurement, milliseconds (0 when not measured) */
+    float xf[16];         /* experimental features (development) */
 } sharp_features;
 
 /* Logistic decision model, p = sigmoid(b0 + b_es * es_q75 + b_hf * hf_snr + b_hp * hp_snr

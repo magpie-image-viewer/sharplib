@@ -49,15 +49,18 @@ static bool parse_box(const std::string &s, int b[4])
 
 static void print_row(FILE *f, const std::string &path, const sharp_features &r, int rc)
 {
-    fprintf(f, "%s,%d,%d,%d,%d,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%d,%d,%.5g,%s,%.3f\n",
+    fprintf(f, "%s,%d,%d,%d,%d,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%d,%d,%.5g,%s,%.3f",
             path.c_str(), rc, r.crop_w, r.crop_h, r.box[0], r.box[1], r.box[2], r.box[3],
             r.noise_sigma, r.es_q50, r.es_q75, r.es_max, r.tiles, r.tiles_total, r.edge_px,
             r.hf_snr, r.hp_snr, r.band_energy, r.hp_energy, r.ob_med, r.ob_q25, r.ob_q75, r.ob_n, r.ob_cand,
             r.p_sharp, sharp_band_name(r.band), r.ms);
+    for (int i = 0; i < 16; i++) fprintf(f, ",%.6g", r.xf[i]);
+    fprintf(f, "\n");
 }
 
 static const char *HEADER = "path,rc,crop_w,crop_h,bx0,by0,bx1,by1,noise_sigma,es_q50,es_q75,es_max,tiles,tiles_total,edge_px,"
-                            "hf_snr,hp_snr,band_energy,hp_energy,ob_med,ob_q25,ob_q75,ob_n,ob_cand,p_sharp,band,ms\n";
+                            "hf_snr,hp_snr,band_energy,hp_energy,ob_med,ob_q25,ob_q75,ob_n,ob_cand,p_sharp,band,ms,"
+                            "xf0,xf1,xf2,xf3,xf4,xf5,xf6,xf7,xf8,xf9,xf10,xf11,xf12,xf13,xf14,xf15\n";
 
 int main(int argc, char **argv)
 {

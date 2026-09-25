@@ -21,6 +21,7 @@ _FIELDS = [
     ('ob_med', ctypes.c_float), ('ob_q25', ctypes.c_float), ('ob_q75', ctypes.c_float),
     ('ob_n', ctypes.c_int), ('ob_cand', ctypes.c_int),
     ('p_sharp', ctypes.c_float), ('band', ctypes.c_int), ('ms', ctypes.c_float),
+    ('xf', ctypes.c_float * 16),
 ]
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
 ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
@@ -35,6 +36,10 @@ class Features(ctypes.Structure):
         d = {}
         for name, _ in _FIELDS:
             v = getattr(self, name)
+            if name == 'xf':
+                for i in range(16):
+                    d['xf%d' % i] = v[i]
+                continue
             d[name] = tuple(v) if name == 'box' else v
         d['band_name'] = BANDS[self.band] if 0 <= self.band < len(BANDS) else '?'
         return d
