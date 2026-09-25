@@ -409,7 +409,7 @@ static void run_axis(float *cur, float *tmp, int w, int h, int k, int axis, bool
  * exact, so the result equals the separable doubling (run_axis) bit for bit. */
 static void local_range_half(const float *b, int w, int h, int kb, float *rng, float *mnv, float *tmp)
 {
-    if (kb > 64) {                                     /* beyond the row-pointer table: separable doubling */
+    if (kb > 64 || N == 1) {   /* beyond the row-pointer table, or scalar (where the doubling is faster) */
         size_t n = (size_t)w * h;
         memcpy(rng, b, sizeof(float) * n);
         memcpy(mnv, b, sizeof(float) * n);
