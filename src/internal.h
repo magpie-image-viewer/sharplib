@@ -48,6 +48,7 @@ struct GKernel {
 struct Params {
     int range_kb = 11;         /* local-range window on the half-res grid (~21 full-res px) */
     int tile = 160;            /* steepness tile size */
+    int n_off = 4;             /* es_n / es_c: tile-grid offsets averaged (0, 1/4, 1/2, 3/4 tile on both axes) */
     float coh = 0.7f;          /* structure-tensor coherence floor for edge pixels */
     float floor = 40.0f;       /* local-range floor (grey levels) */
     int min_cand = 400;        /* candidate pixels a tile needs */

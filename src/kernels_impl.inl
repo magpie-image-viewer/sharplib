@@ -562,8 +562,17 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             float r = std::max(RGs[i], 1.0f);
             IRh[i] = 1.0f / (r * r);
         }
+        /* Candidates are collected once, cell by cell (cells of tile/4 px anchored at the box corner), and
+         * the 160 px tiles are assembled from 4 x 4 cells. es_n / es_c average their tile medians over the
+         * P.n_off grid offsets (0, 40, 80, 120 px on both axes), so they do not depend on where the tile
+         * grid happens to fall on the subject; the legacy es_* use offset 0 only. */
+        const int CS = std::max(P.tile / 4, 1), CPT = P.tile / CS;
+        const int ncx = std::max((x1 - x0 + CS - 1) / CS, 1), ncy = std::max((y1 - y0 + CS - 1) / CS, 1);
         const size_t tcap = (size_t)P.tile * P.tile + 2 * N;
-        std::vector<float> lk(tcap), lv(tcap), nk(tcap), nv(tcap), ck(tcap), cv(tcap), tmp(tcap), sel;
+        const size_t rcap = (size_t)(x1 - x0) * (size_t)(y1 - y0) + 2 * N;
+        std::vector<float> lk(rcap), lv(rcap), nk(rcap), nv(rcap), ck(rcap), cv(rcap), tmp(tcap), sel;
+        std::vector<float> tk(tcap), tvv(tcap);        /* one assembled tile */
+        std::vector<size_t> cell_l((size_t)ncx * ncy + 1), cell_n(cell_l.size()), cell_c(cell_l.size());
         auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl, size_t &cn, size_t &cc) {
             const size_t hi = hr + (size_t)std::min(xx >> 1, w - 1), fi = (size_t)yy * W + xx;
             const float m = MG[fi];
@@ -587,7 +596,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             }
         };
         auto collect = [&](int tx, int tf, int ty, int te, size_t &cl, size_t &cn, size_t &cc) {
-            cl = cn = cc = 0;
+            /* appends to the running counts cl, cn, cc */
             const VF vcoh = VF::set1(P.coh), vfl = VF::set1(P.floor), vh = VF::set1(0.5f);
             for (int yy = ty; yy < te; yy++) {
                 const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w, fr = (size_t)yy * W;
@@ -596,14 +605,19 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                     if (xx & 1) collect_px(yy, xx++, hr, cl, cn, cc);
                     const int xe = std::min({tf, W - 1, 2 * w});
                     const float *mg = MG + fr, *b = B1 + fr, *b2 = B2 + fr;
-                    for (; xx + N <= xe && xx >= 1; xx += N) {
+                    /* full vectors, then one masked vector for the row's tail when its loads stay inside
+                     * the row (full res) and the half-res row; cells are 40 px, so the tail matters */
+                    for (; xx < xe && xx >= 1; xx += N) {
+                        const bool full = xx + N <= xe;
+                        if (!full && !(xx + N <= W - 1 && (xx >> 1) + N / 2 <= w)) break;
+                        const VM lm = full ? lanes_lt(N) : lanes_lt(xe - xx);
                         const int xh = xx >> 1;
                         const VF m = VF::load(mg + xx), rg = dup_half(RG + hr + xh), rs = dup_half(RGs + hr + xh);
                         const VF gx = vh * (VF::load(b + xx + 1) - VF::load(b + xx - 1));
                         const VF gy = vh * (VF::load(b + xx + W) - VF::load(b + xx - W));
-                        const VM gl = mand(cmp_ge(dup_half(HA + hr + xh), vcoh), cmp_ge(rg, vfl));
+                        const VM gl = mand(lm, mand(cmp_ge(dup_half(HA + hr + xh), vcoh), cmp_ge(rg, vfl)));
                         cl += (size_t)compress2(lk.data() + cl, lv.data() + cl, gl, m, m / rg);
-                        const VM rsok = cmp_ge(rs, vfl);
+                        const VM rsok = mand(lm, cmp_ge(rs, vfl));
                         const VM gn = mand(cmp_ge(dup_half(HCO + hr + xh), vcoh), rsok);
                         const VM gc = mand(cmp_ge(dup_half(HN + hr + xh), vcoh), rsok);
                         const VF hx = vh * (VF::load(b2 + xx + 1) - VF::load(b2 + xx - 1));
@@ -611,6 +625,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         const VF g1 = gx * gx + gy * gy, v = (hx * hx + hy * hy - dup_half(S2h + hr + xh)) * dup_half(IRh + hr + xh);
                         cn += (size_t)compress2(nk.data() + cn, nv.data() + cn, gn, g1, v);
                         cc += (size_t)compress2(ck.data() + cc, cv.data() + cc, gc, g1, v);
+                        if (!full) { xx = xe; break; }
                     }
                 }
                 for (; xx < tf; xx++) collect_px(yy, xx, hr, cl, cn, cc);
@@ -648,34 +663,154 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             for (size_t i = 0; i < c && out.size() < need; i++)
                 if (dk[i] == thr) out.push_back(dv[i]);
         };
-        int tiles_total = 0;
-        f.edge_px = 0;
-        for (int ty = y0; ty < std::max(y0 + 1, y1 - P.tile / 2); ty += P.tile)
-            for (int tx = x0; tx < std::max(x0 + 1, x1 - P.tile / 2); tx += P.tile) {
-                tiles_total++;
-                int te = std::min(ty + P.tile, y1), tf = std::min(tx + P.tile, x1);
-                size_t nl, nn, nc;
-                collect(tx, tf, ty, te, nl, nn, nc);
-                /* es_n, es_c tile value: sqrt of the mean grain-subtracted squared steepness */
-                auto rms_tile = [&](const float *dk, const float *dv, size_t c, std::vector<float> &tvx) {
-                    if ((int)c < P.min_cand) return;
-                    top_values(dk, dv, c, sel);
-                    if ((int)sel.size() < P.min_edge_px) return;
-                    double acc = 0.0;
-                    for (float v : sel) acc += v;
-                    tvx.push_back((float)std::sqrt(std::max(acc / (double)sel.size(), 0.0)));
-                };
-                rms_tile(nk.data(), nv.data(), nn, tvn);
-                rms_tile(ck.data(), cv.data(), nc, tvc);
-                if ((int)nl < P.min_cand)
-                    continue;
-                /* the strongest 10 % gradients: everything from the 90th-percentile position up */
-                top_values(lk.data(), lv.data(), nl, sel);
-                if ((int)sel.size() < P.min_edge_px)
-                    continue;
-                f.edge_px += (int)sel.size();
-                tv.push_back(quantile_sorted(sel, 0.5));
+        {   /* collect every cell once */
+            size_t cl = 0, cn = 0, cc = 0;
+            for (int cy = 0; cy < ncy; cy++)
+                for (int cx = 0; cx < ncx; cx++) {
+                    const size_t ci = (size_t)cy * ncx + cx;
+                    cell_l[ci] = cl; cell_n[ci] = cn; cell_c[ci] = cc;
+                    const int ty = y0 + cy * CS, tx = x0 + cx * CS;
+                    collect(tx, std::min(tx + CS, x1), ty, std::min(ty + CS, y1), cl, cn, cc);
+                }
+            const size_t ce = (size_t)ncx * ncy;
+            cell_l[ce] = cl; cell_n[ce] = cn; cell_c[ce] = cc;
+        }
+        /* gather the candidates of cells [cx0, cx1) x [cy0, cy1) of one set into tk / tvv */
+        auto gather = [&](const std::vector<size_t> &cs, const float *dk, const float *dv, int cx0, int cx1, int cy0, int cy1) {
+            size_t c = 0;
+            for (int cy = cy0; cy < cy1; cy++)
+                for (int cx = cx0; cx < cx1; cx++) {
+                    const size_t ci = (size_t)cy * ncx + cx, a = cs[ci], b = cs[ci + 1];
+                    std::copy(dk + a, dk + b, tk.data() + c);
+                    std::copy(dv + a, dv + b, tvv.data() + c);
+                    c += b - a;
+                }
+            return c;
+        };
+        /* es_n, es_c tile value: sqrt of the mean grain-subtracted squared steepness over the top 10 % of
+         * the tile's candidates by key. Every tile at every grid offset is a union of whole cells, so the
+         * selection works from per-cell tables built once: each cell's candidates are bucketed (256 bins on
+         * sqrt(key), scaled to the box maximum, so the bin is monotone in the key) with cumulative bin counts
+         * and suffix sums of the values. Per tile, a binary search over the summed cumulative counts finds
+         * the bin that holds the threshold rank, the suffix sums give the values above it, and only the
+         * candidates inside that bin are partially sorted. The selected set is the top (c - k) keys,
+         * k = 0.9 (c - 1), as in top_values (ties at the threshold broken by value). */
+        const int HBN = 256, HB1 = HBN + 1;
+        struct SetIdx { std::vector<uint32_t> cum; std::vector<double> suf; std::vector<float> sk, sv; };
+        auto prep = [&](const float *dk, const float *dv, const std::vector<size_t> &cs, SetIdx &si) {
+            const size_t ncell = (size_t)ncx * ncy, total = cs[ncell];
+            float mx = 0.0f;
+            for (size_t i = 0; i < total; i++) mx = std::max(mx, dk[i]);
+            const float sc = mx > 0.0f ? (float)(HBN - 1) / std::sqrt(mx) : 0.0f;
+            si.cum.assign(ncell * HB1, 0u);
+            si.suf.assign(ncell * HB1, 0.0);
+            si.sk.resize(total);
+            si.sv.resize(total);
+            std::vector<uint8_t> bi(tcap);
+            uint32_t pos[HBN];
+            double vs[HBN];
+            for (size_t ci = 0; ci < ncell; ci++) {
+                const size_t a0 = cs[ci], n = cs[ci + 1] - a0;
+                uint32_t *cu = si.cum.data() + ci * HB1;
+                double *su = si.suf.data() + ci * HB1;
+                std::fill(vs, vs + HBN, 0.0);
+                for (size_t i = 0; i < n; i++) {
+                    const int bb = std::min((int)(std::sqrt(dk[a0 + i]) * sc), HBN - 1);
+                    bi[i] = (uint8_t)bb;
+                    cu[bb + 1]++;
+                    vs[bb] += dv[a0 + i];
+                }
+                for (int bb = 0; bb < HBN; bb++) { cu[bb + 1] += cu[bb]; pos[bb] = cu[bb]; }
+                for (int bb = HBN - 1; bb >= 0; bb--) su[bb] = su[bb + 1] + vs[bb];
+                for (size_t i = 0; i < n; i++) {
+                    const uint32_t q = pos[bi[i]]++;
+                    si.sk[a0 + q] = dk[a0 + i];
+                    si.sv[a0 + q] = dv[a0 + i];
+                }
             }
+        };
+        SetIdx sin_, sic_;
+        prep(nk.data(), nv.data(), cell_n, sin_);
+        prep(ck.data(), cv.data(), cell_c, sic_);
+        std::vector<std::pair<float, float>> tb(tcap);
+        auto rms_tile = [&](const SetIdx &si, const std::vector<size_t> &cs, int cx0, int cx1, int cy0, int cy1,
+                            std::vector<float> &tvx) {
+            size_t cell[64];
+            int nce = 0;
+            for (int cy = cy0; cy < cy1; cy++)
+                for (int cx = cx0; cx < cx1 && nce < 64; cx++) cell[nce++] = (size_t)cy * ncx + cx;
+            auto C = [&](int bb) {                    /* candidates of the tile with bin < bb */
+                size_t t = 0;
+                for (int j = 0; j < nce; j++) t += si.cum[cell[j] * HB1 + bb];
+                return t;
+            };
+            const size_t c = C(HBN);
+            if ((int)c < P.min_cand) return;
+            const size_t k = (size_t)(0.9 * (double)(c - 1)), need = c - k;
+            if ((int)need < P.min_edge_px) return;
+            int lo = 0, hi = HBN - 1;                 /* smallest bin bk with C(bk + 1) > k */
+            while (lo < hi) {
+                const int mid = (lo + hi) / 2;
+                if (C(mid + 1) > k) hi = mid; else lo = mid + 1;
+            }
+            const int bk = lo;
+            const size_t below = C(bk), inb = C(bk + 1) - below, above = c - below - inb, take = need - above;
+            double acc = 0.0;
+            size_t nt = 0;
+            for (int j = 0; j < nce; j++) {
+                const size_t ci = cell[j], a0 = cs[ci];
+                acc += si.suf[ci * HB1 + bk + 1];
+                for (size_t i = a0 + si.cum[ci * HB1 + bk]; i < a0 + si.cum[ci * HB1 + bk + 1]; i++) tb[nt++] = {si.sk[i], si.sv[i]};
+            }
+            auto gt = [](const std::pair<float, float> &x, const std::pair<float, float> &y) {
+                return x.first > y.first || (x.first == y.first && x.second > y.second);
+            };
+            if (take < nt) std::nth_element(tb.begin(), tb.begin() + (ptrdiff_t)take, tb.begin() + (ptrdiff_t)nt, gt);
+            for (size_t i = 0; i < take && i < nt; i++) acc += tb[i].second;
+            tvx.push_back((float)std::sqrt(std::max(acc / (double)need, 0.0)));
+        };
+        /* tile spans in cells at grid offset k (in cells): starts at -k, CPT cells wide, clipped to the box;
+         * a clipped tile is kept when it is longer than half a tile or spans the whole box */
+        auto spans = [&](int nc, int extent, int k, std::vector<std::pair<int, int>> &out) {
+            out.clear();
+            for (int s = -k; s < nc; s += CPT) {
+                const int a = std::max(s, 0), b = std::min(s + CPT, nc);
+                if (b <= a) continue;
+                const int len = std::min(b * CS, extent) - a * CS;
+                if (len * 2 > P.tile || (a == 0 && b == nc)) out.emplace_back(a, b);
+            }
+        };
+        const int n_off = std::max(1, std::min(P.n_off, CPT));
+        double sn50 = 0.0, sn75 = 0.0, sc50 = 0.0, sc75 = 0.0;
+        int kn = 0, kc = 0, tn_max = 0, tc_max = 0, tiles_total = 0;
+        f.edge_px = 0;
+        std::vector<std::pair<int, int>> sx, sy;
+        for (int oi = 0; oi < n_off; oi++) {
+            const int k = oi * CPT / n_off;
+            spans(ncx, x1 - x0, k, sx);
+            spans(ncy, y1 - y0, k, sy);
+            tvn.clear(); tvc.clear();
+            for (const auto &ry : sy)
+                for (const auto &rx : sx) {
+                    rms_tile(sin_, cell_n, rx.first, rx.second, ry.first, ry.second, tvn);
+                    rms_tile(sic_, cell_c, rx.first, rx.second, ry.first, ry.second, tvc);
+                    if (oi != 0) continue;
+                    tiles_total++;
+                    const size_t nl = gather(cell_l, lk.data(), lv.data(), rx.first, rx.second, ry.first, ry.second);
+                    if ((int)nl < P.min_cand)
+                        continue;
+                    /* the strongest 10 % gradients: everything from the 90th-percentile position up */
+                    top_values(tk.data(), tvv.data(), nl, sel);
+                    if ((int)sel.size() < P.min_edge_px)
+                        continue;
+                    f.edge_px += (int)sel.size();
+                    tv.push_back(quantile_sorted(sel, 0.5));
+                }
+            tn_max = std::max(tn_max, (int)tvn.size());
+            tc_max = std::max(tc_max, (int)tvc.size());
+            if (!tvn.empty()) { sn50 += quantile_sorted(tvn, 0.5); sn75 += quantile_sorted(tvn, 0.75); kn++; }
+            if (!tvc.empty()) { sc50 += quantile_sorted(tvc, 0.5); sc75 += quantile_sorted(tvc, 0.75); kc++; }
+        }
         f.tiles = (int)tv.size();
         f.tiles_total = tiles_total;
         if (tv.empty()) {
@@ -686,20 +821,13 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             f.es_q75 = quantile_sorted(t2, 0.75);
             f.es_max = *std::max_element(tv.begin(), tv.end());
         }
-        f.tiles_n = (int)tvn.size();
-        if (tvn.empty()) {
-            f.es_n50 = f.es_n75 = NAN;
-        } else {
-            f.es_n50 = quantile_sorted(tvn, 0.5);
-            f.es_n75 = quantile_sorted(tvn, 0.75);
-        }
-        f.tiles_c = (int)tvc.size();
-        if (tvc.empty()) {
-            f.es_c50 = f.es_c75 = NAN;
-        } else {
-            f.es_c50 = quantile_sorted(tvc, 0.5);
-            f.es_c75 = quantile_sorted(tvc, 0.75);
-        }
+        /* tiles_n / tiles_c: the most tiles that qualified at any offset (0 only when none did) */
+        f.tiles_n = tn_max;
+        f.es_n50 = kn ? (float)(sn50 / kn) : NAN;
+        f.es_n75 = kn ? (float)(sn75 / kn) : NAN;
+        f.tiles_c = tc_max;
+        f.es_c50 = kc ? (float)(sc50 / kc) : NAN;
+        f.es_c75 = kc ? (float)(sc75 / kc) : NAN;
     }
     sw_.mark(2);
 

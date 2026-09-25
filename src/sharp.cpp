@@ -161,13 +161,14 @@ static void model_default(sharp_model *m)
      * es_c50 and es_n50 almost exactly oppositely, i.e. it reads their difference: the steepness of
      * the edges that are coherent at the fine scale (feather detail) beyond that of the edges
      * coherent at the coarse scale (outlines). Both are noise-corrected, so no ISO term is needed.
+     * Both are averaged over four tile-grid offsets, so the fit does not depend on one grid placement.
      * The specification was chosen after trying about 14 on the same 249 labels, so its gain over the
      * legacy model is not proven. Out-of-fold accuracy: README, "Accuracy"; refit with
      * tools/hiso/fit_model.py --cols es_c50,es_n50,ob_q25. */
     model_legacy(m);
-    m->b0 = -1.54242f; m->b_es = 111.61583f; m->b_es2 = -112.63704f; m->b_hf = 0.0f; m->b_hp = 0.0f;
-    m->b_ob = -0.68468f; m->b_iso = 0.0f;
-    m->ob_missing = -0.81004f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
+    m->b0 = -1.06678f; m->b_es = 103.02996f; m->b_es2 = -105.25757f; m->b_hf = 0.0f; m->b_hp = 0.0f;
+    m->b_ob = -0.77780f; m->b_iso = 0.0f;
+    m->ob_missing = -0.92021f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
     m->kind = SHARP_MODEL_CONTRAST;
 }
 

@@ -82,14 +82,16 @@ typedef struct sharp_features {
                              (sigma ~4) structure-tensor coherence >= 0.7 and the pre-smoothed local range
                              >= 40, top 10 % by the G1 gradient, value sqrt(mean((|grad G0.5|^2 - its grain
                              energy) / range^2)) with grad G0.5 the central difference of the G(0.5) image */
-    int   tiles_n;        /* tiles that qualified for es_n */
+    int   tiles_n;        /* tiles that qualified for es_n (the most at any grid offset) */
     float hf_n, hp_n;     /* natural log of the band-pass (G0.5 - G1) / high-pass (Y - G1) energy over the box
                              minus the grain's energy in that band, floored at 0.05 grey levels^2 */
     float es_c50, es_c75; /* noise-corrected coherent-edge steepness per 160 px tile: gate on the coherence of
                              the pixel-gradient structure tensor with 0.8 of the expected grain energy removed
                              from its trace (>= 0.7) and the pre-smoothed local range (>= 40); selection and
-                             value as es_n (A's es_c, hiso-a) */
-    int   tiles_c;        /* tiles that qualified for es_c */
+                             value as es_n (A's es_c, hiso-a).
+                             es_n and es_c are the tile quantiles averaged over four grid offsets (0, 40, 80,
+                             120 px on both axes), so they do not depend on where the tile grid falls */
+    int   tiles_c;        /* tiles that qualified for es_c (the most at any grid offset) */
 } sharp_features;
 
 /* Logistic decision model, p = sigmoid(b0 + b_es * ES + b_es2 * ES2 + b_hf * HF + b_hp * HP
