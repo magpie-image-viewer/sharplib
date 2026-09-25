@@ -84,9 +84,10 @@ typedef struct sharp_features {
     int   tiles_n;        /* tiles that qualified for es_n */
     float hf_n, hp_n;     /* natural log of the band-pass (G0.5 - G1) / high-pass (Y - G1) energy over the box
                              minus the grain's energy in that band, floored at 0.05 grey levels^2 */
-    float es_c50, es_c75; /* es_n with a fine-scale gate: coherence of the pixel-gradient structure tensor with
-                             the expected grain energy removed from its trace >= 0.7 (instead of the coarse
-                             tensor's); range, selection and value as es_n */
+    float es_c50, es_c75; /* noise-corrected coherent-edge steepness per 160 px tile: gate on the coherence of
+                             the pixel-gradient structure tensor with 0.8 of the expected grain energy removed
+                             from its trace (>= 0.7) and the pre-smoothed local range (>= 40); selection and
+                             value as es_n (A's es_c, hiso-a) */
     int   tiles_c;        /* tiles that qualified for es_c */
 } sharp_features;
 
@@ -112,7 +113,11 @@ typedef struct sharp_model {
 } sharp_model;
 
 SHARP_API int         sharp_version(void);
-/* Debug: cumulative per-stage measurement time of the calling thread (16 doubles, ms); reset clears. */
+/* Debug: cumulative per-stage measurement time of the calling thread (16 doubles, ms); reset clears.
+ * Stages of the measurement, in execution order: 6 binning and local range, 7 pre-smoothed binned
+ * image and its range, 8 full-res blurs (G1, G0.5, G2), 0 noise blocks, 1 gradients and fine
+ * structure tensor, 4 coarse scale, 2 steepness tiles (es and es_n), 3 hf band energies, 5 outline
+ * blur. (Version 1 had stages 0-5 only; its stage 0 covered 6, 7, 8 and 0.) */
 SHARP_API void        sharp_profile_ms(double *out16, int reset);
 SHARP_API const char *sharp_isa_name(int isa);
 SHARP_API int         sharp_isa_available(int isa);     /* 1 when the CPU can run that path */

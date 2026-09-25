@@ -1,5 +1,9 @@
 /* avx512 instantiation of the kernels (see kernels_impl.inl, simd.h). */
+#if SHARP_AVX512_YMM
+#define SHARP_ISA_LEVEL 1     /* experiment: 256-bit vectors on the AVX-512 unit */
+#else
 #define SHARP_ISA_LEVEL 2
+#endif
 #define SHARP_ISA_NS isa_avx512
 #include "kernels_impl.inl"
 namespace sharp { namespace isa_avx512 {

@@ -1,5 +1,6 @@
-/* Tests: SIMD paths against the scalar path (element-wise features bit-exact, reductions within
- * tolerance), blur-series monotonicity on a synthetic textured image, small-box and API checks. */
+/* Tests: SIMD paths against the scalar path (agreement within a tolerance), noise robustness of the
+ * version-2 features and the default model under added low-pass grain, blur-series monotonicity on a
+ * synthetic textured image, model kinds, small-box and API checks. */
 #include "sharp.h"
 #include <cmath>
 #include <cstdio>
@@ -58,6 +59,35 @@ static std::vector<uint8_t> scene(int W, int H, double sigma, float noise)
     return out;
 }
 
+/* add low-pass grain of standard deviation sd: white noise blurred by a 3x3 binomial kernel (the
+ * embedded JPEG's grain is low-pass after demosaic, in-camera NR and quantisation), rescaled */
+static std::vector<uint8_t> add_grain(const std::vector<uint8_t> &img, int W, int H, float sd, uint32_t seed)
+{
+    std::vector<float> n((size_t)W * H), t((size_t)W * H);
+    rng = seed;
+    for (auto &v : n) v = gauss();
+    const float k[3] = {0.25f, 0.5f, 0.25f};
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float a = 0;
+            for (int i = -1; i <= 1; i++) a += k[i + 1] * n[(size_t)y * W + std::min(std::max(x + i, 0), W - 1)];
+            t[(size_t)y * W + x] = a;
+        }
+    std::vector<uint8_t> out(img.size());
+    const float gain = sd / 0.6124f;   /* sd of the 2-D binomial-filtered unit white noise: 0.375 -> sqrt 0.6124 */
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float a = 0;
+            for (int i = -1; i <= 1; i++) a += k[i + 1] * t[(size_t)std::min(std::max(y + i, 0), H - 1) * W + x];
+            float v = img[(size_t)y * W + x] + gain * a;
+            out[(size_t)y * W + x] = (uint8_t)std::min(255.0f, std::max(0.0f, v + 0.5f));
+        }
+    return out;
+}
+
+/* noise-robustness limits: es_n50 relative change, hf_n change (log units), p_sharp change */
+static const float RB_ES = 0.05f, RB_HF = 0.35f, RB_P = 0.10f;
+
 static bool same(float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b; }
 static bool close(float a, float b, float tol) { return (std::isnan(a) && std::isnan(b)) || std::fabs(a - b) <= tol * std::max(1.0f, std::fabs(b)); }
 
@@ -67,7 +97,9 @@ int main()
     const int W = 700, H = 520;
     int box[4] = {60, 40, 640, 480};
 
-    /* --- ISA equivalence ------------------------------------------------------------- */
+    /* --- ISA agreement (within a tolerance: reductions differ in order, the AVX-512 unit may use FMA) --- */
+    sharp_model mdef;
+    sharp_model_default(&mdef);
     for (float noise : {0.0f, 3.0f, 12.0f}) {
         auto img = scene(W, H, 1.2, noise);
         sharp_features ref;
@@ -78,21 +110,74 @@ int main()
             CHECK(sharp_set_isa(isa) == isa, "set isa %d", isa);
             sharp_features f;
             CHECK(sharp_measure_u8(img.data(), W, H, W, box, 3200.0f, &f) == 0, "%s measure", sharp_isa_name(isa));
-            /* element-wise pipelines: identical selections and quantiles */
-            CHECK(same(f.noise_sigma, ref.noise_sigma), "%s noise_sigma %g vs %g", sharp_isa_name(isa), f.noise_sigma, ref.noise_sigma);
-            CHECK(same(f.es_q75, ref.es_q75) && same(f.es_q50, ref.es_q50) && same(f.es_max, ref.es_max),
-                  "%s es %g/%g/%g vs %g/%g/%g", sharp_isa_name(isa), f.es_q50, f.es_q75, f.es_max, ref.es_q50, ref.es_q75, ref.es_max);
-            CHECK(f.tiles == ref.tiles && f.edge_px == ref.edge_px, "%s tiles %d/%d vs %d/%d", sharp_isa_name(isa), f.tiles, f.edge_px, ref.tiles, ref.edge_px);
-            CHECK(same(f.ob_med, ref.ob_med) && same(f.ob_q25, ref.ob_q25) && f.ob_n == ref.ob_n && f.ob_cand == ref.ob_cand,
-                  "%s ob %g/%g n %d/%d vs %g/%g n %d/%d", sharp_isa_name(isa), f.ob_med, f.ob_q25, f.ob_n, f.ob_cand, ref.ob_med, ref.ob_q25, ref.ob_n, ref.ob_cand);
-            /* reductions: summation order differs with the vector width */
-            CHECK(close(f.hf_snr, ref.hf_snr, 1e-5f) && close(f.hp_snr, ref.hp_snr, 1e-5f),
-                  "%s hf %g/%g vs %g/%g", sharp_isa_name(isa), f.hf_snr, f.hp_snr, ref.hf_snr, ref.hp_snr);
-            CHECK(close(f.p_sharp, ref.p_sharp, 1e-5f) && f.band == ref.band, "%s p %g band %d vs %g %d", sharp_isa_name(isa), f.p_sharp, f.band, ref.p_sharp, ref.band);
-            printf("  noise %4.1f %-7s es_q75 %.4f hf %.4f ob %.3f (n %d) sn %.3f p %.3f %s  %.2f ms\n", noise, sharp_isa_name(isa),
-                   f.es_q75, f.hf_snr, f.ob_med, f.ob_n, f.noise_sigma, f.p_sharp, sharp_band_name(f.band), f.ms);
+            const char *nm = sharp_isa_name(isa);
+            CHECK(close(f.noise_sigma, ref.noise_sigma, 1e-3f) && close(f.noise_ref, ref.noise_ref, 1e-3f),
+                  "%s noise %g/%g vs %g/%g", nm, f.noise_sigma, f.noise_ref, ref.noise_sigma, ref.noise_ref);
+            CHECK(close(f.es_q75, ref.es_q75, 0.01f) && close(f.es_q50, ref.es_q50, 0.01f) && close(f.es_max, ref.es_max, 0.01f),
+                  "%s es %g/%g/%g vs %g/%g/%g", nm, f.es_q50, f.es_q75, f.es_max, ref.es_q50, ref.es_q75, ref.es_max);
+            CHECK(close(f.es_n50, ref.es_n50, 0.01f) && close(f.es_n75, ref.es_n75, 0.01f),
+                  "%s es_n %g/%g vs %g/%g", nm, f.es_n50, f.es_n75, ref.es_n50, ref.es_n75);
+            CHECK(std::abs(f.tiles - ref.tiles) <= 1 && std::abs(f.tiles_n - ref.tiles_n) <= 1,
+                  "%s tiles %d/%d vs %d/%d", nm, f.tiles, f.tiles_n, ref.tiles, ref.tiles_n);
+            CHECK(close(f.ob_med, ref.ob_med, 0.02f) && close(f.ob_q25, ref.ob_q25, 0.02f) && std::abs(f.ob_n - ref.ob_n) <= 2,
+                  "%s ob %g/%g n %d vs %g/%g n %d", nm, f.ob_med, f.ob_q25, f.ob_n, ref.ob_med, ref.ob_q25, ref.ob_n);
+            CHECK(close(f.hf_snr, ref.hf_snr, 1e-3f) && close(f.hp_snr, ref.hp_snr, 1e-3f) && close(f.hf_n, ref.hf_n, 1e-3f) && close(f.hp_n, ref.hp_n, 1e-3f),
+                  "%s hf %g/%g/%g/%g vs %g/%g/%g/%g", nm, f.hf_snr, f.hp_snr, f.hf_n, f.hp_n, ref.hf_snr, ref.hp_snr, ref.hf_n, ref.hp_n);
+            /* the band may differ only when p_sharp sits at a threshold */
+            bool near_t = false;
+            for (float t : {mdef.t_sharp, mdef.t_likely, mdef.t_unsure}) near_t |= std::fabs(ref.p_sharp - t) < 0.02f;
+            CHECK(close(f.p_sharp, ref.p_sharp, 0.01f) && (f.band == ref.band || near_t), "%s p %g band %d vs %g %d", nm, f.p_sharp, f.band, ref.p_sharp, ref.band);
+            printf("  noise %4.1f %-7s es_q75 %.4f es_n50 %.4f hf %.4f hf_n %.4f ob %.3f (n %d) sn %.3f p %.3f %s  %.2f ms\n", noise, nm,
+                   f.es_q75, f.es_n50, f.hf_snr, f.hf_n, f.ob_med, f.ob_n, f.noise_sigma, f.p_sharp, sharp_band_name(f.band), f.ms);
         }
         sharp_set_isa(-1);
+    }
+
+    /* --- noise robustness: low-pass grain added to a sharp and a soft scene ---------------------
+     * The version-2 features must stay close to their values at the base grain (hf_n much closer than
+     * hf_snr, which falls by 1-2.6 log units here); the default model's p_sharp must barely move.
+     * The synthetic grain is signal-independent while the NLF template is not, so hf_n still drifts a
+     * little on the soft scene; the realistic check is the ISO ladder (README). */
+    for (double s : {1.0, 2.0}) {
+        auto base = add_grain(scene(W, H, s, 0.0f), W, H, 1.5f, 99u);
+        sharp_features f0;
+        CHECK(sharp_measure_u8(base.data(), W, H, W, box, 800.0f, &f0) == 0, "grain base");
+        printf("  grain, sigma %.1f: base es_q50 %.4f es_n50 %.4f hf_snr %.3f hf_n %.3f p %.3f\n", s, f0.es_q50, f0.es_n50, f0.hf_snr, f0.hf_n, f0.p_sharp);
+        for (float sd : {3.0f, 5.0f, 7.0f}) {
+            auto img = add_grain(scene(W, H, s, 0.0f), W, H, std::sqrt(1.5f * 1.5f + sd * sd), 99u);
+            sharp_features f;
+            CHECK(sharp_measure_u8(img.data(), W, H, W, box, 800.0f, &f) == 0, "grain %g", sd);
+            const float d_esq = f.es_q50 - f0.es_q50, d_esn = f.es_n50 - f0.es_n50;
+            const float d_hfs = f.hf_snr - f0.hf_snr, d_hfn = f.hf_n - f0.hf_n;
+            printf("    sd %.0f: d es_q50 %+.4f es_n50 %+.4f  d hf_snr %+.3f hf_n %+.3f  p %.3f (d %+.3f) %s\n", sd, d_esq, d_esn, d_hfs, d_hfn,
+                   f.p_sharp, f.p_sharp - f0.p_sharp, sharp_band_name(f.band));
+            CHECK(std::fabs(d_esn) < RB_ES * std::fabs(f0.es_n50),
+                  "es_n50 moved %g (es_q50 %g) at grain %g, sigma %g", d_esn, d_esq, sd, s);
+            CHECK(std::fabs(d_hfn) < RB_HF && std::fabs(d_hfn) < std::fabs(d_hfs), "hf_n moved %g (hf_snr %g) at grain %g, sigma %g", d_hfn, d_hfs, sd, s);
+            CHECK(std::fabs(f.p_sharp - f0.p_sharp) < RB_P, "p_sharp moved %g at grain %g, sigma %g", f.p_sharp - f0.p_sharp, sd, s);
+        }
+    }
+
+    /* --- model kinds -------------------------------------------------------------------- */
+    {
+        auto img = scene(W, H, 1.0, 2.0f);
+        sharp_features f;
+        sharp_model m, leg;
+        sharp_measure_u8(img.data(), W, H, W, box, 3200.0f, &f);
+        sharp_model_get(&m);
+        CHECK(m.kind == SHARP_MODEL_CONTRAST && m.b_iso == 0.0f, "default model kind %d b_iso %g", m.kind, m.b_iso);
+        sharp_model_legacy(&leg);
+        CHECK(leg.kind == SHARP_MODEL_LEGACY, "legacy model kind %d", leg.kind);
+        const float p_def = f.p_sharp;
+        sharp_model_set(&leg);
+        sharp_classify(&f, 3200.0f);
+        const float es = f.es_q75, hf = f.hf_snr, hp = f.hp_snr;
+        const float z = leg.b0 + leg.b_es * es + leg.b_hf * hf + leg.b_hp * hp + leg.b_iso * std::log2(3200.0f / 1600.0f)
+                        + (std::isfinite(f.ob_q25) ? leg.b_ob * f.ob_q25 : leg.ob_missing);
+        CHECK(close(f.p_sharp, 1.0f / (1.0f + std::exp(-z)), 1e-4f), "legacy classify p %g vs %g", f.p_sharp, 1.0f / (1.0f + std::exp(-z)));
+        sharp_model_set(&m);
+        sharp_classify(&f, 3200.0f);
+        CHECK(close(f.p_sharp, p_def, 1e-6f), "default classify p %g vs %g", f.p_sharp, p_def);
     }
 
     /* --- blur series: steepness falls, outline blur rises, hf falls ------------------ */

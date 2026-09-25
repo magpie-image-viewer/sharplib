@@ -40,8 +40,12 @@ if(SHARP_X86)
   target_compile_definitions(sharp PRIVATE SHARP_HAVE_X86=1)
 endif()
 
-# Per-path flags. No fused multiply-add anywhere: the SIMD paths use separate mul / add
-# intrinsics and the scalar path must not contract either, so element-wise results match bit for bit.
+# Per-path flags. The paths agree within a tolerance, not bit for bit. The AVX-512 unit's options are
+# a cache variable (SHARP_AVX512_OPTS). Measured on Zen 5 (Ryzen AI 7 PRO 350, single thread, 453 crops):
+# -march=znver5 or -march=znver4 -mtune=znver5 with -ffp-contract=fast gave no speedup over these
+# generic AVX-512 flags (5.6 vs 5.3-5.6 ms/frame, within noise), and 256-bit vectors on the same unit
+# (-DSHARP_AVX512_YMM=1) were about 6 % slower in every stage, so the default stays generic 512-bit,
+# which also runs on Zen 4 and Intel AVX-512 CPUs.
 if(MSVC)
   target_compile_options(sharp PRIVATE /O2 /fp:precise /EHsc)
   if(SHARP_X86)
@@ -53,7 +57,8 @@ else()
   if(SHARP_X86)
     # the scalar unit stays at the baseline (x86-64 SSE2) so it runs on any CPU
     set_source_files_properties(src/kernels_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mbmi;-mbmi2;-mpopcnt;-mno-avx512f")
-    set_source_files_properties(src/kernels_avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mpopcnt;-mfma;-mbmi;-mbmi2")
+    set(SHARP_AVX512_OPTS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mpopcnt;-mfma;-mbmi;-mbmi2" CACHE STRING "compile options of the AVX-512 unit")
+    set_source_files_properties(src/kernels_avx512.cpp PROPERTIES COMPILE_OPTIONS "${SHARP_AVX512_OPTS}")
   endif()
 endif()
 
