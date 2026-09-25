@@ -256,6 +256,19 @@ static int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, 
     return SHARP_OK;
 }
 
+/* measure the float crop already in tls().Y (W x H, row stride W) */
+static int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_features *out)
+{
+    auto t0 = std::chrono::steady_clock::now();
+    const KernelTable *kt = table_for(current_isa());
+    TLS &t = tls();
+    out->crop_w = W; out->crop_h = H;
+    kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    classify(out, iso, model());
+    out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return SHARP_OK;
+}
+
 static void init_features(sharp_features *f)
 {
     memset(f, 0, sizeof *f);
@@ -392,8 +405,34 @@ static TJ &tj()
     return t;
 }
 
+/* SHARP_JPEG=turbo forces the turbojpeg decode (for comparisons); default: the luma crop decoder
+ * (jpeg_luma.cpp) with turbojpeg as the fallback for streams it does not support */
+static bool use_fast_jpeg()
+{
+    static const bool v = [] { const char *e = getenv("SHARP_JPEG"); return !(e && !strcmp(e, "turbo")); }();
+    return v;
+}
+
 static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out)
 {
+    if (use_fast_jpeg()) {
+        int W, H;
+        if (jpeg_luma_size((const uint8_t *)jpeg, size, &W, &H) == 0) {
+            int b[4], R[4];
+            if (!region(W, H, box, b, R)) return SHARP_E_SMALL;
+            auto t0 = std::chrono::steady_clock::now();
+            TLS &t = tls();
+            const int cw = R[2] - R[0], ch = R[3] - R[1];
+            if (t.Y.size() < (size_t)cw * ch) t.Y.resize((size_t)cw * ch);
+            if (jpeg_luma_crop((const uint8_t *)jpeg, size, R[0], R[1], R[2], R[3], t.Y.data()) == 0) {
+                g_stage_ms[9] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+                memcpy(out->box, b, sizeof(int) * 4);
+                return measure_crop_f32(cw, ch, bx, iso, out);
+            }
+        }
+    }
+    auto t0 = std::chrono::steady_clock::now();
     TJ &t = tj();
     if (!t.h) return SHARP_E_JPEG;
     if (tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
@@ -416,6 +455,7 @@ static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float i
         /* warnings (extraneous bytes, premature end) still give a usable image */
         if (tj3GetErrorCode(t.h) == TJERR_FATAL) return SHARP_E_JPEG;
     }
+    g_stage_ms[9] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
     memcpy(out->box, b, sizeof(int) * 4);
     return measure_crop_u8(t.buf.data() + (R[0] - ax), cr.w, R[2] - R[0], R[3] - R[1], bx, iso, out);
@@ -571,7 +611,9 @@ SHARP_API int sharp_measure_cr3(const char *path, const int box[4], float iso, s
     init_features(out);
 #if defined(SHARP_WITH_TURBOJPEG)
     static thread_local std::vector<uint8_t> jpg;
+    auto t0 = std::chrono::steady_clock::now();
     int rc = cr3_read_jpeg(path, jpg, nullptr, nullptr);
+    g_stage_ms[10] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (rc != SHARP_OK) return rc;
     return jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
 #else

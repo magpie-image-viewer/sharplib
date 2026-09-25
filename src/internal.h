@@ -128,6 +128,10 @@ struct KernelTable {
     u8_to_f32_fn to_f32;
 };
 
+/* luma crop decoder for baseline JPEGs (jpeg_luma.cpp); negative = unsupported, use turbojpeg */
+int jpeg_luma_size(const uint8_t *jpg, size_t size, int *W, int *H);
+int jpeg_luma_crop(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int y1, float *out);
+
 namespace isa_scalar { const KernelTable *table(); }
 #if defined(SHARP_HAVE_X86)
 namespace isa_avx2 { const KernelTable *table(); }
