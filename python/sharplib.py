@@ -102,6 +102,8 @@ def load():
     lib.sharp_band_name.restype = ctypes.c_char_p
     lib.sharp_measure_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int * 4,
                                      ctypes.c_float, P(Features)]
+    lib.sharp_measure_f32.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int * 4,
+                                      ctypes.c_float, P(Features)]
     lib.sharp_measure_jpeg.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int * 4, ctypes.c_float, P(Features)]
     lib.sharp_jpeg_size.argtypes = [ctypes.c_char_p, ctypes.c_size_t, P(ctypes.c_int), P(ctypes.c_int)]
     lib.sharp_measure_cr3.argtypes = [ctypes.c_char_p, ctypes.c_int * 4, ctypes.c_float, P(Features)]
@@ -187,6 +189,21 @@ def measure_u8(img, box, iso=0.0, width=None, height=None, stride=None):
         return _check(rc, f)
     buf = (ctypes.c_char * len(img)).from_buffer_copy(img)
     rc = lib.sharp_measure_u8(ctypes.addressof(buf), width, height, stride or width, _box(box), float(iso), ctypes.byref(f))
+    return _check(rc, f)
+
+
+def measure_f32(img, box, iso=0.0):
+    """img: a 2-D float32 numpy array (grey levels on the 0-255 scale, unit column stride)"""
+    ai = img.__array_interface__
+    if ai['typestr'] != '<f4' or len(ai['shape']) != 2:
+        raise SharpError('measure_f32 needs a 2-D float32 array')
+    height, width = ai['shape']
+    strides = ai.get('strides')
+    if strides is not None and strides[1] != 4:
+        raise SharpError('measure_f32 needs unit column stride')
+    stride = width if strides is None else strides[0] // 4
+    f = Features()
+    rc = load().sharp_measure_f32(ai['data'][0], width, height, stride, _box(box), float(iso), ctypes.byref(f))
     return _check(rc, f)
 
 

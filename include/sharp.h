@@ -107,6 +107,9 @@ SHARP_API const char *sharp_band_name(int band);
  * analysed is the box plus a 32 px margin. iso: the frame's ISO for the decision (<= 0 = none). */
 SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
                                const int box[4], float iso, sharp_features *out);
+/* same, from a float grey image (grey levels 0-255 scale); stride in floats */
+SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
+                                const int box[4], float iso, sharp_features *out);
 
 /* The same on a JPEG in memory: only the needed crop is decoded (libjpeg-turbo 3, grey plane).
  * Returns SHARP_E_JPEG if the library was built without turbojpeg. */
