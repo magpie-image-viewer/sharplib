@@ -1,0 +1,553 @@
+/* Public C ABI: ISA dispatch, region logic, decision model, JPEG / CR3 front ends. */
+#define SHARP_BUILD 1
+#include "sharp.h"
+#include "internal.h"
+
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if defined(SHARP_HAVE_X86)
+#  if defined(_MSC_VER)
+#    include <intrin.h>
+#  else
+#    include <cpuid.h>
+#  endif
+#endif
+
+#if defined(SHARP_WITH_TURBOJPEG)
+#  include <turbojpeg.h>
+#endif
+
+using namespace sharp;
+
+namespace sharp { thread_local double g_stage_ms[16] = {0}; }
+
+namespace {
+
+/* ------------------------------------------------------------------ CPU detection */
+
+#if defined(SHARP_HAVE_X86)
+static void cpuid(int leaf, int sub, unsigned r[4])
+{
+#if defined(_MSC_VER)
+    int t[4];
+    __cpuidex(t, leaf, sub);
+    for (int i = 0; i < 4; i++) r[i] = (unsigned)t[i];
+#else
+    __cpuid_count(leaf, sub, r[0], r[1], r[2], r[3]);
+#endif
+}
+
+static uint64_t xgetbv0()
+{
+#if defined(_MSC_VER)
+    return _xgetbv(0);
+#else
+    unsigned eax, edx;
+    __asm__ volatile("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
+    return ((uint64_t)edx << 32) | eax;
+#endif
+}
+#endif
+
+static int detect_best()
+{
+#if defined(SHARP_HAVE_X86)
+    unsigned r[4];
+    cpuid(0, 0, r);
+    if (r[0] < 7) return SHARP_ISA_SCALAR;
+    cpuid(1, 0, r);
+    bool osxsave = (r[2] >> 27) & 1, avx = (r[2] >> 28) & 1;
+    if (!(osxsave && avx)) return SHARP_ISA_SCALAR;
+    uint64_t xcr0 = xgetbv0();
+    if ((xcr0 & 6) != 6) return SHARP_ISA_SCALAR;      /* XMM + YMM state */
+    cpuid(7, 0, r);
+    bool avx2 = (r[1] >> 5) & 1;
+    bool f = (r[1] >> 16) & 1, dq = (r[1] >> 17) & 1, bw = (r[1] >> 30) & 1, vl = (r[1] >> 31) & 1;
+    if (!avx2) return SHARP_ISA_SCALAR;
+    if (f && dq && bw && vl && (xcr0 & 0xe0) == 0xe0)   /* opmask + ZMM state */
+        return SHARP_ISA_AVX512;
+    return SHARP_ISA_AVX2;
+#else
+    return SHARP_ISA_SCALAR;
+#endif
+}
+
+static int g_best = -1;
+static std::atomic<int> g_isa{-1};
+static std::mutex g_mutex;
+
+static int best_isa()
+{
+    if (g_best < 0) g_best = detect_best();
+    return g_best;
+}
+
+static int parse_isa_env()
+{
+    const char *e = getenv("SHARP_ISA");
+    if (!e || !*e) return -1;
+    if (!strcmp(e, "scalar") || !strcmp(e, "0")) return SHARP_ISA_SCALAR;
+    if (!strcmp(e, "avx2") || !strcmp(e, "1")) return SHARP_ISA_AVX2;
+    if (!strcmp(e, "avx512") || !strcmp(e, "2")) return SHARP_ISA_AVX512;
+    return -1;
+}
+
+static int current_isa()
+{
+    int v = g_isa.load(std::memory_order_acquire);
+    if (v >= 0) return v;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    v = g_isa.load();
+    if (v >= 0) return v;
+    int want = parse_isa_env();
+    int best = best_isa();
+    v = (want >= 0 && want <= best) ? want : best;
+    g_isa.store(v, std::memory_order_release);
+    return v;
+}
+
+static const KernelTable *table_for(int isa)
+{
+#if defined(SHARP_HAVE_X86)
+    if (isa == SHARP_ISA_AVX512) return isa_avx512::table();
+    if (isa == SHARP_ISA_AVX2) return isa_avx2::table();
+#endif
+    return isa_scalar::table();
+}
+
+/* ------------------------------------------------------------------ model */
+
+static const Params &params()
+{
+    static const Params p;
+    return p;
+}
+
+static sharp_model g_model;
+static bool g_model_init = false;
+static std::mutex g_model_mutex;
+
+static void model_default(sharp_model *m)
+{
+    /* The r52 fa4 box logistic (field/focus_abs.py: B0 -6.2068, B_TILE 19.9578, B_HF 0.6478,
+     * B_ISO 0.2835) expressed in this library's features.  es_q75 reproduces fa_tile75
+     * (r 0.998).  hf_snr is a different band-pass statistic; on the 837 testsel frames the
+     * affine map fa_hf ~ 1.5 * hf_snr + 0.75 gives the closest band agreement with fa4
+     * (tools/fa4_swap.py), so b_hf = 0.6478 * 1.5 and b0 = -6.2068 + 0.6478 * 0.75.
+     * ob_n counts half-resolution outline samples, about 0.45 x fa4's count, so fa4's
+     * OB_MIN_N 50 becomes 22 (agreement 1.000 on the same frames).  See README, "Accuracy". */
+    m->b0 = -5.72095f; m->b_es = 19.9578f; m->b_hf = 0.9717f; m->b_hp = 0.0f; m->b_ob = 0.0f; m->b_iso = 0.2835f;
+    m->ob_missing = 0.0f;
+    m->t_sharp = 0.80f; m->t_likely = 0.50f; m->t_unsure = 0.20f;
+    m->ob_soft = 3.0f; m->ob_min_n = 22;
+}
+
+static const sharp_model &model()
+{
+    std::lock_guard<std::mutex> lk(g_model_mutex);
+    if (!g_model_init) { model_default(&g_model); g_model_init = true; }
+    return g_model;
+}
+
+static void classify(sharp_features *f, float iso, const sharp_model &m)
+{
+    f->p_sharp = NAN;
+    f->band = SHARP_BAND_NODATA;
+    if (f->tiles == 0 && std::isfinite(f->hf_snr)) {
+        f->band = SHARP_BAND_NOEDGE;
+        return;
+    }
+    if (!(std::isfinite(f->es_q75) && std::isfinite(f->hf_snr)))
+        return;
+    float z = m.b0 + m.b_es * f->es_q75 + m.b_hf * f->hf_snr;
+    if (m.b_hp != 0.0f && std::isfinite(f->hp_snr)) z += m.b_hp * f->hp_snr;
+    if (m.b_ob != 0.0f) z += std::isfinite(f->ob_q25) ? m.b_ob * f->ob_q25 : m.ob_missing;
+    if (m.b_iso != 0.0f && iso > 0.0f) z += m.b_iso * (float)std::log2(iso / 1600.0);
+    float p = 1.0f / (1.0f + std::exp(-z));
+    f->p_sharp = p;
+    int b = p >= m.t_sharp ? SHARP_BAND_SHARP : p >= m.t_likely ? SHARP_BAND_LIKELY : p >= m.t_unsure ? SHARP_BAND_UNSURE : SHARP_BAND_SOFT;
+    if ((b == SHARP_BAND_SHARP || b == SHARP_BAND_LIKELY) && f->ob_n >= m.ob_min_n && std::isfinite(f->ob_med) && f->ob_med >= m.ob_soft)
+        b = SHARP_BAND_WRONGPART;
+    f->band = b;
+}
+
+/* ------------------------------------------------------------------ region */
+
+const int MARGIN = 32, MAX_BOX = 1200, MIN_BOX = 32;
+
+/* clip / cap the box, then the crop region (box + margin) inside width x height.
+ * Returns false when the box is too small. */
+static bool region(int width, int height, const int box[4], int b[4], int R[4])
+{
+    double x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
+    double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
+    x0 = std::max(x0, cx - MAX_BOX / 2.0); x1 = std::min(x1, cx + MAX_BOX / 2.0);
+    y0 = std::max(y0, cy - MAX_BOX / 2.0); y1 = std::min(y1, cy + MAX_BOX / 2.0);
+    b[0] = clampi((int)std::lround(x0), 0, width); b[2] = clampi((int)std::lround(x1), 0, width);
+    b[1] = clampi((int)std::lround(y0), 0, height); b[3] = clampi((int)std::lround(y1), 0, height);
+    if (b[2] - b[0] < MIN_BOX || b[3] - b[1] < MIN_BOX)
+        return false;
+    R[0] = std::max(0, b[0] - MARGIN) & ~1;
+    R[1] = std::max(0, b[1] - MARGIN) & ~1;
+    R[2] = std::min(width, b[2] + MARGIN);
+    R[3] = std::min(height, b[3] + MARGIN);
+    return true;
+}
+
+struct TLS {
+    Workspace ws;
+    std::vector<float> Y;
+};
+
+static TLS &tls()
+{
+    static thread_local TLS t;
+    return t;
+}
+
+static int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const int bx[4], float iso, sharp_features *out)
+{
+    auto t0 = std::chrono::steady_clock::now();
+    const KernelTable *kt = table_for(current_isa());
+    TLS &t = tls();
+    size_t n = (size_t)W * H;
+    if (t.Y.size() < n) t.Y.resize(n);
+    kt->to_f32(crop, stride, W, H, t.Y.data());
+    out->crop_w = W; out->crop_h = H;
+    kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    classify(out, iso, model());
+    out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return SHARP_OK;
+}
+
+static void init_features(sharp_features *f)
+{
+    memset(f, 0, sizeof *f);
+    f->version = SHARP_VERSION;
+    f->noise_sigma = f->es_q50 = f->es_q75 = f->es_max = NAN;
+    f->hf_snr = f->hp_snr = f->band_energy = f->hp_energy = NAN;
+    f->ob_med = f->ob_q25 = f->ob_q75 = NAN;
+    f->p_sharp = NAN;
+    f->band = SHARP_BAND_NODATA;
+}
+
+/* ------------------------------------------------------------------ CR3 (ISO-BMFF) */
+
+static uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static uint64_t be64(const uint8_t *p) { return ((uint64_t)be32(p) << 32) | be32(p + 4); }
+
+struct Box { uint64_t start, end; };   /* payload range */
+
+static bool find_child(const std::vector<uint8_t> &h, uint64_t a, uint64_t b, const char *name, Box &out)
+{
+    while (a + 8 <= b && a + 8 <= h.size()) {
+        uint64_t size = be32(&h[a]);
+        uint64_t hl = 8;
+        if (size == 1) {
+            if (a + 16 > h.size()) return false;
+            size = be64(&h[a + 8]);
+            hl = 16;
+        }
+        if (size < hl) return false;
+        if (!memcmp(&h[a + 4], name, 4)) {
+            out.start = a + hl;
+            out.end = std::min(a + size, (uint64_t)h.size());
+            return true;
+        }
+        a += size;
+    }
+    return false;
+}
+
+static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
+{
+    std::vector<uint8_t> h(512 * 1024);
+    size_t got = fread(h.data(), 1, h.size(), fp);
+    h.resize(got);
+    uint64_t pos = 0;
+    Box moov{0, 0};
+    bool have_moov = false, have_mdat = false;
+    while (pos + 8 <= h.size()) {
+        uint64_t size = be32(&h[pos]);
+        uint64_t hl = 8;
+        if (size == 1) {
+            if (pos + 16 > h.size()) break;
+            size = be64(&h[pos + 8]);
+            hl = 16;
+        }
+        if (!memcmp(&h[pos + 4], "moov", 4)) { moov = {pos + hl, std::min(pos + size, (uint64_t)h.size())}; have_moov = true; }
+        if (!memcmp(&h[pos + 4], "mdat", 4)) { have_mdat = true; break; }
+        if (size < 8) break;
+        pos += size;
+        if (pos + 16 > h.size()) {
+            size_t old = h.size();
+            h.resize(pos + 64 * 1024);
+            size_t more = fread(h.data() + old, 1, h.size() - old, fp);
+            h.resize(old + more);
+            if (!more) break;
+        }
+    }
+    if (!have_moov || !have_mdat) return SHARP_E_FORMAT;
+    Box trak, mdia, minf, stbl, stsz, stco;
+    if (!find_child(h, moov.start, moov.end, "trak", trak)) return SHARP_E_FORMAT;
+    if (!find_child(h, trak.start, trak.end, "mdia", mdia)) return SHARP_E_FORMAT;
+    if (!find_child(h, mdia.start, mdia.end, "minf", minf)) return SHARP_E_FORMAT;
+    if (!find_child(h, minf.start, minf.end, "stbl", stbl)) return SHARP_E_FORMAT;
+    if (!find_child(h, stbl.start, stbl.end, "stsz", stsz)) return SHARP_E_FORMAT;
+    /* stsz: version/flags (4), sample_size (4), count (4), [sizes] */
+    if (stsz.start + 12 > h.size()) return SHARP_E_FORMAT;
+    uint64_t sample = be32(&h[stsz.start + 4]);
+    if (sample == 0) {
+        if (stsz.start + 16 > h.size()) return SHARP_E_FORMAT;
+        sample = be32(&h[stsz.start + 12]);
+    }
+    uint64_t offset;
+    if (find_child(h, stbl.start, stbl.end, "co64", stco)) {
+        if (stco.start + 16 > h.size()) return SHARP_E_FORMAT;
+        offset = be64(&h[stco.start + 8]);
+    } else if (find_child(h, stbl.start, stbl.end, "stco", stco)) {
+        if (stco.start + 12 > h.size()) return SHARP_E_FORMAT;
+        offset = be32(&h[stco.start + 8]);
+    } else
+        return SHARP_E_FORMAT;
+    if (sample < 4) return SHARP_E_FORMAT;
+    *off = offset;
+    *sz = sample;
+    return SHARP_OK;
+}
+
+static int cr3_read_jpeg(const char *path, std::vector<uint8_t> &jpg, uint64_t *off_out, uint64_t *sz_out)
+{
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return SHARP_E_IO;
+    uint64_t off, sz;
+    int rc = cr3_locate(fp, &off, &sz);
+    if (rc == SHARP_OK) {
+        if (off_out) *off_out = off;
+        if (sz_out) *sz_out = sz;
+#if defined(_WIN32)
+        if (_fseeki64(fp, (long long)off, SEEK_SET) != 0) rc = SHARP_E_IO;
+#else
+        if (fseeko(fp, (off_t)off, SEEK_SET) != 0) rc = SHARP_E_IO;
+#endif
+        if (rc == SHARP_OK) {
+            jpg.resize((size_t)sz);
+            if (fread(jpg.data(), 1, (size_t)sz, fp) != (size_t)sz) rc = SHARP_E_IO;
+            else if (jpg[0] != 0xff || jpg[1] != 0xd8) rc = SHARP_E_FORMAT;
+        }
+    }
+    fclose(fp);
+    return rc;
+}
+
+/* ------------------------------------------------------------------ JPEG (turbojpeg 3) */
+
+#if defined(SHARP_WITH_TURBOJPEG)
+struct TJ {
+    tjhandle h = nullptr;
+    std::vector<uint8_t> buf;
+    ~TJ() { if (h) tj3Destroy(h); }
+};
+static TJ &tj()
+{
+    static thread_local TJ t;
+    if (!t.h) t.h = tj3Init(TJINIT_DECOMPRESS);
+    return t;
+}
+
+static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out)
+{
+    TJ &t = tj();
+    if (!t.h) return SHARP_E_JPEG;
+    if (tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
+    int W = tj3Get(t.h, TJPARAM_JPEGWIDTH), H = tj3Get(t.h, TJPARAM_JPEGHEIGHT), ss = tj3Get(t.h, TJPARAM_SUBSAMP);
+    int b[4], R[4];
+    if (!region(W, H, box, b, R)) return SHARP_E_SMALL;
+    int mcuw = tjMCUWidth[ss < TJ_NUMSAMP ? ss : 0];
+    int ax = R[0] - R[0] % mcuw;
+    tjregion cr;
+    cr.x = ax; cr.y = R[1]; cr.w = R[2] - ax; cr.h = R[3] - R[1];
+    tjscalingfactor one = {1, 1};
+    tj3SetScalingFactor(t.h, one);
+    if (tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
+    size_t need = (size_t)cr.w * cr.h;
+    if (t.buf.size() < need) t.buf.resize(need);
+    int rc = tj3Decompress8(t.h, (const unsigned char *)jpeg, size, t.buf.data(), cr.w, TJPF_GRAY);
+    tjregion none = {0, 0, 0, 0};
+    tj3SetCroppingRegion(t.h, none);
+    if (rc < 0) {
+        /* warnings (extraneous bytes, premature end) still give a usable image */
+        if (tj3GetErrorCode(t.h) == TJERR_FATAL) return SHARP_E_JPEG;
+    }
+    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+    memcpy(out->box, b, sizeof(int) * 4);
+    return measure_crop_u8(t.buf.data() + (R[0] - ax), cr.w, R[2] - R[0], R[3] - R[1], bx, iso, out);
+}
+#endif
+
+} // namespace
+
+/* ================================================================== public API */
+
+extern "C" {
+
+SHARP_API int sharp_version(void) { return SHARP_VERSION; }
+
+SHARP_API void sharp_profile_ms(double *out16, int reset)
+{
+    for (int i = 0; i < 16; i++) { if (out16) out16[i] = g_stage_ms[i]; if (reset) g_stage_ms[i] = 0; }
+}
+
+SHARP_API const char *sharp_isa_name(int isa)
+{
+    switch (isa) {
+    case SHARP_ISA_SCALAR: return "scalar";
+    case SHARP_ISA_AVX2: return "avx2";
+    case SHARP_ISA_AVX512: return "avx512";
+    default: return "?";
+    }
+}
+
+SHARP_API int sharp_isa_available(int isa) { return isa >= 0 && isa <= best_isa() ? 1 : 0; }
+SHARP_API int sharp_get_isa(void) { return current_isa(); }
+
+SHARP_API int sharp_set_isa(int isa)
+{
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (isa < 0) {
+        g_isa.store(-1);
+    } else {
+        if (isa > best_isa() || isa > SHARP_ISA_AVX512) return SHARP_E_ARG;
+        g_isa.store(isa);
+    }
+    return g_isa.load() >= 0 ? g_isa.load() : best_isa();
+}
+
+SHARP_API void sharp_model_default(sharp_model *m) { model_default(m); }
+SHARP_API void sharp_model_get(sharp_model *m) { *m = model(); }
+SHARP_API void sharp_model_set(const sharp_model *m)
+{
+    std::lock_guard<std::mutex> lk(g_model_mutex);
+    g_model = *m;
+    g_model_init = true;
+}
+SHARP_API void sharp_classify(sharp_features *f, float iso) { classify(f, iso, model()); }
+
+SHARP_API const char *sharp_band_name(int band)
+{
+    static const char *names[] = {"nodata", "soft", "unsure", "likely", "sharp", "noedge", "wrongpart"};
+    return band >= 0 && band < 7 ? names[band] : "?";
+}
+
+SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
+                               const int box[4], float iso, sharp_features *out)
+{
+    if (!img || !box || !out || width <= 0 || height <= 0) return SHARP_E_ARG;
+    init_features(out);
+    int b[4], R[4];
+    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+    memcpy(out->box, b, sizeof(int) * 4);
+    return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out);
+}
+
+SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *height)
+{
+#if defined(SHARP_WITH_TURBOJPEG)
+    TJ &t = tj();
+    if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
+    *width = tj3Get(t.h, TJPARAM_JPEGWIDTH);
+    *height = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
+    return SHARP_OK;
+#else
+    (void)jpeg; (void)size; (void)width; (void)height;
+    return SHARP_E_JPEG;
+#endif
+}
+
+SHARP_API int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out)
+{
+    if (!jpeg || !box || !out || size < 4) return SHARP_E_ARG;
+    init_features(out);
+#if defined(SHARP_WITH_TURBOJPEG)
+    return jpeg_measure(jpeg, size, box, iso, out);
+#else
+    return SHARP_E_JPEG;
+#endif
+}
+
+SHARP_API int sharp_cr3_jpeg(const char *path, uint64_t *offset, uint64_t *size, void **buf)
+{
+    if (!path) return SHARP_E_ARG;
+    std::vector<uint8_t> jpg;
+    uint64_t off = 0, sz = 0;
+    int rc;
+    if (buf) {
+        rc = cr3_read_jpeg(path, jpg, &off, &sz);
+        if (rc == SHARP_OK) {
+            void *p = malloc(jpg.size());
+            if (!p) return SHARP_E_NOMEM;
+            memcpy(p, jpg.data(), jpg.size());
+            *buf = p;
+        }
+    } else {
+        FILE *fp = fopen(path, "rb");
+        if (!fp) return SHARP_E_IO;
+        rc = cr3_locate(fp, &off, &sz);
+        fclose(fp);
+    }
+    if (offset) *offset = off;
+    if (size) *size = sz;
+    return rc;
+}
+
+SHARP_API void sharp_free(void *p) { free(p); }
+
+SHARP_API int sharp_measure_cr3(const char *path, const int box[4], float iso, sharp_features *out)
+{
+    if (!path || !box || !out) return SHARP_E_ARG;
+    init_features(out);
+#if defined(SHARP_WITH_TURBOJPEG)
+    static thread_local std::vector<uint8_t> jpg;
+    int rc = cr3_read_jpeg(path, jpg, nullptr, nullptr);
+    if (rc != SHARP_OK) return rc;
+    return jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
+#else
+    return SHARP_E_JPEG;
+#endif
+}
+
+SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int *boxes, const float *isos,
+                                      int threads, sharp_features *out, int *rc)
+{
+    if (n <= 0 || !paths || !boxes || !out) return 0;
+    if (threads <= 0) threads = (int)std::thread::hardware_concurrency();
+    if (threads < 1) threads = 1;
+    if (threads > n) threads = n;
+    std::atomic<int> next{0}, ok{0};
+    auto work = [&]() {
+        for (;;) {
+            int i = next.fetch_add(1);
+            if (i >= n) break;
+            int r = sharp_measure_cr3(paths[i], boxes + 4 * i, isos ? isos[i] : 0.0f, out + i);
+            if (rc) rc[i] = r;
+            if (r == SHARP_OK) ok.fetch_add(1);
+        }
+    };
+    std::vector<std::thread> pool;
+    for (int t = 1; t < threads; t++) pool.emplace_back(work);
+    work();
+    for (auto &t : pool) t.join();
+    return ok.load();
+}
+
+} // extern "C"

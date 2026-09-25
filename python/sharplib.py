@@ -1,0 +1,247 @@
+"""ctypes binding to libsharp (see ../include/sharp.h). No dependencies beyond the standard
+library; numpy arrays are accepted where an image is expected but numpy is not required.
+
+    import sharplib
+    f = sharplib.measure_cr3(path, (x0, y0, x1, y1), iso)     # -> Features (dict-like)
+    f = sharplib.measure_u8(gray_uint8_2d_array, box, iso)     # numpy array or any buffer
+    sharplib.set_isa('avx2'); sharplib.get_isa()               # force / read the SIMD path
+    sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)  # thread pool inside the library
+
+The library is looked up in SHARP_LIB (a full path), then next to this file, in ../build,
+../build/Release, and on the system path.
+"""
+import ctypes, ctypes.util, os, sys
+
+_FIELDS = [
+    ('version', ctypes.c_int), ('crop_w', ctypes.c_int), ('crop_h', ctypes.c_int), ('box', ctypes.c_int * 4),
+    ('noise_sigma', ctypes.c_float),
+    ('es_q50', ctypes.c_float), ('es_q75', ctypes.c_float), ('es_max', ctypes.c_float),
+    ('tiles', ctypes.c_int), ('tiles_total', ctypes.c_int), ('edge_px', ctypes.c_int),
+    ('hf_snr', ctypes.c_float), ('hp_snr', ctypes.c_float), ('band_energy', ctypes.c_float), ('hp_energy', ctypes.c_float),
+    ('ob_med', ctypes.c_float), ('ob_q25', ctypes.c_float), ('ob_q75', ctypes.c_float),
+    ('ob_n', ctypes.c_int), ('ob_cand', ctypes.c_int),
+    ('p_sharp', ctypes.c_float), ('band', ctypes.c_int), ('ms', ctypes.c_float),
+]
+BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
+ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
+ERRORS = {0: 'ok', -1: 'bad argument', -2: 'out of memory', -3: 'box too small', -4: 'jpeg decode failed',
+          -5: 'file read failed', -6: 'not a CR3 with an embedded JPEG'}
+
+
+class Features(ctypes.Structure):
+    _fields_ = _FIELDS
+
+    def as_dict(self):
+        d = {}
+        for name, _ in _FIELDS:
+            v = getattr(self, name)
+            d[name] = tuple(v) if name == 'box' else v
+        d['band_name'] = BANDS[self.band] if 0 <= self.band < len(BANDS) else '?'
+        return d
+
+    def __repr__(self):
+        return 'Features(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
+class Model(ctypes.Structure):
+    _fields_ = [('b0', ctypes.c_float), ('b_es', ctypes.c_float), ('b_hf', ctypes.c_float), ('b_hp', ctypes.c_float),
+                ('b_ob', ctypes.c_float), ('b_iso', ctypes.c_float), ('ob_missing', ctypes.c_float),
+                ('t_sharp', ctypes.c_float), ('t_likely', ctypes.c_float), ('t_unsure', ctypes.c_float),
+                ('ob_soft', ctypes.c_float), ('ob_min_n', ctypes.c_int)]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_}
+
+
+class SharpError(RuntimeError):
+    pass
+
+
+def _candidates():
+    here = os.path.dirname(os.path.abspath(__file__))
+    names = ['sharp.dll', 'libsharp.dll'] if sys.platform == 'win32' else ['libsharp.so', 'libsharp.dylib']
+    if os.environ.get('SHARP_LIB'):
+        yield os.environ['SHARP_LIB']
+    for d in (here, os.path.join(here, '..', 'build'), os.path.join(here, '..', 'build', 'Release')):
+        for n in names:
+            yield os.path.join(d, n)
+    p = ctypes.util.find_library('sharp')
+    if p:
+        yield p
+
+
+_lib = None
+
+
+def load():
+    """the ctypes library handle (loaded on first use)"""
+    global _lib
+    if _lib is not None:
+        return _lib
+    err = None
+    for p in _candidates():
+        try:
+            lib = ctypes.CDLL(p)
+            lib.sharp_version
+            break
+        except (OSError, AttributeError) as e:
+            err = e
+    else:
+        raise SharpError('libsharp not found (set SHARP_LIB); last error: %s' % err)
+    P = ctypes.POINTER
+    lib.sharp_version.restype = ctypes.c_int
+    lib.sharp_isa_name.restype = ctypes.c_char_p
+    lib.sharp_isa_name.argtypes = [ctypes.c_int]
+    lib.sharp_isa_available.argtypes = [ctypes.c_int]
+    lib.sharp_get_isa.restype = ctypes.c_int
+    lib.sharp_set_isa.argtypes = [ctypes.c_int]
+    lib.sharp_model_default.argtypes = [P(Model)]
+    lib.sharp_model_get.argtypes = [P(Model)]
+    lib.sharp_model_set.argtypes = [P(Model)]
+    lib.sharp_classify.argtypes = [P(Features), ctypes.c_float]
+    lib.sharp_band_name.restype = ctypes.c_char_p
+    lib.sharp_measure_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int * 4,
+                                     ctypes.c_float, P(Features)]
+    lib.sharp_measure_jpeg.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int * 4, ctypes.c_float, P(Features)]
+    lib.sharp_jpeg_size.argtypes = [ctypes.c_char_p, ctypes.c_size_t, P(ctypes.c_int), P(ctypes.c_int)]
+    lib.sharp_measure_cr3.argtypes = [ctypes.c_char_p, ctypes.c_int * 4, ctypes.c_float, P(Features)]
+    lib.sharp_cr3_jpeg.argtypes = [ctypes.c_char_p, P(ctypes.c_uint64), P(ctypes.c_uint64), P(ctypes.c_void_p)]
+    lib.sharp_free.argtypes = [ctypes.c_void_p]
+    lib.sharp_measure_cr3_batch.argtypes = [ctypes.c_int, P(ctypes.c_char_p), P(ctypes.c_int), P(ctypes.c_float),
+                                            ctypes.c_int, P(Features), P(ctypes.c_int)]
+    _lib = lib
+    return lib
+
+
+def version():
+    return load().sharp_version()
+
+
+def get_isa():
+    lib = load()
+    return lib.sharp_isa_name(lib.sharp_get_isa()).decode()
+
+
+def available_isas():
+    lib = load()
+    return [n for n, i in ISAS.items() if lib.sharp_isa_available(i)]
+
+
+def set_isa(name):
+    """force a path ('scalar', 'avx2', 'avx512') or None for auto; returns the path in use"""
+    lib = load()
+    rc = lib.sharp_set_isa(-1 if name is None else ISAS[name])
+    if rc < 0:
+        raise SharpError('ISA %s not available on this CPU' % name)
+    return get_isa()
+
+
+def get_model():
+    m = Model()
+    load().sharp_model_get(ctypes.byref(m))
+    return m
+
+
+def default_model():
+    m = Model()
+    load().sharp_model_default(ctypes.byref(m))
+    return m
+
+
+def set_model(m):
+    load().sharp_model_set(ctypes.byref(m))
+
+
+def classify(f, iso=0.0):
+    """re-apply the current model to a Features (fills p_sharp and band)"""
+    load().sharp_classify(ctypes.byref(f), float(iso))
+    return f
+
+
+def _box(b):
+    return (ctypes.c_int * 4)(*(int(round(v)) for v in b))
+
+
+def _check(rc, f):
+    if rc != 0:
+        raise SharpError(ERRORS.get(rc, 'error %d' % rc))
+    return f
+
+
+def measure_u8(img, box, iso=0.0, width=None, height=None, stride=None):
+    """img: a 2-D uint8 numpy array (C-contiguous rows, any row stride) or a bytes-like buffer
+    with width, height (and stride) given"""
+    lib = load()
+    f = Features()
+    if hasattr(img, '__array_interface__'):
+        ai = img.__array_interface__
+        if ai['typestr'] not in ('|u1',) or len(ai['shape']) != 2:
+            raise SharpError('measure_u8 needs a 2-D uint8 array')
+        height, width = ai['shape']
+        strides = ai.get('strides')
+        stride = width if strides is None else strides[0]
+        if strides is not None and strides[1] != 1:
+            raise SharpError('measure_u8 needs unit column stride')
+        ptr = ai['data'][0]
+        rc = lib.sharp_measure_u8(ptr, width, height, stride, _box(box), float(iso), ctypes.byref(f))
+        return _check(rc, f)
+    buf = (ctypes.c_char * len(img)).from_buffer_copy(img)
+    rc = lib.sharp_measure_u8(ctypes.addressof(buf), width, height, stride or width, _box(box), float(iso), ctypes.byref(f))
+    return _check(rc, f)
+
+
+def measure_jpeg(jpg, box, iso=0.0):
+    f = Features()
+    return _check(load().sharp_measure_jpeg(jpg, len(jpg), _box(box), float(iso), ctypes.byref(f)), f)
+
+
+def jpeg_size(jpg):
+    w, h = ctypes.c_int(), ctypes.c_int()
+    _check(load().sharp_jpeg_size(jpg, len(jpg), ctypes.byref(w), ctypes.byref(h)), None)
+    return w.value, h.value
+
+
+def measure_cr3(path, box, iso=0.0):
+    f = Features()
+    return _check(load().sharp_measure_cr3(os.fsencode(path), _box(box), float(iso), ctypes.byref(f)), f)
+
+
+def cr3_jpeg(path, read=True):
+    """(offset, size, bytes or None) of the full-size JPEG embedded in a CR3"""
+    lib = load()
+    off, sz, buf = ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_void_p()
+    rc = lib.sharp_cr3_jpeg(os.fsencode(path), ctypes.byref(off), ctypes.byref(sz), ctypes.byref(buf) if read else None)
+    _check(rc, None)
+    data = None
+    if read:
+        data = ctypes.string_at(buf.value, sz.value)
+        lib.sharp_free(buf)
+    return off.value, sz.value, data
+
+
+def measure_cr3_batch(paths, boxes, isos=None, threads=0):
+    """measure many CR3 files with the library's own thread pool; -> list of (rc, Features)"""
+    lib = load()
+    n = len(paths)
+    cp = (ctypes.c_char_p * n)(*[os.fsencode(p) for p in paths])
+    cb = (ctypes.c_int * (4 * n))(*[int(round(v)) for b in boxes for v in b])
+    ci = None if isos is None else (ctypes.c_float * n)(*[float(v) for v in isos])
+    out = (Features * n)()
+    rc = (ctypes.c_int * n)()
+    lib.sharp_measure_cr3_batch(n, cp, cb, ci, int(threads), out, rc)
+    return [(rc[i], out[i]) for i in range(n)]
+
+
+if __name__ == '__main__':
+    import time
+    if len(sys.argv) < 6:
+        print('usage: sharplib.py FILE.CR3 x0 y0 x1 y1 [iso]')
+        sys.exit(2)
+    print('libsharp', version(), 'isa', get_isa(), 'available', available_isas())
+    b = [int(v) for v in sys.argv[2:6]]
+    iso = float(sys.argv[6]) if len(sys.argv) > 6 else 0.0
+    t = time.perf_counter()
+    f = measure_cr3(sys.argv[1], b, iso)
+    print('%.1f ms total' % ((time.perf_counter() - t) * 1e3))
+    for k, v in f.as_dict().items():
+        print('  %-12s %s' % (k, v))
