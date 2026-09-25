@@ -202,13 +202,19 @@ G(0.75)) is >= 40 grey levels. The top 10 % by G1 gradient magnitude are kept. T
 `sqrt(mean((|grad G0.5|^2 - grain energy of that gradient) / range^2))`, with `grad G0.5` the
 central difference of the G(0.5) image. Grain hardly moves the coarse gate or the pre-smoothed
 range, and its energy is subtracted from the squared gradient before averaging, so the tile value
-has no noise bias. `es_n50` is the median over the qualifying tiles. It measures the steepness of
-the outlines (edges coherent at a coarse scale).
+has no noise bias. It measures the steepness of the outlines (edges coherent at a coarse scale).
 
 **es_c (fine-gated steepness).** The same range, ranking and value, but the gate is the coherence
 of the fine pixel-gradient structure tensor with 0.8 x the expected grain energy removed from its
 trace (the factor was chosen label-free on the ladder). It admits edges that are coherent at the
 fine scale, i.e. feather detail, which only exists when the focus is right.
+
+**Grid averaging.** `es_n50` / `es_c50` (and the 75th percentiles) are the tile medians averaged
+over four placements of the 160 px tile grid, shifted by 0, 40, 80 and 120 px on both axes. With
+a single grid the per-frame contrast es_c50 - es_n50 depended on where the tiles fell on the
+subject (correlation 0.85 between one grid and the average), and out-of-fold accuracy ranged from
+0.667 to 0.771 across grid shifts. Candidates are collected once per 40 px cell and the tiles of
+every offset are assembled from cells, so the averaging costs about 1 ms per frame, not 4x.
 
 **hf_n / hp_n.** Band-pass and high-pass energies over the box minus the grain's expected energy
 in that band. They are computed but not used by the default model (they cost ladder invariance
@@ -216,8 +222,8 @@ and did not add accuracy out of fold).
 
 **Default model (`SHARP_MODEL_CONTRAST`).**
 `p = sigmoid(b0 + b_es * es_c50 + b_es2 * es_n50 + b_ob * ob_q25)` (with `ob_missing` in place
-of the ob term when `ob_q25` is NaN), `b0 -1.54242`, `b_es 111.61583`, `b_es2 -112.63704`,
-`b_ob -0.68468`, `ob_missing -0.81004`, no ISO term. The fit weighs es_c50 and es_n50 almost
+of the ob term when `ob_q25` is NaN), `b0 -1.06678`, `b_es 103.02996`, `b_es2 -105.25757`,
+`b_ob -0.77780`, `ob_missing -0.92021`, no ISO term. The fit weighs es_c50 and es_n50 almost
 exactly oppositely, so it reads their difference: how much steeper the fine coherent detail is
 than the outlines. A soft frame has blurred detail and outlines alike; a sharp frame has fine
 detail beyond its outlines. Bands: p >= 0.8 `sharp`, >= 0.5 `likely`, >= 0.2 `unsure`, else
@@ -229,7 +235,10 @@ ratings: `tools/hiso/fit_model.py --cols es_c50,es_n50,ob_q25`.
 **Caveat on the specification.** The contrast specification (and the choice of the G0.5
 gradient for the value) was chosen after trying about 14 specifications on the same 249 rated
 frames. The figures below are out of fold for a fixed specification, but the choice of the
-specification was not, so the gain over the legacy model is suggestive, not proven.
+specification was not, so the gain over the legacy model is suggestive, not proven. The grid
+averaging was added afterwards for a label-free reason (the feature should not depend on the tile
+grid); it lowered the headline LOBO from 0.771 (the luckiest single grid) to 0.743, which is the
+more honest figure for new data.
 
 **Tried and rejected** (same labels, out of fold, and the ladder):
 
@@ -238,6 +247,9 @@ specification was not, so the gain over the legacy model is suggestive, not prov
   over tiles, tile sizes 96 / 128 / 224 px, top 20 / 30 / 50 % instead of 10 %, soft coherence
   gates. None reduced the contrast's ladder spread by more than about 10 %; top 20 % was more
   accurate but its logit noisier, so it was not adopted;
+- other tile geometries with a single grid (agent C): tiles of 80 / 120 / 240 px, overlapping
+  tiles at stride 80 or 60 px: LOBO 0.695 - 0.751, each a single grid and so subject to the same
+  grid luck; not adopted;
 - `hf_n` as an extra term (+0.012 [-0.019, +0.043] LOBO, costs ladder invariance), `noise_ref`
   or an ISO term (worse out of fold);
 - an edge-profile blur width (erf fit across coherent edges, sRGB-linearised): univariate AUC
@@ -252,7 +264,7 @@ Ground truth is the user's own ratings only (249 rated single-box `testsel` fram
 bursts, 91 rated `sharp`; the blind-rater columns in r52 are Claude agents and were not used).
 Pass/fail: band `sharp` or `likely` against the rating `sharp`. Out-of-fold (OOF) figures are
 leave-one-burst-out (LOBO) with the specification refitted in each fold (pass = p >= 0.5);
-10-fold x 20 grouped by burst gives 0.768 for the default (LOBO 0.771). CIs are cluster
+10-fold x 20 grouped by burst gives 0.740 for the default (LOBO 0.743). CIs are cluster
 bootstraps over bursts.
 
 ### Per-ISO table (full 837-frame manifest)
@@ -262,31 +274,33 @@ Cells are accuracy / AUC / balanced accuracy unless stated.
 
 | row | ISO < 1600 | 1600 - 6400 | 6400 - 12800 | >= 12800 | all |
 |---|---|---|---|---|---|
-| all frames: n / pass share (no labels) | 159 / 0.377 | 384 / 0.333 | 224 / 0.286 | 69 / 0.087 | 836 / 0.309 |
+| all frames: n / pass share (no labels) | 159 / 0.396 | 384 / 0.305 | 224 / 0.268 | 69 / 0.101 | 836 / 0.295 |
 | rated: n / share sharp | 35 / 0.257 | 115 / 0.330 | 82 / 0.451 | 17 / 0.412 | 249 / 0.365 |
 | all-fail classifier accuracy | 0.743 | 0.670 | 0.549 | 0.588 | 0.635 |
-| default model, OOF | 0.829 / 0.924 / 0.739 | 0.783 / 0.736 / 0.724 | 0.756 / 0.853 / 0.749 | 0.647 / 0.557 / 0.593 | 0.771 [0.711, 0.825] / 0.799 / 0.731 |
+| default model, OOF | 0.829 / 0.898 / 0.739 | 0.748 / 0.778 / 0.698 | 0.720 / 0.805 / 0.708 | 0.647 / 0.643 / 0.593 | 0.743 [0.694, 0.794] / 0.794 / 0.702 |
 | legacy spec (es_q75, hf_snr, hp_snr, ob_q25, ISO), OOF | 0.829 / 0.795 / 0.703 | 0.687 / 0.723 / 0.620 | 0.659 / 0.774 / 0.646 | 0.588 / 0.671 / 0.586 | 0.691 [0.606, 0.774] / 0.749 / 0.644 |
-| shipped default, in sample | 0.857 / 0.935 / 0.759 | 0.774 / 0.792 / 0.705 | 0.768 / 0.869 / 0.758 | 0.647 / 0.614 / 0.593 | 0.775 / 0.832 / 0.727 |
+| shipped default, in sample | 0.857 / 0.907 / 0.759 | 0.757 / 0.827 / 0.685 | 0.756 / 0.827 / 0.747 | 0.647 / 0.643 / 0.593 | 0.763 / 0.825 / 0.715 |
 
-ISO >= 6400 out of fold: default 0.737 [0.662, 0.810], legacy spec 0.646. The paired OOF AUC
-difference between the G0.5-gradient value and the earlier pixel-gradient value, same
-specification, is +0.012 [+0.002, +0.025].
+ISO >= 6400 out of fold: default 0.707 [0.620, 0.771], legacy spec 0.646. Paired OOF AUC
+differences for the same specification: G0.5-gradient value against the earlier pixel-gradient
+value +0.012 [+0.002, +0.025] (single grid); grid-averaged against single grid -0.006
+[-0.064, +0.051]. Single grids shifted by 0 / 40 / 80 / 120 px scored LOBO 0.771 / 0.743 / 0.719 /
+0.667 (AUC 0.801 / 0.767 / 0.786 / 0.701).
 
 Reading the table:
 
 - Read accuracy against the base rate. The all-fail classifier scores 0.743 below ISO 1600, so
   0.83 there is a modest gain; AUC and balanced accuracy are the fairer measures.
-- ISO >= 12800 is weak: 17 labels in 8 bursts, AUC 0.56, balanced accuracy 0.59. The library
-  passes only 8.7 % of the 69 frames in that bin (0.29 - 0.38 below). The 7 rated-sharp frames
-  there have a contrast (es_c50 - es_n50) of 0.013 median, against 0.023 - 0.029 for sharp frames
+- ISO >= 12800 is weak: 17 labels in 8 bursts, AUC 0.64, balanced accuracy 0.59. The library
+  passes only 10 % of the 69 frames in that bin (0.27 - 0.40 below). The 7 rated-sharp frames
+  there have a contrast (es_c50 - es_n50) of 0.018 median, against 0.024 - 0.027 for sharp frames
   at lower ISO. The synthetic ladder shows no such drift, so the likely cause is in-camera noise
   reduction removing fine detail (which the ladder does not model) or the scenes; the labels
   cannot separate the two. Adding `noise_ref` or an ISO term to the model makes it worse out of
   fold (LOBO 0.763 / 0.759, >= 12800 accuracy 0.47 / 0.53), so neither is used.
 - Per-ISO medians of any feature are dominated by the scenes in each bin, not by ISO.
-- The most noise-invariant model (es_n50 + ob_q25 alone, ladder pass agreement >= 0.969 on every
-  rung) scores LOBO 0.602 [0.509, 0.692], AUC 0.668. The contrast carries the accuracy and also
+- The most noise-invariant model (es_n50 + ob_q25 alone, ladder pass agreement >= 0.975 on every
+  rung) scores LOBO 0.594 [0.482, 0.686], AUC 0.670. The contrast carries the accuracy and also
   most of the noise; with these features that trade-off is fundamental (see the ladder).
 
 ### Noise ladder (label-free)
@@ -300,22 +314,26 @@ band is noise sensitivity. `ladder_eval.py` reports the library's shipped band;
 
 | rung | 3200 | 6400 | 12800 | 25600 |
 |---|---|---|---|---|
-| default, shipped band: 4-band agreement with clean | 0.925 | 0.874 | 0.780 | 0.767 |
-| default, shipped band: pass agreement | 0.981 | 0.969 | 0.931 | 0.937 |
-| default: flips pass-to-fail / fail-to-pass | 3 / 0 | 3 / 2 | 7 / 4 | 4 / 6 |
-| default: pass rate (clean 0.377) | 0.358 | 0.371 | 0.358 | 0.390 |
-| default: p_sharp change, median / half-IQR | -0.000 / 0.016 | +0.002 / 0.028 | -0.002 / 0.042 | +0.008 / 0.049 |
+| default, shipped band: 4-band agreement with clean | 0.937 | 0.912 | 0.868 | 0.736 |
+| default, shipped band: pass agreement | 0.975 | 0.969 | 0.962 | 0.899 |
+| default: flips pass-to-fail / fail-to-pass | 4 / 0 | 4 / 1 | 4 / 2 | 7 / 9 |
+| default: pass rate (clean 0.396) | 0.371 | 0.377 | 0.384 | 0.409 |
+| default: p_sharp change, median / half-IQR | +0.000 / 0.012 | +0.003 / 0.022 | +0.000 / 0.032 | +0.014 / 0.059 |
+| default, single grid (before averaging): pass / 4-band agreement | 0.981 / 0.925 | 0.969 / 0.874 | 0.931 / 0.780 | 0.937 / 0.767 |
 | legacy spec: pass agreement | 0.937 | 0.893 | 0.849 | 0.742 |
 | legacy spec: flips pass-to-fail / fail-to-pass | 0 / 10 | 5 / 12 | 4 / 20 | 3 / 38 |
 | legacy spec: pass rate (clean 0.409) | 0.472 | 0.453 | 0.509 | 0.629 |
-| es_n50 + ob_q25 only: pass agreement | 0.994 | 0.981 | 0.987 | 0.969 |
+| es_n50 + ob_q25 only: pass agreement | 0.994 | 1.000 | 0.981 | 0.975 |
 
 Feature change against clean (median / half-IQR, rungs 3200 / 6400 / 12800 / 25600):
-`es_n50` median 0.000 on every rung, half-IQR 0.001 / 0.002 / 0.005 / 0.011; `es_c50` median
-0.000 to +0.003, half-IQR 0.001 / 0.004 / 0.007 / 0.011; legacy `es_q75` median +0.001 / +0.009 /
+`es_n50` median -0.001 to 0.000, half-IQR 0.001 / 0.002 / 0.006 / 0.011; `es_c50` median
+0.000 to +0.004, half-IQR 0.001 / 0.004 / 0.006 / 0.011; legacy `es_q75` median +0.001 / +0.009 /
 +0.017 / +0.027; `noise_sigma` +0.28 to +5.6 grey levels; `hf_snr` -0.22 to -1.21. The default
-model's errors on the ladder are symmetric (its pass rate stays at 0.36 - 0.39); the legacy
-model's are one-sided (it passes more noisy frames).
+model's errors on the ladder are nearly symmetric (its pass rate stays at 0.37 - 0.41); the legacy
+model's are one-sided (it passes more noisy frames). Grid averaging made the default steadier up
+to ISO 12800 (refit-model logit spread 0.101 / 0.227 / 0.307 against 0.124 / 0.288 / 0.418 with
+one grid) and about the same at 25600 (0.517 against 0.533); the 25600 rung is extrapolated from
+the 12800 noise spectrum, and its 16 flips of 159 are within the rung's noise.
 
 Pass agreement (the frame kept pass or fail) and 4-band agreement (it kept its exact band) are
 different measures. On the same build the previous default scored 0.937 / 0.925 / 0.925 pass
@@ -332,8 +350,8 @@ fitted on these labels, so every row is in sample for fa4b.
 |---|---|---|
 | fa4b with its own features | 0.819 | 0.798 |
 | legacy library features (`es_q75`, `tiles`, `1.5 * hf_snr + 0.75`, `ob_med`, `ob_n`) | 0.827 [0.772, 0.872] | 0.808 |
-| `es_c75` mapped as `fa_tile75` (affine fit on the ISO < 1600 frames) | 0.799 | 0.778 |
-| fa4b box probability replaced by the library's `p_sharp` | 0.799 [0.727, 0.859] | 0.768 |
+| `es_c75` mapped as `fa_tile75` (affine fit on the ISO < 1600 frames) | 0.787 | 0.747 |
+| fa4b box probability replaced by the library's `p_sharp` | 0.787 [0.724, 0.836] | 0.707 |
 
 All rows are inside each other's confidence intervals. The legacy library features reproduce
 fa4b. The new box model does not improve fa4b, whose accuracy comes mostly from the detector
@@ -356,40 +374,41 @@ frames the same way, and `fa_hf ~ 1.5 * hf_snr + 0.75` gives the closest band ag
 ## Speed
 
 Measurement only (JPEG decode excluded), on 453 pre-decoded box crops of the evaluation set
-(mean box 0.44 Mpx), `tools/hiso/bench_crops.py -k 3` under `flock` pinned to one core
-(`taskset -c 2`), per-frame minimum of 3 passes, Zen 5 laptop on AC power, load average 2.
-Commit 23d5c6e (features as f6583b5):
+(mean box 0.44 Mpx), `tools/hiso/bench_crops.py -k 5` under `flock` pinned to one core
+(`taskset -c 2`), per-frame minimum of 5 passes, Zen 5 laptop on AC power, load average about 2.5.
+Commit c51ed3e:
 
 | path | measure ms/frame (mean) | median | p90 |
 |---|---|---|---|
-| AVX-512 | 6.20 | 1.88 | 18.31 |
-| AVX2 | 6.80 | 1.99 | 19.86 |
-| scalar | 17.04 | 6.42 | 49.76 |
+| AVX-512 | 7.19 | 2.10 | 20.78 |
+| AVX2 | 7.69 | 2.46 | 22.05 |
+| scalar | 17.26 | 6.38 | 49.47 |
 
-Per-stage split (ms/frame), AVX-512 / AVX2 / scalar:
+Per-stage split (ms/frame):
 
 | stage | AVX-512 | AVX2 | scalar |
 |---|---|---|---|
-| binning + local range | 0.40 | 0.40 | 0.47 |
-| pre-smoothed range | 0.47 | 0.48 | 0.85 |
-| full-res blurs (G1, G0.5, G2) | 1.12 | 1.23 | 5.32 |
-| noise blocks (NLF) | 0.61 | 0.69 | 1.56 |
-| gradients + fine tensor | 0.71 | 0.74 | 2.03 |
-| coarse scale | 0.53 | 0.55 | 2.28 |
-| steepness tiles (es, es_n, es_c, fused) | 1.22 | 1.54 | 2.44 |
-| band energies | 0.31 | 0.32 | 0.53 |
-| outline blur | 0.86 | 0.89 | 1.67 |
+| binning + local range | 0.39 | 0.38 | 0.44 |
+| pre-smoothed range | 0.47 | 0.46 | 0.80 |
+| full-res blurs (G1, G0.5, G2) | 1.11 | 1.25 | 4.96 |
+| noise blocks (NLF) | 0.58 | 0.69 | 1.48 |
+| gradients + fine tensor | 0.71 | 0.74 | 1.91 |
+| coarse scale | 0.51 | 0.52 | 2.12 |
+| steepness (es, es_n, es_c; cells, 4 grid offsets) | 2.33 | 2.54 | 3.66 |
+| band energies | 0.34 | 0.35 | 0.50 |
+| outline blur | 0.83 | 0.84 | 1.56 |
 
-The time scales with the box area (the mean is pulled up by large boxes, hence median << mean).
-Version 1 measured 5.01 ms/frame (AVX-512) on the same crops; the version-2 noise features cost
-about 1.2 ms/frame. AVX2 is within 10 % of AVX-512 (the kernels are memory-bound); 256-bit vectors
-on the AVX-512 path were about 6 % slower, and `-march=znver4/znver5` or FMA contraction gave no
-measurable gain, so the generic AVX-512 flags stay.
+The time scales with the box area (large boxes pull the mean up, hence median << mean). Version 1
+measured 5.01 ms/frame (AVX-512) on the same crops; the noise-robust features cost about 1 ms and
+the grid averaging about 1 ms more. AVX2 is within 10 % of AVX-512 (the kernels are memory-bound);
+256-bit vectors on the AVX-512 path were about 6 % slower, and `-march=znver4/znver5` or FMA
+contraction gave no measurable gain, so the generic AVX-512 flags stay.
 
-End to end (locate and read the JPEG from the CR3, cropped Huffman decode, measure), version 1,
-837 CR3s: about 30 ms/frame on one core, of which about 25 ms is the decode, and 3.6 ms/frame on
-16 threads with `sharp_measure_cr3_batch`. The decode path is unchanged in version 2. For
-comparison, r52's Python `focus_abs.measure` box pass takes about 183 ms per frame.
+End to end (locate and read the JPEG from the CR3, cropped Huffman decode with turbojpeg,
+measure), measured by agent B2 at 23d5c6e (before the grid averaging) on the 453 frames: about
+32 ms/frame on one core, of which about 25 ms is the decode, and 5.0 ms/frame wall (about 200
+frames/s) with `sharp_cli --threads 0` (16 threads). For comparison, r52's Python
+`focus_abs.measure` box pass takes about 183 ms per frame for the measurement alone.
 
 ## Tests
 
