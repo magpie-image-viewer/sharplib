@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define SHARP_VERSION 1
+#define SHARP_VERSION 2
 
 #define SHARP_ISA_SCALAR 0
 #define SHARP_ISA_AVX2   1
@@ -72,18 +72,36 @@ typedef struct sharp_features {
     float p_sharp;        /* probability that the region is sharp */
     int   band;           /* SHARP_BAND_* */
     float ms;             /* wall time of the measurement, milliseconds (0 when not measured) */
+    /* --- noise-robust features (version 2); the default model uses these ---------------------
+     * The grain's energy in each operator is measured in the flattest quarter of the 16 px blocks,
+     * normalised by the embedded JPEG's noise level function (relative noise variance by grey
+     * level), and subtracted at each pixel's / the box's grey level. See README, "Noise-robust
+     * features". */
+    float noise_ref;      /* high-pass (Y - G1) noise sigma at the mid-tones, grey levels (NLF-normalised) */
+    float es_n50, es_n75; /* noise-robust coherent-edge steepness per 160 px tile: gate on the coarse
+                             (sigma ~4) structure-tensor coherence >= 0.7 and the pre-smoothed local range
+                             >= 40, top 10 % by the G1 gradient, sqrt(mean((|grad|^2 - noise energy) / range^2)) */
+    int   tiles_n;        /* tiles that qualified for es_n */
+    float hf_n, hp_n;     /* natural log of the band-pass (G0.5 - G1) / high-pass (Y - G1) energy over the box
+                             minus the grain's energy in that band, floored at 0.05 grey levels^2 */
 } sharp_features;
 
-/* Logistic decision model, p = sigmoid(b0 + b_es * es_q75 + b_hf * hf_snr + b_hp * hp_snr
- * + b_ob * ob_q25 + b_iso * log2(iso / 1600)); missing terms (NaN feature) fall back to the
- * submodel without that feature only for ob (b_ob applies when ob_q25 is finite, else the bias
- * shift ob_missing is added). Bands: p >= t_sharp sharp, >= t_likely likely, >= t_unsure unsure,
- * else soft; 'noedge' when no tile qualified; 'wrongpart' when a sharp/likely region has
- * ob_n >= ob_min_n and ob_med >= ob_soft. */
+/* Logistic decision model, p = sigmoid(b0 + b_es * ES + b_hf * HF + b_hp * HP + b_ob * ob_q25
+ * + b_iso * log2(iso / 1600)), where (ES, HF, HP) are
+ *   kind SHARP_MODEL_NOISE_ROBUST (the default): (es_n50, hf_n, hp_n);
+ *   kind SHARP_MODEL_LEGACY (version 1):          (es_q75, hf_snr, hp_snr).
+ * Missing terms (NaN feature) fall back to the submodel without that feature only for ob (b_ob
+ * applies when ob_q25 is finite, else the bias shift ob_missing is added). Bands: p >= t_sharp
+ * sharp, >= t_likely likely, >= t_unsure unsure, else soft; 'noedge' when no tile qualified
+ * (tiles_n resp. tiles); 'wrongpart' when a sharp/likely region has ob_n >= ob_min_n and
+ * ob_med >= ob_soft. */
+#define SHARP_MODEL_LEGACY       0
+#define SHARP_MODEL_NOISE_ROBUST 1
 typedef struct sharp_model {
     float b0, b_es, b_hf, b_hp, b_ob, b_iso, ob_missing;
     float t_sharp, t_likely, t_unsure;
     float ob_soft; int ob_min_n;
+    int kind;             /* SHARP_MODEL_* (version 2) */
 } sharp_model;
 
 SHARP_API int         sharp_version(void);
@@ -94,8 +112,10 @@ SHARP_API int         sharp_isa_available(int isa);     /* 1 when the CPU can ru
 SHARP_API int         sharp_get_isa(void);              /* the path in use */
 SHARP_API int         sharp_set_isa(int isa);           /* -1 = auto; returns the path now in use, SHARP_E_ARG if unsupported */
 
-/* Default model (the coefficients fitted on the user's ratings) and the current one. */
+/* Default model (noise-robust features, coefficients fitted on the user's ratings), the version-1
+ * model (legacy features with an ISO term), and the current one. */
 SHARP_API void sharp_model_default(sharp_model *m);
+SHARP_API void sharp_model_legacy(sharp_model *m);
 SHARP_API void sharp_model_get(sharp_model *m);
 SHARP_API void sharp_model_set(const sharp_model *m);
 /* Apply the model to already measured features (fills p_sharp and band). iso <= 0: no ISO term. */

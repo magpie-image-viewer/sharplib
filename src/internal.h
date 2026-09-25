@@ -57,8 +57,25 @@ struct Params {
     GKernel g05, g1, g2;             /* full res: hf band (G0.5 - G1), noise residual (Y - G1), fine scale (G2) */
     GKernel gt_half, gc_half, gct_half;   /* half res: steepness tensor (~1.5 full), coarse image (~4 full), coarse tensor (~3 full) */
     double dog_norm = 1.0, hp_norm = 1.0;   /* white-noise gain of the DoG and high-pass filters */
+    /* noise level function of the embedded JPEG: relative noise variance by grey level (1 at the
+     * mid-tones), measured on the flat blocks of R5 II ISO 6400 - 12800 frames */
+    float nlf2[256];
+    GKernel gs_half;                 /* half res: pre-smoothing of the binned image for the local range */
+    float hf_n_floor = 0.05f;        /* floor of the noise-subtracted band energies (hf_n, hp_n), grey levels^2 */
     Params()
     {
+        static const float nlf_sigma[16] = {0.567f, 0.681f, 0.846f, 0.975f, 1.051f, 1.048f, 0.992f, 0.918f,
+                                            0.817f, 0.801f, 0.795f, 0.793f, 0.576f, 0.446f, 0.338f, 0.231f};
+        for (int v = 0; v < 256; v++) {
+            double t = (v - 8.0) / 16.0;
+            int i = (int)std::floor(t);
+            double f = t - i, s;
+            if (i < 0) s = nlf_sigma[0];
+            else if (i >= 15) s = nlf_sigma[15];
+            else s = (1.0 - f) * nlf_sigma[i] + f * nlf_sigma[i + 1];
+            nlf2[v] = (float)(s * s);
+        }
+        gs_half.init(0.75);
         g05.init(0.5); g1.init(1.0); g2.init(2.0);
         gt_half.init(0.75); gc_half.init(2.0); gct_half.init(1.5);
         /* ||a (x) a - b (x) b||^2 = (a.a)^2 + (b.b)^2 - 2 (a.b)^2 */
