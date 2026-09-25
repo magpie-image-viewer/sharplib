@@ -120,7 +120,8 @@ SHARP_API int         sharp_version(void);
  * Stages of the measurement, in execution order: 6 binning and local range, 7 pre-smoothed binned
  * image and its range, 8 full-res blurs (G1, G0.5, G2), 0 noise blocks, 1 gradients and fine
  * structure tensor, 4 coarse scale, 2 steepness tiles (es and es_n), 3 hf band energies, 5 outline
- * blur. (Version 1 had stages 0-5 only; its stage 0 covered 6, 7, 8 and 0.) */
+ * blur. Outside the measurement: 9 JPEG crop decode, 10 reading the embedded JPEG from the CR3.
+ * (Version 1 had stages 0-5 only; its stage 0 covered 6, 7, 8 and 0.) */
 SHARP_API void        sharp_profile_ms(double *out16, int reset);
 SHARP_API const char *sharp_isa_name(int isa);
 SHARP_API int         sharp_isa_available(int isa);     /* 1 when the CPU can run that path */

@@ -144,7 +144,7 @@ int main(int argc, char **argv)
         double st[16];
         sharp_profile_ms(st, 1);
         fprintf(stderr, "stages ms/frame:");
-        for (int i = 0; i < 9; i++) fprintf(stderr, " %d:%.2f", i, st[i] / n / repeat);
+        for (int i = 0; i < 11; i++) fprintf(stderr, " %d:%.2f", i, st[i] / n / repeat);
         fprintf(stderr, "\n");
     }
     fprintf(stderr, "best: %.2f ms/frame wall (%d threads), measure %.2f ms/frame single-call\n", best_total / n, threads, best_meas / n);
