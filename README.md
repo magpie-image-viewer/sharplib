@@ -14,7 +14,9 @@ per frame on one core (plus the JPEG decode), and needs no GPU, no scipy and no 
   bit-identical across paths, and reductions and selections agree within a small tolerance
   (on the 837-frame evaluation set the default model's bands are identical on every frame);
 - reads the embedded full-size JPEG straight out of a `.CR3` (ISO-BMFF walk, no raw decode)
-  and decodes only the strip of MCU rows that covers the box, with libjpeg-turbo 3;
+  and decodes only the luma of the box with its own crop decoder (`src/jpeg_luma.cpp`: Huffman
+  skip of the rows above the box, libjpeg's ISLOW IDCT for the blocks inside it, pixels
+  identical to libjpeg-turbo); libjpeg-turbo 3 is the fallback for streams it does not handle;
 - C ABI + a ctypes wrapper (`python/sharplib.py`), a CLI for manifests, a self-test binary;
 - builds with GCC, Clang, MSVC and clang-cl through CMake.
 
@@ -27,12 +29,14 @@ version-1 features and model are still computed and available (`sharp_model_lega
 ```
 include/sharp.h          public C API
 src/sharp.cpp            dispatch (cpuid/xgetbv), models + bands, CR3 / JPEG front ends, thread pool
+src/jpeg_luma.cpp        luma-only crop decoder for baseline JPEGs (turbojpeg is the fallback)
 src/simd.h               VF vector type: AVX-512 (16 lanes), AVX2 (8 lanes), scalar (1 lane)
 src/kernels_impl.inl     the measurement kernels, compiled once per path
 src/kernels_{scalar,avx2,avx512}.cpp   one translation unit per path with its own ISA flags
 src/internal.h           parameters (incl. the noise level function), Gaussian kernels, workspace, stage timers
 cli/sharp_cli.cpp        sharp_cli: manifest CSV -> feature CSV, benchmarking, single-file mode
 tests/sharp_test.cpp     cross-ISA tolerance, noise robustness, box placement, blur series, models, API edge cases
+tests/jpeg_test.cpp      crop decoder against turbojpeg (subsamplings, restart markers, 1-4 skip chains)
 python/sharplib.py       ctypes binding (no numpy required; numpy arrays accepted)
 tools/bench.sh           per-ISA end-to-end benchmark over a manifest
 tools/make_manifest.py   builds the evaluation manifest from the r52 caches (needs the r52 repo)
@@ -85,6 +89,10 @@ the best available path. Override:
 - `sharp_set_isa(SHARP_ISA_*)` at run time (`-1` returns to automatic); returns `< 0` when the
   path is not available;
 - `sharp_get_isa()`, `sharp_isa_available(isa)`, `sharp_isa_name(isa)` to inspect.
+
+JPEG decoder switches (for comparisons and debugging): `SHARP_JPEG=turbo` forces the turbojpeg
+decode, `SHARP_JPEG_SERIAL=1` uses the plain serial Huffman skip, `SHARP_JPEG_CHAINS=1..4` sets
+the number of interleaved skip chains (default 3). All give the same pixels.
 
 ## API
 
@@ -404,10 +412,12 @@ the grid averaging about 1 ms more. AVX2 is within 10 % of AVX-512 (the kernels 
 256-bit vectors on the AVX-512 path were about 6 % slower, and `-march=znver4/znver5` or FMA
 contraction gave no measurable gain, so the generic AVX-512 flags stay.
 
-End to end (locate and read the JPEG from the CR3, cropped Huffman decode with turbojpeg,
-measure), measured by agent B2 at 23d5c6e (before the grid averaging) on the 453 frames: about
-32 ms/frame on one core, of which about 25 ms is the decode, and 5.0 ms/frame wall (about 200
-frames/s) with `sharp_cli --threads 0` (16 threads). For comparison, r52's Python
+End to end (locate and read the JPEG from the CR3, decode the box's luma, measure), measured by
+agent B2 with `sharp_cli` on the 453 frames at 7d4f0c6 (same code as d0ef181), load average
+1.6-3.8: 18.3 ms/frame on one core (`taskset -c 2`) and 4.5 ms/frame wall (about 220 frames/s)
+with `sharp_cli --threads 0` (16 threads, best of 3). The crop decoder takes the decode from
+15.5 ms (turbojpeg's cropped decode) to 6.2 ms per frame on one core; with turbojpeg the same
+run took about 32 ms and 5.0 ms/frame (23d5c6e). For comparison, r52's Python
 `focus_abs.measure` box pass takes about 183 ms per frame for the measurement alone.
 
 ## Tests
@@ -459,8 +469,9 @@ Pillow only (no scipy, no sklearn).
 - ISO >= 12800 is the weak bin (see "Accuracy"): the library fails most frames there.
 - The labels are 249 frames in 53 bursts; every accuracy difference under about 0.1 is inside
   the confidence interval, and the default specification was chosen on the same labels.
-- The JPEG decode is most of the end-to-end wall time. Canon writes the embedded JPEG without
-  restart markers, so the rows above the box cannot be skipped. Batch across frames
+- The JPEG decode is still the largest single cost end to end. Canon writes the embedded JPEG
+  without restart markers, so the entropy-coded rows above the box must be parsed (the crop
+  decoder only skips them faster, it cannot jump over them). Batch across frames
   (`sharp_measure_cr3_batch`) to use the cores.
 - The noise level function template is the R5 II's; other cameras need their own `nlf2` (the
   per-frame scale is measured, only the shape is fixed).
