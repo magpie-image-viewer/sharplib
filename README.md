@@ -32,7 +32,7 @@ src/kernels_impl.inl     the measurement kernels, compiled once per path
 src/kernels_{scalar,avx2,avx512}.cpp   one translation unit per path with its own ISA flags
 src/internal.h           parameters (incl. the noise level function), Gaussian kernels, workspace, stage timers
 cli/sharp_cli.cpp        sharp_cli: manifest CSV -> feature CSV, benchmarking, single-file mode
-tests/sharp_test.cpp     cross-ISA tolerance, noise robustness, blur series, models, API edge cases
+tests/sharp_test.cpp     cross-ISA tolerance, noise robustness, box placement, blur series, models, API edge cases
 python/sharplib.py       ctypes binding (no numpy required; numpy arrays accepted)
 tools/bench.sh           per-ISA end-to-end benchmark over a manifest
 tools/make_manifest.py   builds the evaluation manifest from the r52 caches (needs the r52 repo)
@@ -420,6 +420,9 @@ frames/s) with `sharp_cli --threads 0` (16 threads). For comparison, r52's Pytho
 - noise robustness: the scene with added grain of several sigmas; `es_n50` and `es_c50` must move
   by less than 5 %, the contrast `es_c50 - es_n50` by less than 0.006, `hf_n` by less than
   `hf_snr`, and `p_sharp` by less than 0.10;
+- box placement: the box moved by 20 and 40 px (half and one grid step) over the same scene;
+  `es_c50` must change by less than 3 % relative, `es_n50` by less than 5 %, `tiles_c` by at most 1
+  (60 and 100 px shifts are printed only, since they also change the content inside the box);
 - models: the default kind is `SHARP_MODEL_CONTRAST` with `b_es > 0` and `b_es2 < 0`, the p
   formula matches `sharp_classify`, the default p does not depend on ISO, and the legacy formula
   holds;
@@ -428,8 +431,8 @@ frames/s) with `sharp_cli --threads 0` (16 threads). For comparison, r52's Pytho
 - API edge cases: box too small, box partly outside, box larger than the cap, row stride,
   invalid ISA, flat image (0 tiles, `noedge`).
 
-On the 837 real frames (AVX-512 against scalar), `es_n`, `es_c`, `p_sharp` and the bands are
-identical on every frame (one `es_n75` differs by 1e-5).
+On the 837 real frames at c51ed3e (AVX-512, AVX2 and scalar), `es_*`, `es_n*`, `es_c*`, the
+tile counts and the bands are identical on every frame.
 
 ## Reproducing the figures
 

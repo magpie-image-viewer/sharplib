@@ -167,6 +167,27 @@ int main()
         }
     }
 
+    /* --- box placement: es_n / es_c average the 160 px tile grid over 4 offsets (40 px apart), so
+     * moving the box by part of a tile barely changes them; tiles_n / tiles_c stay close as well --- */
+    {
+        auto img = scene(W, H, 1.2, 3.0f);
+        int b0[4] = {60, 40, 540, 480};
+        sharp_features f0;
+        CHECK(sharp_measure_u8(img.data(), W, H, W, b0, 3200.0f, &f0) == 0, "placement base");
+        printf("  box placement: base es_c50 %.5f es_n50 %.5f tiles_c %d\n", f0.es_c50, f0.es_n50, f0.tiles_c);
+        for (int dx : {20, 40, 60, 100}) {
+            int b1[4] = {b0[0] + dx, b0[1], b0[2] + dx, b0[3]};
+            sharp_features f;
+            CHECK(sharp_measure_u8(img.data(), W, H, W, b1, 3200.0f, &f) == 0, "placement %d", dx);
+            const float rc = (f.es_c50 - f0.es_c50) / f0.es_c50, rn = (f.es_n50 - f0.es_n50) / f0.es_n50;
+            printf("    dx %3d: rel d es_c50 %+.4f es_n50 %+.4f tiles_c %d p %.3f (d %+.3f)\n", dx, rc, rn, f.tiles_c, f.p_sharp, f.p_sharp - f0.p_sharp);
+            if (dx <= 40) {   /* larger shifts also change the content inside the box */
+                CHECK(std::fabs(rc) < 0.03f && std::fabs(rn) < 0.05f, "placement dx %d: es_c50 %+g es_n50 %+g relative", dx, rc, rn);
+                CHECK(std::abs(f.tiles_c - f0.tiles_c) <= 1, "placement dx %d: tiles_c %d vs %d", dx, f.tiles_c, f0.tiles_c);
+            }
+        }
+    }
+
     /* --- model kinds -------------------------------------------------------------------- */
     {
         auto img = scene(W, H, 1.0, 2.0f);
