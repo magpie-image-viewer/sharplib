@@ -164,9 +164,9 @@ static void model_default(sharp_model *m)
      * Out-of-fold accuracy of this specification: README, "Accuracy"; refit with
      * tools/hiso/fit_model.py --cols es_c50,es_n50,ob_q25. */
     model_legacy(m);
-    m->b0 = -1.41338f; m->b_es = 89.34243f; m->b_es2 = -89.53411f; m->b_hf = 0.0f; m->b_hp = 0.0f;
-    m->b_ob = -0.69320f; m->b_iso = 0.0f;
-    m->ob_missing = -0.82012f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
+    m->b0 = -1.54242f; m->b_es = 111.61583f; m->b_es2 = -112.63704f; m->b_hf = 0.0f; m->b_hp = 0.0f;
+    m->b_ob = -0.68468f; m->b_iso = 0.0f;
+    m->ob_missing = -0.81004f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
     m->kind = SHARP_MODEL_CONTRAST;
 }
 

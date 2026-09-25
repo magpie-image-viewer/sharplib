@@ -414,7 +414,7 @@ static inline void strip_diff_stats(const float *a, const float *b, int W, int y
  * measured directly in the flattest quarter of the 16 px blocks, divided by the relative noise
  * variance P.nlf2 at the block's grey level, and the median over those blocks is taken. The noise
  * energy expected at a pixel or over the box is then that value times nlf2 at the local grey. */
-enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_COUNT };
+enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_G05, NOP_COUNT };
 
 /* Y: float crop W x H; box (x0, y0, x1, y1) inside it. Fills every feature of `f`. */
 static void measure_crop(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f)
@@ -486,9 +486,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 /* gradient energy (central differences, factor 0.5), interior blocks only */
                 const int xs = bx * 16, ya = std::max(by * 16, 1), yb = std::min(by * 16 + 16, H - 1);
                 if (xs < 1 || xs + 17 > W || yb - ya < 8) continue;
-                const float *img[2] = {Y, B3};
-                const int k_of[2] = {NOP_GY, NOP_G2};
-                for (int k = 0; k < 2; k++) {
+                const float *img[3] = {Y, B3, B2};
+                const int k_of[3] = {NOP_GY, NOP_G2, NOP_G05};
+                for (int k = 0; k < 3; k++) {
                     const float *q = img[k] + xs;
                     double gx1 = 0.0, gx2 = 0.0, gy1 = 0.0, gy2 = 0.0;
                     strip_diff_stats(q + 1, q - 1, W, ya, yb, gx1, gx2);
@@ -542,21 +542,23 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
      *              tensor, whose coherence noise lowers, which shifts the population to strong edges;
      *   selection: the strongest 10 % by the G1 gradient instead of the pixel gradient, whose noise
      *              would pick the pixels where noise adds to the edge (positive bias 2 g.n);
-     *   value:     sqrt(mean((|grad Y|^2 - expected noise energy) / range^2)) over the selection,
-     *              with the range taken on the pre-smoothed binned image (RGs). */
+     *   value:     sqrt(mean((|grad G0.5|^2 - expected noise energy of that gradient) / range^2))
+     *              over the selection, with the range taken on the pre-smoothed binned image (RGs).
+     *              The G0.5 gradient (instead of the pixel gradient) lowers the ladder spread of
+     *              es_n / es_c by 5-14 % at ISO 12800-25600 (README, "Method"). */
     {
         std::vector<float> tv, tvn, tvc;
-        const float n_gy = std::isfinite(Nop[NOP_GY]) ? Nop[NOP_GY] : 0.0f;
+        const float n_g05 = std::isfinite(Nop[NOP_G05]) ? Nop[NOP_G05] : 0.0f;
         /* Per tile, one fused pass collects the gated (key, value) pairs of the three measures:
          *   legacy: key |grad Y| (MG) where HA >= coh and RG >= floor; value |grad Y| / RG
-         *   es_n:   key |grad G1|^2 where HCO >= coh and RGs >= floor; value (|grad Y|^2 - expected
-         *           noise energy at the pixel's grey) / max(RGs, 1)^2
+         *   es_n:   key |grad G1|^2 where HCO >= coh and RGs >= floor; value (|grad G0.5|^2 - expected
+         *           noise energy of that gradient at the pixel's grey) / max(RGs, 1)^2
          *   es_c:   as es_n with the gate HN >= coh (noise-corrected fine coherence) and RGs >= floor
          * The gates, ranges and the per-pixel noise terms live on the half grid (each sample covers
-         * 2 x 2 pixels), so the pass reads only MG, B1 and the half-res maps; nothing full-res is written. */
+         * 2 x 2 pixels), so the pass reads only MG, B1, B2 and the half-res maps; nothing full-res is written. */
         float *S2h = HB, *IRh = HC;                    /* free after the coarse coherence */
         for (size_t i = 0; i < nh; i++) {
-            S2h[i] = n_gy * nlf2_at(Yb[i]);
+            S2h[i] = n_g05 * nlf2_at(Yb[i]);
             float r = std::max(RGs[i], 1.0f);
             IRh[i] = 1.0f / (r * r);
         }
@@ -568,15 +570,19 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             float g1x = 0.0f, g1y = 0.0f;
             if (xx >= 1 && xx < W - 1) g1x = 0.5f * (B1[fi + 1] - B1[fi - 1]);
             if (yy >= 1 && yy < H - 1) g1y = 0.5f * (B1[fi + W] - B1[fi - W]);
+            float hx = 0.0f, hy = 0.0f;                /* G0.5 gradient */
+            if (xx >= 1 && xx < W - 1) hx = 0.5f * (B2[fi + 1] - B2[fi - 1]);
+            if (yy >= 1 && yy < H - 1) hy = 0.5f * (B2[fi + W] - B2[fi - W]);
+            const float vn = (hx * hx + hy * hy - S2h[hi]) * IRh[hi];
             if (HA[hi] >= P.coh && RG[hi] >= P.floor) { lk[cl] = m; lv[cl] = m / RG[hi]; cl++; }
             if (HCO[hi] >= P.coh && RGs[hi] >= P.floor) {
                 nk[cn] = g1x * g1x + g1y * g1y;
-                nv[cn] = (m * m - S2h[hi]) * IRh[hi];
+                nv[cn] = vn;
                 cn++;
             }
             if (HN[hi] >= P.coh && RGs[hi] >= P.floor) {
                 ck[cc] = g1x * g1x + g1y * g1y;
-                cv[cc] = (m * m - S2h[hi]) * IRh[hi];
+                cv[cc] = vn;
                 cc++;
             }
         };
@@ -589,7 +595,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 if (N > 1 && yy >= 1 && yy < H - 1) {
                     if (xx & 1) collect_px(yy, xx++, hr, cl, cn, cc);
                     const int xe = std::min({tf, W - 1, 2 * w});
-                    const float *mg = MG + fr, *b = B1 + fr;
+                    const float *mg = MG + fr, *b = B1 + fr, *b2 = B2 + fr;
                     for (; xx + N <= xe && xx >= 1; xx += N) {
                         const int xh = xx >> 1;
                         const VF m = VF::load(mg + xx), rg = dup_half(RG + hr + xh), rs = dup_half(RGs + hr + xh);
@@ -600,7 +606,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         const VM rsok = cmp_ge(rs, vfl);
                         const VM gn = mand(cmp_ge(dup_half(HCO + hr + xh), vcoh), rsok);
                         const VM gc = mand(cmp_ge(dup_half(HN + hr + xh), vcoh), rsok);
-                        const VF g1 = gx * gx + gy * gy, v = (m * m - dup_half(S2h + hr + xh)) * dup_half(IRh + hr + xh);
+                        const VF hx = vh * (VF::load(b2 + xx + 1) - VF::load(b2 + xx - 1));
+                        const VF hy = vh * (VF::load(b2 + xx + W) - VF::load(b2 + xx - W));
+                        const VF g1 = gx * gx + gy * gy, v = (hx * hx + hy * hy - dup_half(S2h + hr + xh)) * dup_half(IRh + hr + xh);
                         cn += (size_t)compress2(nk.data() + cn, nv.data() + cn, gn, g1, v);
                         cc += (size_t)compress2(ck.data() + cc, cv.data() + cc, gc, g1, v);
                     }
