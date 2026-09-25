@@ -382,43 +382,57 @@ frames the same way, and `fa_hf ~ 1.5 * hf_snr + 0.75` gives the closest band ag
 ## Speed
 
 Measurement only (JPEG decode excluded), on 453 pre-decoded box crops of the evaluation set
-(mean box 0.44 Mpx), `tools/hiso/bench_crops.py -k 5` under `flock` pinned to one core
-(`taskset -c 2`), per-frame minimum of 5 passes, Zen 5 laptop on AC power, load average about 2.5.
-Commit c51ed3e:
+(mean box 0.44 Mpx), `tools/hiso/bench_crops.py -k 3` under `flock` pinned to one core
+(`taskset -c 2`), per-frame minimum of the passes, Zen 5 laptop on AC power. Measured by agent B2
+at the final kernels (554d5b1 + 507336e, same code as this branch) interleaved with the 7d4f0c6
+base in one session, load average 4.4-4.7 (the SMT sibling of the pinned core was partly busy):
 
-| path | measure ms/frame (mean) | median | p90 |
-|---|---|---|---|
-| AVX-512 | 7.19 | 2.10 | 20.78 |
-| AVX2 | 7.69 | 2.46 | 22.05 |
-| scalar | 17.26 | 6.38 | 49.47 |
+| path | measure ms/frame (mean) | median | p90 | 7d4f0c6 mean, same session |
+|---|---|---|---|---|
+| AVX-512 | 5.58 | 1.67 | 16.05 | 7.04 |
+| AVX2 | 6.25 | 1.81 | 17.85 | 8.24 |
+| scalar | 19.38 | 7.50 | 55.18 | 19.76 |
 
-Per-stage split (ms/frame):
+A quieter single run (load 1.5) gave AVX-512 5.45 and AVX2 6.10 ms/frame.
+
+Per-stage split (ms/frame, same session):
 
 | stage | AVX-512 | AVX2 | scalar |
 |---|---|---|---|
-| binning + local range | 0.39 | 0.38 | 0.44 |
-| pre-smoothed range | 0.47 | 0.46 | 0.80 |
-| full-res blurs (G1, G0.5, G2) | 1.11 | 1.25 | 4.96 |
-| noise blocks (NLF) | 0.58 | 0.69 | 1.48 |
-| gradients + fine tensor | 0.71 | 0.74 | 1.91 |
-| coarse scale | 0.51 | 0.52 | 2.12 |
-| steepness (es, es_n, es_c; cells, 4 grid offsets) | 2.33 | 2.54 | 3.66 |
-| band energies | 0.34 | 0.35 | 0.50 |
-| outline blur | 0.83 | 0.84 | 1.56 |
+| binning + local range | 0.17 | 0.18 | 0.50 |
+| pre-smoothed range | 0.28 | 0.30 | 1.00 |
+| full-res blurs (G1, G0.5, G2), one streaming pass | 0.94 | 1.06 | 5.64 |
+| noise blocks (NLF) | 0.57 | 0.66 | 1.61 |
+| gradients + fine tensor | 0.55 | 0.60 | 2.11 |
+| coarse scale | 0.55 | 0.59 | 2.63 |
+| steepness (es, es_n, es_c; cells, 4 grid offsets) | 1.48 | 1.83 | 3.73 |
+| band energies | 0.35 | 0.36 | 0.58 |
+| outline blur | 0.74 | 0.75 | 1.77 |
 
 The time scales with the box area (large boxes pull the mean up, hence median << mean). Version 1
-measured 5.01 ms/frame (AVX-512) on the same crops; the noise-robust features cost about 1 ms and
-the grid averaging about 1 ms more. AVX2 is within 10 % of AVX-512 (the kernels are memory-bound);
-256-bit vectors on the AVX-512 path were about 6 % slower, and `-march=znver4/znver5` or FMA
-contraction gave no measurable gain, so the generic AVX-512 flags stay.
+measured 5.01 ms/frame (AVX-512) on the same crops; the noise-robust features and the grid
+averaging cost about 2 ms, which the kernel work of 69551e0 / 554d5b1 won back for the most part.
+AVX2 is within about 12 % of AVX-512 (the kernels are mostly memory-bound). The scalar path keeps
+the separable local range (507336e), which is faster without vectors; its figure moved little.
+`-march=znver4/znver5` and FMA contraction gave no measurable gain, so the generic AVX-512 flags
+stay.
 
-End to end (locate and read the JPEG from the CR3, decode the box's luma, measure), measured by
-agent B2 with `sharp_cli` on the 453 frames at 7d4f0c6 (same code as d0ef181), load average
-1.6-3.8: 18.3 ms/frame on one core (`taskset -c 2`) and 4.5 ms/frame wall (about 220 frames/s)
-with `sharp_cli --threads 0` (16 threads, best of 3). The crop decoder takes the decode from
-15.5 ms (turbojpeg's cropped decode) to 6.2 ms per frame on one core; with turbojpeg the same
-run took about 32 ms and 5.0 ms/frame (23d5c6e). For comparison, r52's Python
-`focus_abs.measure` box pass takes about 183 ms per frame for the measurement alone.
+End to end (locate and read the JPEG from the CR3, decode the box's luma, measure; `sharp_cli`,
+AVX-512, the 453 frames), measured by B2 at 554d5b1:
+
+| | 7d4f0c6 | 554d5b1 (final kernels) |
+|---|---|---|
+| 1 thread (`taskset -c 2`), best wall ms/frame, two runs, load 3.3-9.6 | 18.05 / 20.99 | 17.61 / 18.63 |
+| of which measure (thread time) | 7.54 / 8.46 | 6.02 / 6.30 |
+| 16 threads (`--threads 0`), best wall ms/frame, two runs | 4.37 / 4.38 | 3.37 / 3.39 |
+| 16 threads, frames/s | 229 | 296 |
+
+A standalone run at load 1.5 gave 16.44 ms/frame on one core (measure 5.66) and 3.35 ms/frame
+(about 300 frames/s) with 16 threads. On one core the JPEG crop decode is now the largest cost,
+10-12 ms per frame in these loaded runs; B2 measured 6.2 ms against 15.5 ms for turbojpeg's
+cropped decode on a quieter machine (d0ef181). With turbojpeg the end-to-end figures were about
+32 and 5.0 ms/frame (23d5c6e). For comparison, r52's Python `focus_abs.measure` box pass takes
+about 183 ms per frame for the measurement alone.
 
 ## Tests
 
@@ -441,8 +455,8 @@ run took about 32 ms and 5.0 ms/frame (23d5c6e). For comparison, r52's Python
 - API edge cases: box too small, box partly outside, box larger than the cap, row stride,
   invalid ISA, flat image (0 tiles, `noedge`).
 
-On the 837 real frames at c51ed3e (AVX-512, AVX2 and scalar), `es_*`, `es_n*`, `es_c*`, the
-tile counts and the bands are identical on every frame.
+On the 837 real frames at c51ed3e and again at 507336e (AVX-512, AVX2 and scalar), `es_*`,
+`es_n*`, `es_c*`, the tile counts and the bands are identical on every frame.
 
 ## Reproducing the figures
 
