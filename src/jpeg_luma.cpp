@@ -175,6 +175,34 @@ struct Clean {
     }
 };
 
+/* compiler portability: GCC / Clang builtins, MSVC intrinsics */
+#if defined(__GNUC__)
+#define SJ_INLINE inline __attribute__((always_inline))
+#define SJ_COLD __attribute__((noinline, cold))
+#define SJ_LIKELY(x) __builtin_expect(!!(x), 1)
+#define SJ_BSWAP64(x) __builtin_bswap64(x)
+#define SJ_PRAGMA(x) _Pragma(#x)
+#define SJ_UNROLL(n) SJ_PRAGMA(GCC unroll n)
+#elif defined(_MSC_VER)
+#include <stdlib.h>
+#define SJ_INLINE __forceinline
+#define SJ_COLD __declspec(noinline)
+#define SJ_LIKELY(x) (x)
+#define SJ_BSWAP64(x) _byteswap_uint64(x)
+#define SJ_UNROLL(n)
+#else
+#define SJ_INLINE inline
+#define SJ_COLD
+#define SJ_LIKELY(x) (x)
+static inline uint64_t SJ_BSWAP64(uint64_t v)
+{
+    v = ((v & 0x00ff00ff00ff00ffull) << 8) | ((v >> 8) & 0x00ff00ff00ff00ffull);
+    v = ((v & 0x0000ffff0000ffffull) << 16) | ((v >> 16) & 0x0000ffff0000ffffull);
+    return (v << 32) | (v >> 32);
+}
+#define SJ_UNROLL(n)
+#endif
+
 struct Reader {
     const uint8_t *p;
     uint64_t buf = 0;   /* left aligned; the bits past n are the true next bits (branch-free refill) */
@@ -183,7 +211,7 @@ struct Reader {
     {
         uint64_t v;
         memcpy(&v, p, 8);
-        buf |= __builtin_bswap64(v) >> n;
+        buf |= SJ_BSWAP64(v) >> n;
         p += (63 - n) >> 3;
         n |= 56;
     }
@@ -195,16 +223,6 @@ struct Reader {
 
 /* symbol of a code longer than LB bits: (code length << 8) | symbol, from the left-aligned bit buffer.
  * Out of line and by value, so the reader state of the hot loops stays in registers. */
-#if defined(__GNUC__)
-#define SJ_INLINE inline __attribute__((always_inline))
-#define SJ_COLD __attribute__((noinline, cold))
-#elif defined(_MSC_VER)
-#define SJ_INLINE __forceinline
-#define SJ_COLD __declspec(noinline)
-#else
-#define SJ_INLINE inline
-#define SJ_COLD
-#endif
 static SJ_COLD int slow_code(uint64_t buf, const Huff &h)
 {
     for (int l = LB + 1; l <= 16; l++) {
@@ -240,7 +258,7 @@ static SJ_INLINE int dc_diff(Reader &r, const Huff &h)
 static SJ_INLINE void skip_step(Reader &r, const Huff &h, int &k)
 {
     const uint32_t e = h.skip[r.peek()];
-    if (__builtin_expect(e != 0, 1)) {
+    if (SJ_LIKELY(e != 0)) {
         /* the whole group or only its first symbol, chosen without a branch (data dependent) */
         const uint32_t all = (uint32_t)(k + (int)(e >> 24) < 64);
         const uint32_t m = 0u - all;
@@ -273,7 +291,7 @@ static SJ_INLINE int skip_yblock(Reader &r, const Huff &hd, const Huff &ha)
     r.refill();
     int d;
     const int32_t f = hd.fast[r.peek()];
-    if (__builtin_expect(f != 0, 1)) { r.drop(f & 31); d = f >> 8; }
+    if (SJ_LIKELY(f != 0)) { r.drop(f & 31); d = f >> 8; }
     else {
         const uint16_t e = hd.look[r.peek()];
         int s;
@@ -292,7 +310,7 @@ static SJ_INLINE void skip_block(Reader &r, const Huff &hd, const Huff &ha)
 {
     r.refill();
     const uint32_t e = hd.skip[r.peek()];
-    if (__builtin_expect(e != 0, 1)) r.drop((int)e);
+    if (SJ_LIKELY(e != 0)) r.drop((int)e);
     else { const int s = slow_sym(r, hd) & 15; r.drop(s); }
     int k = 1;
     skip_step(r, ha, k);
@@ -326,10 +344,9 @@ static SJ_INLINE uint64_t bits_at(const uint8_t *base, int64_t bp)
 {
     uint64_t v;
     memcpy(&v, base + (bp >> 3), 8);
-    return __builtin_bswap64(v) << (bp & 7);   /* >= 57 valid bits, left aligned */
+    return SJ_BSWAP64(v) << (bp & 7);   /* >= 57 valid bits, left aligned */
 }
 
-static SJ_INLINE int64_t bitpos(const Reader &r, const uint8_t *base) { return (int64_t)(r.p - base) * 8 - r.n; }
 
 static SJ_INLINE void seek(Reader &r, const uint8_t *base, int64_t b)
 {
@@ -366,7 +383,7 @@ static SJ_INLINE void ustep(Chain &c, const Uni &U, const uint8_t *base, int32_t
     const uint32_t e = U.e[so | (uint32_t)(buf >> (64 - LB))];
     const int k = c.kb & 127;
     int len, adv, d;
-    if (__builtin_expect(k + (int)((e >> 12) & 127) < 64, 1)) {
+    if (SJ_LIKELY(k + (int)((e >> 12) & 127) < 64)) {
         len = (int)(e & 31);
         adv = (int)((e >> 5) & 127);
         d = (int32_t)e >> 20;
@@ -390,9 +407,9 @@ static SJ_INLINE void uchunk(Chain *c, const Uni &U, const uint8_t *base)
     const int32_t kmask = 128 * U.nb - 1;
     Chain x[N];
     for (int i = 0; i < N; i++) x[i] = c[i];
-#pragma GCC unroll 16
+    SJ_UNROLL(16)
     for (int s = 0; s < CH; s++) {
-#pragma GCC unroll 4
+        SJ_UNROLL(4)
         for (int i = 0; i < N; i++) ustep(x[i], U, base, kmask);
     }
     for (int i = 0; i < N; i++) c[i] = x[i];

@@ -87,6 +87,50 @@ static void gblur(const float *src, float *dst, float *tmp, float *pad, int W, i
     }
 }
 
+/* three blurs in a single streaming pass (of one image, or of three images of the same size; dst[c] may
+ * be src[c], since a row is overwritten only after the rows it feeds are in the ring): each source row
+ * is padded (once when the sources are shared) and run through
+ * the three horizontal kernels into per-kernel rings of rows, and each output row is formed from its
+ * ring as soon as the rows below it exist, so the horizontal intermediates stay in L2 instead of
+ * making a full-size round trip per blur. Per pixel the arithmetic is gblur's (same taps, same order,
+ * same edge replication), so the outputs are identical. ring: (sum of (r_i + rmax + 1)) * W floats;
+ * pad: W + 2 rmax. */
+static void gblur3(const float *const src[3], int W, int H, const GKernel *const g[3], float *const dst[3], float *ring, float *pad)
+{
+    const int rmax = std::max({g[0]->r, g[1]->r, g[2]->r});
+    int RS[3];
+    float *rg[3];
+    size_t off = 0;
+    for (int c = 0; c < 3; c++) {
+        RS[c] = g[c]->r + rmax + 1;
+        rg[c] = ring + off;
+        off += (size_t)RS[c] * W;
+    }
+    int made = 0;                                      /* source rows [0, made) are in the rings */
+    const float *rows[64];
+    for (int y = 0; y < H; y++) {
+        const int need = std::min(y + rmax, H - 1);
+        for (; made <= need; made++)
+            for (int c = 0; c < 3; c++) {
+                if (c == 0 || src[c] != src[c - 1]) {  /* pad the source row (once when the sources are shared) */
+                    const float *s = src[c] + (size_t)made * W;
+                    for (int i = 0; i < rmax; i++) {
+                        pad[i] = s[0];
+                        pad[rmax + W + i] = s[W - 1];
+                    }
+                    memcpy(pad + rmax, s, sizeof(float) * (size_t)W);
+                }
+                hpass_row(pad + (rmax - g[c]->r), W, g[c]->k, g[c]->r, rg[c] + (size_t)(made % RS[c]) * W);
+            }
+        for (int c = 0; c < 3; c++) {
+            const int r = g[c]->r, n = 2 * r + 1;
+            for (int i = 0; i < n; i++)
+                rows[i] = rg[c] + (size_t)(clampi(y + i - r, 0, H - 1) % RS[c]) * W;
+            vpass_row(rows, W, g[c]->k, r, dst[c] + (size_t)y * W);
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ element-wise helpers */
 
 static void u8_to_f32(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst)
@@ -192,20 +236,56 @@ static void products(const float *a, const float *b, size_t n, float *aa, float 
     }
 }
 
-/* 2x2 binned products of full-res gradients: aa, bb, ab on the (W/2 x H/2) grid = sums of the
- * four products (the tensor blur normalises them anyway) */
-static void products_bin2(const float *gx, const float *gy, int W, int w, int h, float *aa, float *bb, float *ab)
+/* grads (scale 0.5) + hypot_map + 2x2 binned products of the full-res gradients (aa, bb, ab on the
+ * W/2 x H/2 grid = sums of the four products; the tensor blur normalises them anyway), in one pass over
+ * the rows: the gradient rows live in two L1-sized row buffers (gxr, gyr: 2 W floats each) instead of
+ * full-size planes. Same arithmetic per element as grads and hypot_map. */
+static void grad_tensor_bin2(const float *y, int W, int H, int w, int h, float *mg, float *aa, float *bb, float *ab,
+                             float *gxr, float *gyr)
 {
-    for (int i = 0; i < h; i++) {
-        const float *x0 = gx + (size_t)(2 * i) * W, *x1 = x0 + W;
-        const float *y0 = gy + (size_t)(2 * i) * W, *y1 = y0 + W;
-        float *oa = aa + (size_t)i * w, *ob = bb + (size_t)i * w, *oc = ab + (size_t)i * w;
-        for (int j = 0; j < w; j++) {
-            float a0 = x0[2 * j], a1 = x0[2 * j + 1], a2 = x1[2 * j], a3 = x1[2 * j + 1];
-            float b0 = y0[2 * j], b1 = y0[2 * j + 1], b2 = y1[2 * j], b3 = y1[2 * j + 1];
-            oa[j] = ((a0 * a0 + a1 * a1) + (a2 * a2 + a3 * a3));
-            ob[j] = ((b0 * b0 + b1 * b1) + (b2 * b2 + b3 * b3));
-            oc[j] = ((a0 * b0 + a1 * b1) + (a2 * b2 + a3 * b3));
+    const VF half = VF::set1(0.5f);
+    for (int r = 0; r < H; r++) {
+        const float *row = y + (size_t)r * W;
+        float *ox = gxr + (size_t)(r & 1) * W, *oy = gyr + (size_t)(r & 1) * W, *om = mg + (size_t)r * W;
+        ox[0] = 0.0f; ox[W - 1] = 0.0f;
+        int x = 1;
+        for (; x + N <= W - 1; x += N)
+            (half * (VF::load(row + x + 1) - VF::load(row + x - 1))).store(ox + x);
+        if (x < W - 1) {
+            int m = W - 1 - x;
+            (half * (VF::loadn(row + x + 1, m) - VF::loadn(row + x - 1, m))).storen(ox + x, m);
+        }
+        if (r == 0 || r == H - 1) {
+            memset(oy, 0, sizeof(float) * (size_t)W);
+        } else {
+            const float *up = row - W, *dn = row + W;
+            x = 0;
+            for (; x + N <= W; x += N)
+                (half * (VF::load(dn + x) - VF::load(up + x))).store(oy + x);
+            if (x < W)
+                (half * (VF::loadn(dn + x, W - x) - VF::loadn(up + x, W - x))).storen(oy + x, W - x);
+        }
+        x = 0;
+        for (; x + N <= W; x += N) {
+            VF va = VF::load(ox + x), vb = VF::load(oy + x);
+            vsqrt(va * va + vb * vb).store(om + x);
+        }
+        if (x < W) {
+            int m = W - x;
+            VF va = VF::loadn(ox + x, m), vb = VF::loadn(oy + x, m);
+            vsqrt(va * va + vb * vb).storen(om + x, m);
+        }
+        if ((r & 1) && (r >> 1) < h) {
+            const int i = r >> 1;
+            const float *x0 = gxr, *x1 = gxr + W, *y0 = gyr, *y1 = gyr + W;
+            float *oa = aa + (size_t)i * w, *ob = bb + (size_t)i * w, *oc = ab + (size_t)i * w;
+            for (int j = 0; j < w; j++) {
+                float a0 = x0[2 * j], a1 = x0[2 * j + 1], a2 = x1[2 * j], a3 = x1[2 * j + 1];
+                float b0 = y0[2 * j], b1 = y0[2 * j + 1], b2 = y1[2 * j], b3 = y1[2 * j + 1];
+                oa[j] = ((a0 * a0 + a1 * a1) + (a2 * a2 + a3 * a3));
+                ob[j] = ((b0 * b0 + b1 * b1) + (b2 * b2 + b3 * b3));
+                oc[j] = ((a0 * b0 + a1 * b1) + (a2 * b2 + a3 * b3));
+            }
         }
     }
 }
@@ -322,21 +402,84 @@ static void run_axis(float *cur, float *tmp, int w, int h, int k, int axis, bool
     }
 }
 
-/* range on the binned image b (w x h): max - min over kb x kb, into rng; mxv/mnv/tmp scratch */
+/* range on the binned image b (w x h): max - min over kb x kb (edges clamped), into rng; mnv and tmp
+ * (>= 2 (w + kb) floats) scratch. One direct pass per axis that keeps the running max and min together
+ * (kb loads, 2 (kb - 1) min/max per vector): the vertical pass writes the column max and min to rng
+ * and mnv, the horizontal pass reads them through a padded row and writes max - min. Min and max are
+ * exact, so the result equals the separable doubling (run_axis) bit for bit. */
 static void local_range_half(const float *b, int w, int h, int kb, float *rng, float *mnv, float *tmp)
 {
-    size_t n = (size_t)w * h;
-    memcpy(rng, b, sizeof(float) * n);
-    memcpy(mnv, b, sizeof(float) * n);
-    run_axis(rng, tmp, w, h, kb, 0, true);
-    run_axis(rng, tmp, w, h, kb, 1, true);
-    run_axis(mnv, tmp, w, h, kb, 0, false);
-    run_axis(mnv, tmp, w, h, kb, 1, false);
-    size_t i = 0;
-    for (; i + N <= n; i += N)
-        (VF::load(rng + i) - VF::load(mnv + i)).store(rng + i);
-    for (; i < n; i++)
-        rng[i] = rng[i] - mnv[i];
+    if (kb > 64) {                                     /* beyond the row-pointer table: separable doubling */
+        size_t n = (size_t)w * h;
+        memcpy(rng, b, sizeof(float) * n);
+        memcpy(mnv, b, sizeof(float) * n);
+        run_axis(rng, tmp, w, h, kb, 0, true);
+        run_axis(rng, tmp, w, h, kb, 1, true);
+        run_axis(mnv, tmp, w, h, kb, 0, false);
+        run_axis(mnv, tmp, w, h, kb, 1, false);
+        for (size_t i = 0; i < n; i++) rng[i] = rng[i] - mnv[i];
+        return;
+    }
+    const int r = kb / 2;
+    const float *rows[64];
+    for (int y = 0; y < h; y++) {
+        for (int j = 0; j < kb; j++) rows[j] = b + (size_t)clampi(y - r + j, 0, h - 1) * w;
+        float *omx = rng + (size_t)y * w, *omn = mnv + (size_t)y * w;
+        int x = 0;
+        for (; x + N <= w; x += N) {
+            VF mx = VF::load(rows[0] + x), mn = mx;
+            for (int j = 1; j < kb; j++) {
+                const VF v = VF::load(rows[j] + x);
+                mx = vmax(mx, v);
+                mn = vmin(mn, v);
+            }
+            mx.store(omx + x);
+            mn.store(omn + x);
+        }
+        if (x < w) {
+            const int m = w - x;
+            VF mx = VF::loadn(rows[0] + x, m), mn = mx;
+            for (int j = 1; j < kb; j++) {
+                const VF v = VF::loadn(rows[j] + x, m);
+                mx = vmax(mx, v);
+                mn = vmin(mn, v);
+            }
+            mx.storen(omx + x, m);
+            mn.storen(omn + x, m);
+        }
+    }
+    const int P = w + kb - 1;
+    float *pmx = tmp, *pmn = tmp + P + N;
+    for (int y = 0; y < h; y++) {
+        float *omx = rng + (size_t)y * w;
+        const float *omn = mnv + (size_t)y * w;
+        for (int i = 0; i < r; i++) {
+            pmx[i] = omx[0]; pmn[i] = omn[0];
+        }
+        memcpy(pmx + r, omx, sizeof(float) * (size_t)w);
+        memcpy(pmn + r, omn, sizeof(float) * (size_t)w);
+        for (int i = r + w; i < P; i++) {
+            pmx[i] = omx[w - 1]; pmn[i] = omn[w - 1];
+        }
+        int x = 0;
+        for (; x + N <= w; x += N) {
+            VF mx = VF::load(pmx + x), mn = VF::load(pmn + x);
+            for (int j = 1; j < kb; j++) {
+                mx = vmax(mx, VF::load(pmx + x + j));
+                mn = vmin(mn, VF::load(pmn + x + j));
+            }
+            (mx - mn).store(omx + x);
+        }
+        if (x < w) {
+            const int m = w - x;
+            VF mx = VF::loadn(pmx + x, m), mn = VF::loadn(pmn + x, m);
+            for (int j = 1; j < kb; j++) {
+                mx = vmax(mx, VF::loadn(pmx + x + j, m));
+                mn = vmin(mn, VF::loadn(pmn + x + j, m));
+            }
+            (mx - mn).storen(omx + x, m);
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ statistics helpers */
@@ -426,8 +569,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     const int w = W / 2, h = H / 2;
     const size_t nh = (size_t)w * h;
     /* full-res buffers */
-    float *B1 = ws.buf(0, n), *B2 = ws.buf(1, n), *GX = ws.buf(2, n), *GY = ws.buf(3, n), *MG = ws.buf(4, n);
-    float *T = ws.buf(5, n), *pad = ws.buf(6, (size_t)W + 64), *B3 = ws.buf(17, n);
+    float *B1 = ws.buf(0, n), *B2 = ws.buf(1, n), *GX = ws.buf(2, (size_t)2 * W), *GY = ws.buf(3, (size_t)2 * W), *MG = ws.buf(4, n);
+    float *pad = ws.buf(6, (size_t)W + 64), *B3 = ws.buf(17, n);
     /* half-res buffers */
     float *Yb = ws.buf(7, nh), *RG = ws.buf(8, nh), *HA = ws.buf(9, nh), *HB = ws.buf(10, nh), *HC = ws.buf(11, nh);
     float *HT = ws.buf(12, nh + (size_t)(w + 32) * (h + 32)), *HCX = ws.buf(13, nh), *HCY = ws.buf(14, nh), *HP = ws.buf(15, nh);
@@ -445,9 +588,15 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     local_range_half(Ybs, w, h, P.range_kb, RGs, HA, HT);   /* RGs: local range that noise does not inflate */
     for (size_t i = 0; i < nh; i++) NLh[i] = nlf2_at(Yb[i]);   /* relative grain variance at each half-res pixel */
     sw_.mark(7);
-    gblur(Y, B1, T, pad, W, H, P.g1);                  /* B1 = G_1(Y) */
-    gblur(Y, B2, T, pad, W, H, P.g05);                 /* B2 = G_0.5(Y) */
-    gblur(Y, B3, T, pad, W, H, P.g2);                  /* B3 = G_2(Y) */
+    {   /* B1 = G_1(Y), B2 = G_0.5(Y), B3 = G_2(Y) in one pass */
+        const GKernel *const gk[3] = {&P.g1, &P.g05, &P.g2};
+        const float *const gs[3] = {Y, Y, Y};
+        float *const gd[3] = {B1, B2, B3};
+        const int rmax = std::max({P.g1.r, P.g05.r, P.g2.r});
+        float *ring = ws.buf(29, (size_t)(P.g1.r + P.g05.r + P.g2.r + 3 * rmax + 3) * W);
+        float *pad3 = ws.buf(30, (size_t)W + 2 * rmax + 64);
+        gblur3(gs, W, H, gk, gd, ring, pad3);
+    }
     sw_.mark(8);
     {
         int nb_y = H / 16, nb_x = W / 16;
@@ -512,12 +661,14 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     sw_.mark(0);
 
     /* --- gradients; structure-tensor coherence on the half grid -------------------------- */
-    grads(Y, W, H, 0.5f, GX, GY);
-    hypot_map(GX, GY, n, MG);                          /* MG = |grad| */
-    products_bin2(GX, GY, W, w, h, HA, HB, HC);
-    gblur(HA, HA, HT, pad, w, h, P.gt_half);
-    gblur(HB, HB, HT, pad, w, h, P.gt_half);
-    gblur(HC, HC, HT, pad, w, h, P.gt_half);
+    grad_tensor_bin2(Y, W, H, w, h, MG, HA, HB, HC, GX, GY);   /* MG = |grad|; HA, HB, HC = binned gx^2, gy^2, gx gy */
+    {
+        const GKernel *const gk[3] = {&P.gt_half, &P.gt_half, &P.gt_half};
+        const float *const gs[3] = {HA, HB, HC};
+        float *const gd[3] = {HA, HB, HC};
+        const int rr = P.gt_half.r;
+        gblur3(gs, w, h, gk, gd, ws.buf(29, (size_t)6 * (rr + 1) * w), ws.buf(30, (size_t)w + 2 * rr + 64));
+    }
     /* es_c gate: the grain adds E|n_g|^2 / 2 to each diagonal element per pixel (isotropic), 4 pixels
      * per binned cell, so trace - 2 * coh_nc * 2 N(grey) is the structure's trace; (a - b) and c are
      * unchanged in expectation. coh_nc = 0.8 (chosen label-free: it zeroes es_c's bias on the ladder) */
@@ -530,9 +681,13 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     grads(HB, w, h, 0.25f, HCX, HCY);                  /* d/dx_full = 0.5 d/dx_half, central diff 0.5 */
     hypot_map(HCX, HCY, nh, HP);                       /* HP = coarse |grad| */
     products(HCX, HCY, nh, HCO, HB, HC);
-    gblur(HCO, HCO, HT, pad, w, h, P.gct_half);
-    gblur(HB, HB, HT, pad, w, h, P.gct_half);
-    gblur(HC, HC, HT, pad, w, h, P.gct_half);
+    {
+        const GKernel *const gk[3] = {&P.gct_half, &P.gct_half, &P.gct_half};
+        const float *const gs[3] = {HCO, HB, HC};
+        float *const gd[3] = {HCO, HB, HC};
+        const int rr = P.gct_half.r;
+        gblur3(gs, w, h, gk, gd, ws.buf(29, (size_t)6 * (rr + 1) * w), ws.buf(30, (size_t)w + 2 * rr + 64));
+    }
     coherence(HCO, HB, HC, nh, 1e-9f);                 /* HCO = coarse coherence */
     sw_.mark(4);
 
@@ -570,7 +725,11 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         const int ncx = std::max((x1 - x0 + CS - 1) / CS, 1), ncy = std::max((y1 - y0 + CS - 1) / CS, 1);
         const size_t tcap = (size_t)P.tile * P.tile + 2 * N;
         const size_t rcap = (size_t)(x1 - x0) * (size_t)(y1 - y0) + 2 * N;
-        std::vector<float> lk(rcap), lv(rcap), nk(rcap), nv(rcap), ck(rcap), cv(rcap), tmp(tcap), sel;
+        /* candidate tables in the workspace: no per-frame allocation or zero fill of box-sized arrays */
+        struct Tab { float *p; float *data() const { return p; } float &operator[](size_t i) const { return p[i]; } };
+        const Tab lk{ws.buf(22, rcap)}, lv{ws.buf(23, rcap)}, nk{ws.buf(24, rcap)}, nv{ws.buf(25, rcap)};
+        const Tab ck{ws.buf(26, rcap)}, cv{ws.buf(27, rcap)};
+        std::vector<float> tmp(tcap), sel;
         std::vector<float> tk(tcap), tvv(tcap);        /* one assembled tile */
         std::vector<size_t> cell_l((size_t)ncx * ncy + 1), cell_n(cell_l.size()), cell_c(cell_l.size());
         auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl, size_t &cn, size_t &cc) {
@@ -595,8 +754,15 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 cc++;
             }
         };
-        auto collect = [&](int tx, int tf, int ty, int te, size_t &cl, size_t &cn, size_t &cc) {
-            /* appends to the running counts cl, cn, cc */
+        auto collect = [&](int tx, int tf, int ty, int te, size_t &cl_ref, size_t &cn_ref, size_t &cc_ref) {
+            /* appends to the running counts; the counts and every pointer are held in locals, since the
+             * vector stores (may_alias) would otherwise force them back to memory after each store */
+            size_t cl = cl_ref, cn = cn_ref, cc = cc_ref;
+            float *const lkp = lk.data(), *const lvp = lv.data(), *const nkp = nk.data(), *const nvp = nv.data();
+            float *const ckp = ck.data(), *const cvp = cv.data();
+            const float *const RGp = RG, *const RGsp = RGs, *const HAp = HA, *const HCOp = HCO, *const HNp = HN;
+            const float *const S2p = S2h, *const IRp = IRh;
+            const int Wl = W;
             const VF vcoh = VF::set1(P.coh), vfl = VF::set1(P.floor), vh = VF::set1(0.5f);
             for (int yy = ty; yy < te; yy++) {
                 const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w, fr = (size_t)yy * W;
@@ -612,24 +778,25 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         if (!full && !(xx + N <= W - 1 && (xx >> 1) + N / 2 <= w)) break;
                         const VM lm = full ? lanes_lt(N) : lanes_lt(xe - xx);
                         const int xh = xx >> 1;
-                        const VF m = VF::load(mg + xx), rg = dup_half(RG + hr + xh), rs = dup_half(RGs + hr + xh);
+                        const VF m = VF::load(mg + xx), rg = dup_half(RGp + hr + xh), rs = dup_half(RGsp + hr + xh);
                         const VF gx = vh * (VF::load(b + xx + 1) - VF::load(b + xx - 1));
-                        const VF gy = vh * (VF::load(b + xx + W) - VF::load(b + xx - W));
-                        const VM gl = mand(lm, mand(cmp_ge(dup_half(HA + hr + xh), vcoh), cmp_ge(rg, vfl)));
-                        cl += (size_t)compress2(lk.data() + cl, lv.data() + cl, gl, m, m / rg);
+                        const VF gy = vh * (VF::load(b + xx + Wl) - VF::load(b + xx - Wl));
+                        const VM gl = mand(lm, mand(cmp_ge(dup_half(HAp + hr + xh), vcoh), cmp_ge(rg, vfl)));
+                        cl += (size_t)compress2(lkp + cl, lvp + cl, gl, m, m / rg);
                         const VM rsok = mand(lm, cmp_ge(rs, vfl));
-                        const VM gn = mand(cmp_ge(dup_half(HCO + hr + xh), vcoh), rsok);
-                        const VM gc = mand(cmp_ge(dup_half(HN + hr + xh), vcoh), rsok);
+                        const VM gn = mand(cmp_ge(dup_half(HCOp + hr + xh), vcoh), rsok);
+                        const VM gc = mand(cmp_ge(dup_half(HNp + hr + xh), vcoh), rsok);
                         const VF hx = vh * (VF::load(b2 + xx + 1) - VF::load(b2 + xx - 1));
-                        const VF hy = vh * (VF::load(b2 + xx + W) - VF::load(b2 + xx - W));
-                        const VF g1 = gx * gx + gy * gy, v = (hx * hx + hy * hy - dup_half(S2h + hr + xh)) * dup_half(IRh + hr + xh);
-                        cn += (size_t)compress2(nk.data() + cn, nv.data() + cn, gn, g1, v);
-                        cc += (size_t)compress2(ck.data() + cc, cv.data() + cc, gc, g1, v);
+                        const VF hy = vh * (VF::load(b2 + xx + Wl) - VF::load(b2 + xx - Wl));
+                        const VF g1 = gx * gx + gy * gy, v = (hx * hx + hy * hy - dup_half(S2p + hr + xh)) * dup_half(IRp + hr + xh);
+                        cn += (size_t)compress2(nkp + cn, nvp + cn, gn, g1, v);
+                        cc += (size_t)compress2(ckp + cc, cvp + cc, gc, g1, v);
                         if (!full) { xx = xe; break; }
                     }
                 }
                 for (; xx < tf; xx++) collect_px(yy, xx, hr, cl, cn, cc);
             }
+            cl_ref = cl; cn_ref = cn; cc_ref = cc;
         };
         /* the values of the top (c - k) keys, k = 0.9 (c - 1). The k-th smallest key is found with a
          * linear histogram (keys >= 0, 2048 bins up to the tile maximum) and a partial sort of only the
@@ -699,9 +866,17 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         struct SetIdx { std::vector<uint32_t> cum; std::vector<double> suf; std::vector<float> sk, sv; };
         auto prep = [&](const float *dk, const float *dv, const std::vector<size_t> &cs, SetIdx &si) {
             const size_t ncell = (size_t)ncx * ncy, total = cs[ncell];
-            float mx = 0.0f;
-            for (size_t i = 0; i < total; i++) mx = std::max(mx, dk[i]);
+            VF vmx = VF::zero();                       /* keys >= 0, so the zero padding of loadn is harmless */
+            size_t i0 = 0;
+            for (; i0 + N <= total; i0 += N) vmx = vmax(vmx, VF::load(dk + i0));
+            if (i0 < total) vmx = vmax(vmx, VF::loadn(dk + i0, (int)(total - i0)));
+            const float mx = hmax(vmx);
             const float sc = mx > 0.0f ? (float)(HBN - 1) / std::sqrt(mx) : 0.0f;
+            /* bin position sqrt(key) * sc of every candidate, vectorised (truncated to the bin below) */
+            float *const bpos = ws.buf(28, total + N);
+            const VF vsc = VF::set1(sc);
+            for (i0 = 0; i0 + N <= total; i0 += N) (vsqrt(VF::load(dk + i0)) * vsc).store(bpos + i0);
+            if (i0 < total) (vsqrt(VF::loadn(dk + i0, (int)(total - i0))) * vsc).storen(bpos + i0, (int)(total - i0));
             si.cum.assign(ncell * HB1, 0u);
             si.suf.assign(ncell * HB1, 0.0);
             si.sk.resize(total);
@@ -715,7 +890,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 double *su = si.suf.data() + ci * HB1;
                 std::fill(vs, vs + HBN, 0.0);
                 for (size_t i = 0; i < n; i++) {
-                    const int bb = std::min((int)(std::sqrt(dk[a0 + i]) * sc), HBN - 1);
+                    const int bb = std::min((int)bpos[a0 + i], HBN - 1);
                     bi[i] = (uint8_t)bb;
                     cu[bb + 1]++;
                     vs[bb] += dv[a0 + i];
@@ -928,10 +1103,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                     VM ok = mand(mand(cmp_gt(vp, vzero), mand(cmp_ge(vp, n1), cmp_ge(vp, n2))), cmp_ge(VF::loadn(co + xx, m), vcoh));
                     uint32_t bits = mbits(ok) & (m >= 32 ? 0xffffffffu : ((1u << m) - 1u));
                     while (bits) {
-                        int b = 0;
-                        while (!((bits >> b) & 1u)) b++;
+                        hits.push_back((uint32_t)(xx + ctz32(bits)));
                         bits &= bits - 1u;
-                        hits.push_back((uint32_t)(xx + b));
                     }
                 }
                 /* border columns (clamped neighbours) scalar */
