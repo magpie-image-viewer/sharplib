@@ -1568,24 +1568,35 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
 
 }  // namespace
 
+/* C ABI argument check of the subject finders' RGB image: unlike the grey measurements, only a positive
+ * (top-down) row stride of at least 3 * width bytes is accepted */
+static bool subject_image_ok(const uint8_t *rgb, int width, int height, ptrdiff_t stride)
+{
+    return sharp::image_ok(rgb, width, height, stride, 3) && stride > 0;
+}
+
 extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                            const int box[4], sharp_subject *out, uint8_t *mask)
 {
-    return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, nullptr, nullptr);
+    if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
+    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, nullptr, nullptr); });
 }
 
 extern "C" SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                                   const int box[4], const uint8_t *seed, sharp_subject *out,
                                                   uint8_t *mask)
 {
-    return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr);
+    if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
+    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr); });
 }
 
 extern "C" SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                                   const int box[4], const uint8_t *seed, const uint8_t *cam,
                                                   sharp_subject *out, uint8_t *mask, int *how)
 {
-    return subject_run(rgb, width, height, stride, box, seed, cam, out, mask, nullptr, how);
+    if (how) *how = 0;
+    if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
+    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, seed, cam, out, mask, nullptr, how); });
 }
 
 #ifdef SHARP_SUBJ_TUNE
@@ -1594,6 +1605,7 @@ extern "C" SHARP_API int sharp_subject_rgb_feat(const uint8_t *rgb, int width, i
 {
     if (feat)
         for (int i = 0; i < NFEAT; i++) feat[i] = NAN;
-    return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, feat, nullptr);
+    if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
+    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, feat, nullptr); });
 }
 #endif

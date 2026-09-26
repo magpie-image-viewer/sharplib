@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <cmath>
 #include <vector>
 #include <chrono>
@@ -17,6 +18,30 @@ static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ?
 static inline int clampf_i(float x, int lo, int hi) { return x >= (float)lo ? (x < (float)hi ? (int)x : hi) : lo; }
 /* histogram bin of a value x >= 0: min((int)x, hi), and hi for NaN or +inf (never out of range) */
 static inline int bin_top(float x, int hi) { return x < (float)hi ? (int)x : hi; }
+
+/* C ABI argument check of an image: p non-NULL, width and height > 0, and a row stride (in elements) whose
+ * magnitude covers a row of width * elems_per_px elements (negative = bottom-up rows, p at the top row) and
+ * is small enough that y * stride cannot overflow for any row y < height */
+static inline bool image_ok(const void *p, int width, int height, ptrdiff_t stride, ptrdiff_t elems_per_px)
+{
+    if (!p || width <= 0 || height <= 0 || stride == PTRDIFF_MIN) return false;
+    const ptrdiff_t a = stride < 0 ? -stride : stride;
+    return a >= (ptrdiff_t)width * elems_per_px && a <= PTRDIFF_MAX / height;
+}
+
+/* C ABI boundary: runs f() and turns any C++ exception into a return code, so that none reaches a C caller
+ * (unwinding through an extern "C" frame is undefined; MSVC /EHsc assumes such functions never throw).
+ * Table-based exception handling costs nothing on the path that does not throw. */
+template <class F> static inline int api_guard(F &&f) noexcept
+{
+    try {
+        return f();
+    } catch (const std::bad_alloc &) {
+        return SHARP_E_NOMEM;
+    } catch (...) {
+        return SHARP_E_INTERNAL;
+    }
+}
 
 /* normalised Gaussian taps, radius r = ceil(3 sigma) (as focus_abs._gkernel) */
 struct GKernel {

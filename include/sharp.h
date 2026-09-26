@@ -43,6 +43,20 @@ extern "C" {
 #define SHARP_E_IO       -5   /* file could not be read */
 #define SHARP_E_FORMAT   -6   /* not a CR3 with an embedded JPEG (unknown or damaged layout) */
 #define SHARP_E_HEVC     -7   /* an HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG */
+#define SHARP_E_INTERNAL -8   /* unexpected internal error (a C++ exception inside the library, for example
+                               * a thread or mutex failure); no C++ exception ever leaves the library */
+
+/* Argument policy of every entry point (a violation returns SHARP_E_ARG; void functions do nothing):
+ * - pointer arguments are required unless documented as optional ("may be NULL", "optional");
+ * - image width and height are > 0;
+ * - the row stride of an image is given in elements (bytes for 8-bit images, floats for float images) and its
+ *   magnitude is at least one row (width, or 3 * width for interleaved RGB) and at most PTRDIFF_MAX / height;
+ *   a negative stride means bottom-up rows, with the image pointer at the top row (a flipped numpy view).
+ *   The subject finders (sharp_subject_rgb*) accept only a positive stride;
+ * - mask, exclude, seed and cam buffers are width x height bytes with row stride = width.
+ * No C++ exception leaves the library: an allocation failure returns SHARP_E_NOMEM and any other internal
+ * failure SHARP_E_INTERNAL (void functions then leave their output unchanged, or partly written for
+ * sharp_classify). The outputs of a call that failed are unspecified unless documented otherwise. */
 
 /* Band of the final decision (sharp_features.band). */
 #define SHARP_BAND_NODATA    0
@@ -143,7 +157,7 @@ SHARP_API int         sharp_version(void);
 SHARP_API void        sharp_profile_ms(double *out16, int reset);
 SHARP_API const char *sharp_isa_name(int isa);
 SHARP_API int         sharp_isa_available(int isa);     /* 1 when the CPU can run that path */
-SHARP_API int         sharp_get_isa(void);              /* the path in use */
+SHARP_API int         sharp_get_isa(void);              /* the path in use (SHARP_E_INTERNAL on a mutex failure) */
 SHARP_API int         sharp_set_isa(int isa);           /* -1 = auto; returns the path now in use, SHARP_E_ARG if unsupported */
 
 /* Default model (noise-robust features, coefficients fitted on the user's ratings), the version-1
