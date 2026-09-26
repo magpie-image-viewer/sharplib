@@ -333,8 +333,9 @@ SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdi
  * seed: width x height bytes (row stride = width), > 0 = likely subject (for example a detector's mask),
  * or NULL, which gives exactly sharp_subject_rgb (bit for bit). With a seed the foreground colour model
  * comes from the eroded seed core instead of the box core, the region outside the dilated seed forms the
- * background model, and the seed replaces the box for the seed choice, the salient-blob fallback and the
- * stuff rule; `box` still gives the scale (pass the seed's bounding box). The returned mask is then the
+ * background model (the dilation shrinks, down to none, for a seed that leaves too little outside it), and the
+ * seed replaces the box for the seed choice, the salient-blob fallback and the stuff rule; `box` still gives
+ * the scale (pass the seed's bounding box). The returned mask is then the
  * seed AND the finder's mask, plus finder pixels inside the seed's bounding box and near the seed that
  * connect to that intersection (thin parts a detector trimmed). Finder rejection inside the seed removes
  * occluders (a branch across a bird). out->conf 0 = the finder separated nothing; the caller decides
