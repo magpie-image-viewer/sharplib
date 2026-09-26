@@ -66,6 +66,10 @@ struct Params {
      * (not the first-order 1.0) because the noisy tensor's anisotropy term is itself inflated by the
      * grain; chosen label-free on the ISO ladder, where it zeroes the bias of es_c (README). */
     float coh_nc = 0.8f;
+    /* grain cap (grain.cpp): measured grain energy <= grain_cap x the R5 II's NR-off grain at the frame's
+     * ISO, for the operators in grain_cap_ops (bit NOP_i; all but the G2 gradient) */
+    float grain_cap = 4.0f;
+    int grain_cap_ops = 0x17;
     float hf_n_floor = 0.05f;        /* floor of the noise-subtracted band energies (hf_n, hp_n), grey levels^2 */
     Params()
     {
@@ -92,8 +96,21 @@ struct Params {
     }
 };
 
+/* grain energy of the linear operators the noise-robust features use (see kernels_impl.inl):
+ * high pass Y - G1, band pass G0.5 - G1, central-difference gradients of Y, G2 and G0.5 */
+enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_G05, NOP_COUNT };
+
+/* per-16-px-block statistics of a crop: mean local range, mean grey, and each operator's energy
+ * divided by nlf2 at the block's grey (NaN where the block was not measured) */
+struct GrainBlocks {
+    int nb_x = 0, nb_y = 0;
+    std::vector<float> range, mean, e[NOP_COUNT];
+    float measured[NOP_COUNT], limit[NOP_COUNT];   /* grain_estimate: medians before the cap; the cap (NaN: none) */
+};
+
 /* per-thread scratch buffers, grown on demand */
 struct Workspace {
+    GrainBlocks grain;
     std::vector<std::vector<float>> bufs;
     std::vector<std::vector<uint64_t>> raw;
     float *buf(int i, size_t n)
@@ -143,7 +160,9 @@ struct DebugCapture {
     float range_thr = NAN;
     std::vector<float> block_sigma, block_range, block_grey;
     std::vector<uint8_t> block_used;
-    float nop[5] = {NAN, NAN, NAN, NAN, NAN};    /* grain energies per operator at relative variance 1 */
+    float nop[5] = {NAN, NAN, NAN, NAN, NAN};    /* grain energies per operator at relative variance 1 (as used) */
+    float nop_measured[5] = {NAN, NAN, NAN, NAN, NAN};   /* the flat-block medians before the grain cap */
+    float nop_limit[5] = {NAN, NAN, NAN, NAN, NAN};      /* the cap per operator (NaN: not capped) */
     std::vector<float> grain;                     /* (W/2) x (H/2): expected high-pass grain sigma */
     /* steepness: every tile at every grid offset; per-offset medians; per-pixel candidate / selection maps */
     int cell = 0, n_off = 0;
@@ -158,9 +177,17 @@ struct DebugCapture {
     DebugCapture() { for (int i = 0; i < 8; i++) es_c50_off[i] = es_n50_off[i] = NAN; }
 };
 
-typedef void (*measure_fn)(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f);
-typedef void (*measure_dbg_fn)(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f,
-                               DebugCapture &dc);
+/* grain.cpp: the per-frame grain energies Nop from the block statistics: median over the blocks with
+ * range <= thr, capped by P.grain_cap x the camera's NR-off grain at iso (iso <= 0: unknown, no cap).
+ * Also sets b.measured (the medians before the cap) and b.limit (the cap, NaN where none applies). */
+void grain_estimate(GrainBlocks &b, float thr, float iso, const Params &P, int W, int H, const int box[4],
+                    float Nop[NOP_COUNT]);
+extern thread_local const char *g_grain_tag;   /* experiment dump: file being measured */
+bool grain_all_blocks();   /* experiment: measure every block's energies, not only the flattest quarter */
+
+typedef void (*measure_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f);
+typedef void (*measure_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
+                               Features &f, DebugCapture &dc);
 typedef void (*u8_to_f32_fn)(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst);
 
 struct KernelTable {
@@ -175,7 +202,8 @@ int jpeg_luma_crop(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int 
 
 /* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp */
 #define SHARP_DECLARE_ISA(ns) namespace ns { const KernelTable *table(); \
-    void measure_dbg(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f, DebugCapture &dc); }
+    void measure_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f, \
+                     DebugCapture &dc); }
 SHARP_DECLARE_ISA(isa_scalar)
 #if defined(SHARP_HAVE_X86)
 SHARP_DECLARE_ISA(isa_avx2)

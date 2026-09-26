@@ -250,7 +250,7 @@ static int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, 
     if (t.Y.size() < n) t.Y.resize(n);
     kt->to_f32(crop, stride, W, H, t.Y.data());
     out->crop_w = W; out->crop_h = H;
-    kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -263,7 +263,7 @@ static int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_feat
     const KernelTable *kt = table_for(current_isa());
     TLS &t = tls();
     out->crop_w = W; out->crop_h = H;
-    kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -333,7 +333,7 @@ static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], flo
     TLS &t = tls();
     out->crop_w = W; out->crop_h = H;
     DebugCapture dc;
-    kt->measure_dbg(t.Y.data(), W, H, bx, params(), t.ws, *out, dc);
+    kt->measure_dbg(t.Y.data(), W, H, bx, iso, params(), t.ws, *out, dc);
     const sharp_model m = model();
     classify(out, iso, m);
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -677,7 +677,7 @@ SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff
     for (int y = 0; y < H; y++)
         memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
     out->crop_w = W; out->crop_h = H;
-    kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -792,7 +792,10 @@ SHARP_API int sharp_measure_cr3(const char *path, const int box[4], float iso, s
     int rc = cr3_read_jpeg(path, jpg, nullptr, nullptr);
     g_stage_ms[10] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (rc != SHARP_OK) return rc;
-    return jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
+    g_grain_tag = path;
+    rc = jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
+    g_grain_tag = nullptr;
+    return rc;
 #else
     return SHARP_E_JPEG;
 #endif

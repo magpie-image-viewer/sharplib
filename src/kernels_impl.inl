@@ -557,9 +557,9 @@ static inline void strip_diff_stats(const float *a, const float *b, int W, int y
  * measured directly in the flattest quarter of the 16 px blocks, divided by the relative noise
  * variance P.nlf2 at the block's grey level, and the median over those blocks is taken. The noise
  * energy expected at a pixel or over the box is then that value times nlf2 at the local grey. */
-enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_G05, NOP_COUNT };
 
-/* Y: float crop W x H; box (x0, y0, x1, y1) inside it. Fills every feature of `f`.
+/* Y: float crop W x H; box (x0, y0, x1, y1) inside it; iso: the frame's ISO (<= 0 unknown; caps the grain
+ * estimate, grain.cpp). Fills every feature of `f`.
  * With SHARP_KERNEL_DEBUG (kernels_<isa>_dbg.cpp) the same source is the debug kernel measure_dbg
  * (sharp_measure_debug_*), which also records into *dc what the measurement looked at. Every recording
  * statement sits in an #if SHARP_KERNEL_DEBUG block that only reads values the measurement computes anyway
@@ -567,11 +567,12 @@ enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_G05, NOP_COUNT };
  * The normal kernel is compiled in a unit without the debug one, from the plain measurement source, so its
  * machine code is the same as without the debug API. */
 #if SHARP_KERNEL_DEBUG
-void measure_dbg(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f, DebugCapture &dc_)
+void measure_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f,
+                 DebugCapture &dc_)
 {
     DebugCapture *const dc = &dc_;
 #else
-static void measure_crop(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f)
+static void measure_crop(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f)
 {
 #endif
     Stopwatch sw_;
@@ -612,10 +613,12 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     sw_.mark(8);
     {
         int nb_y = H / 16, nb_x = W / 16;
-        std::vector<float> rb, hb, bmean;
-        rb.reserve((size_t)nb_y * nb_x);
-        hb.reserve((size_t)nb_y * nb_x);
-        bmean.reserve((size_t)nb_y * nb_x);
+        GrainBlocks &gb = ws.grain;
+        const size_t nbk = (size_t)nb_y * nb_x;
+        gb.nb_x = nb_x; gb.nb_y = nb_y;
+        gb.range.resize(nbk); gb.mean.resize(nbk);
+        for (int k = 0; k < NOP_COUNT; k++) gb.e[k].assign(nbk, NAN);
+        std::vector<float> hb(nbk);
         for (int by = 0; by < nb_y; by++)
             for (int bx = 0; bx < nb_x; bx++) {
                 float sr = 0.0f, sm = 0.0f;
@@ -625,38 +628,42 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                     for (int xx = 0; xx < 8; xx++) { sr += ry[xx]; sm += my[xx]; }
                 }
                 strip_diff_stats(Y + bx * 16, B1 + bx * 16, W, by * 16, by * 16 + 16, s1, s2);
-                rb.push_back(sr / 64.0f);
-                bmean.push_back(sm / 64.0f);
+                const size_t i = (size_t)by * nb_x + bx;
+                gb.range[i] = sr / 64.0f;
+                gb.mean[i] = sm / 64.0f;
                 double m = s1 / 256.0;
-                hb.push_back((float)std::sqrt(std::max(0.0, s2 / 256.0 - m * m)));
+                hb[i] = (float)std::sqrt(std::max(0.0, s2 / 256.0 - m * m));
             }
 #if SHARP_KERNEL_DEBUG
         {
             dc->blocks_x = nb_x; dc->blocks_y = nb_y;
-            dc->block_sigma = hb; dc->block_range = rb; dc->block_grey = bmean;
-            dc->block_used.assign(rb.size(), 0);
+            dc->block_sigma = hb; dc->block_range = gb.range; dc->block_grey = gb.mean;
+            dc->block_used.assign(nbk, 0);
+            for (int k = 0; k < NOP_COUNT; k++) gb.measured[k] = gb.limit[k] = NAN;   /* when not estimated below */
         }
 #endif
         f.noise_sigma = NAN;
         if (nb_y >= 2 && nb_x >= 2) {
-            std::vector<float> rs(rb);
+            std::vector<float> rs(gb.range);
             float thr = quantile_sorted(rs, 0.25);
 #if SHARP_KERNEL_DEBUG
             dc->range_thr = thr;
 #endif
-            std::vector<float> sel, ev[NOP_COUNT];
-            for (size_t i = 0; i < rb.size(); i++) {
-                if (rb[i] > thr) continue;
+            const bool all = grain_all_blocks();
+            std::vector<float> sel;
+            for (size_t i = 0; i < nbk; i++) {
+                const bool flat = gb.range[i] <= thr;
+                if (flat) sel.push_back(hb[i]);
 #if SHARP_KERNEL_DEBUG
-                dc->block_used[i] = 1;
+                if (flat) dc->block_used[i] = 1;
 #endif
-                sel.push_back(hb[i]);
+                if (!flat && !all) continue;
                 const int by = (int)(i / (size_t)nb_x), bx = (int)(i % (size_t)nb_x);
-                const double s2 = nlf2_at(bmean[i]);
-                ev[NOP_HP].push_back((float)(hb[i] * hb[i] / s2));
+                const double s2 = nlf2_at(gb.mean[i]);
+                gb.e[NOP_HP][i] = (float)(hb[i] * hb[i] / s2);
                 double d1 = 0.0, d2 = 0.0;
                 strip_diff_stats(B2 + bx * 16, B1 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
-                ev[NOP_DOG].push_back((float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2));
+                gb.e[NOP_DOG][i] = (float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2);
                 /* gradient energy (central differences, factor 0.5), interior blocks only */
                 const int xs = bx * 16, ya = std::max(by * 16, 1), yb = std::min(by * 16 + 16, H - 1);
                 if (xs < 1 || xs + 17 > W || yb - ya < 8) continue;
@@ -669,11 +676,10 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                     strip_diff_stats(q + W, q - W, W, ya, yb, gy1, gy2);
                     const double cnt = 16.0 * (yb - ya);
                     double mx = 0.5 * gx1 / cnt, my = 0.5 * gy1 / cnt;
-                    ev[k_of[k]].push_back((float)((0.25 * (gx2 + gy2) / cnt - mx * mx - my * my) / s2));
+                    gb.e[k_of[k]][i] = (float)((0.25 * (gx2 + gy2) / cnt - mx * mx - my * my) / s2);
                 }
             }
-            for (int k = 0; k < NOP_COUNT; k++)
-                if (!ev[k].empty()) Nop[k] = std::max(quantile_sorted(ev[k], 0.5), 0.0f);
+            grain_estimate(gb, thr, iso, P, W, H, box, Nop);
             if (!sel.empty()) {
                 float med = quantile_sorted(sel, 0.5);
                 float s = med / 0.62f;
@@ -685,7 +691,11 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     f.noise_ref = std::isfinite(Nop[NOP_HP]) && Nop[NOP_HP] > 0.0f ? std::sqrt(Nop[NOP_HP]) : NAN;
 #if SHARP_KERNEL_DEBUG
     {
-        for (int k = 0; k < NOP_COUNT; k++) dc->nop[k] = Nop[k];
+        for (int k = 0; k < NOP_COUNT; k++) {
+            dc->nop[k] = Nop[k];
+            dc->nop_measured[k] = ws.grain.measured[k];
+            dc->nop_limit[k] = ws.grain.limit[k];
+        }
         dc->grain.assign(nh, NAN);
         if (std::isfinite(f.noise_ref))
             for (size_t i = 0; i < nh; i++) dc->grain[i] = std::sqrt(Nop[NOP_HP] * NLh[i]);
