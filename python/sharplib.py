@@ -29,7 +29,8 @@ MODEL_LEGACY, MODEL_NOISE_ROBUST, MODEL_CONTRAST = 0, 1, 2
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
 ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
 ERRORS = {0: 'ok', -1: 'bad argument', -2: 'out of memory', -3: 'box too small', -4: 'jpeg decode failed',
-          -5: 'file read failed', -6: 'not a CR3 with an embedded JPEG'}
+          -5: 'file read failed', -6: 'not a CR3 with an embedded JPEG',
+          -7: 'HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG'}
 
 
 class Features(ctypes.Structure):

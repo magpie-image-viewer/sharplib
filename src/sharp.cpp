@@ -309,6 +309,17 @@ static bool find_child(const std::vector<uint8_t> &h, uint64_t a, uint64_t b, co
     return false;
 }
 
+/* The header before mdat is < 1 MB on every CR3 body seen; a box walk that reaches past this is a damaged
+ * file, not a reason to allocate gigabytes. The full-size JPEG is < 64 MB on every body. */
+static const uint64_t CR3_MAX_HEAD = 64ull << 20, CR3_MAX_JPEG = 256ull << 20;
+
+static bool contains(const std::vector<uint8_t> &h, const Box &b, const char *tag)
+{
+    for (uint64_t i = b.start; i + 4 <= b.end; i++)
+        if (!memcmp(&h[i], tag, 4)) return true;
+    return false;
+}
+
 static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
 {
     std::vector<uint8_t> h(512 * 1024);
@@ -329,6 +340,7 @@ static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
         if (!memcmp(&h[pos + 4], "mdat", 4)) { have_mdat = true; break; }
         if (size < 8) break;
         pos += size;
+        if (pos > CR3_MAX_HEAD) break;
         if (pos + 16 > h.size()) {
             size_t old = h.size();
             h.resize(pos + 64 * 1024);
@@ -338,11 +350,14 @@ static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
         }
     }
     if (!have_moov || !have_mdat) return SHARP_E_FORMAT;
-    Box trak, mdia, minf, stbl, stsz, stco;
+    Box trak, mdia, minf, stbl, stsd, stsz, stco;
     if (!find_child(h, moov.start, moov.end, "trak", trak)) return SHARP_E_FORMAT;
     if (!find_child(h, trak.start, trak.end, "mdia", mdia)) return SHARP_E_FORMAT;
     if (!find_child(h, mdia.start, mdia.end, "minf", minf)) return SHARP_E_FORMAT;
     if (!find_child(h, minf.start, minf.end, "stbl", stbl)) return SHARP_E_FORMAT;
+    /* the sample entry of the first track: 'CRAW' with a 'JPEG' child, or with 'hvcC' in an HDR PQ CR3 */
+    if (!find_child(h, stbl.start, stbl.end, "stsd", stsd)) return SHARP_E_FORMAT;
+    if (contains(h, stsd, "hvcC") || contains(h, stsd, "HEVC")) return SHARP_E_HEVC;
     if (!find_child(h, stbl.start, stbl.end, "stsz", stsz)) return SHARP_E_FORMAT;
     /* stsz: version/flags (4), sample_size (4), count (4), [sizes] */
     if (stsz.start + 12 > h.size()) return SHARP_E_FORMAT;
@@ -360,7 +375,7 @@ static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
         offset = be32(&h[stco.start + 8]);
     } else
         return SHARP_E_FORMAT;
-    if (sample < 4) return SHARP_E_FORMAT;
+    if (sample < 4 || sample > CR3_MAX_JPEG) return SHARP_E_FORMAT;
     *off = offset;
     *sz = sample;
     return SHARP_OK;
