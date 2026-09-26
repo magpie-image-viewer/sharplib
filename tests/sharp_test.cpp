@@ -86,6 +86,51 @@ static std::vector<uint8_t> add_grain(const std::vector<uint8_t> &img, int W, in
 }
 
 /* noise-robustness limits: es_n50 relative change, hf_n change (log units), p_sharp change */
+/* texture without strong edges: grey 120 plus band-limited noise (white noise blurred by G(1), sd
+ * `amp`), with flat 32 px squares on a 96 px grid (for the frame's grain estimate); then defocus
+ * blur `sigma` and low-pass grain `grain` (add_grain) */
+static std::vector<float> gblur_img(const std::vector<float> &a, int W, int H, double sigma)
+{
+    int r = (int)std::ceil(3 * sigma);
+    std::vector<float> k(2 * r + 1), t(a.size()), o(a.size());
+    double s = 0;
+    for (int i = -r; i <= r; i++) { k[i + r] = (float)std::exp(-0.5 * i * i / (sigma * sigma)); s += k[i + r]; }
+    for (auto &v : k) v = (float)(v / s);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float acc = 0;
+            for (int i = -r; i <= r; i++) acc += k[i + r] * a[(size_t)y * W + std::min(std::max(x + i, 0), W - 1)];
+            t[(size_t)y * W + x] = acc;
+        }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float acc = 0;
+            for (int i = -r; i <= r; i++) acc += k[i + r] * t[(size_t)std::min(std::max(y + i, 0), H - 1) * W + x];
+            o[(size_t)y * W + x] = acc;
+        }
+    return o;
+}
+static std::vector<uint8_t> add_grain(const std::vector<uint8_t> &img, int W, int H, float sd, uint32_t seed);
+static std::vector<uint8_t> tex_scene(int W, int H, float amp, double sigma, float grain)
+{
+    std::vector<float> n((size_t)W * H);
+    rng = 99u;
+    for (auto &v : n) v = gauss();
+    n = gblur_img(n, W, H, 1.0);
+    double s2 = 0;
+    for (float v : n) s2 += (double)v * v;
+    const float g = amp / (float)std::sqrt(s2 / n.size());
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            const bool flat = (x % 96) < 32 && (y % 96) < 32;
+            n[(size_t)y * W + x] = 120.0f + (flat ? 0.0f : g * n[(size_t)y * W + x]);
+        }
+    if (sigma > 0) n = gblur_img(n, W, H, sigma);
+    std::vector<uint8_t> out(n.size());
+    for (size_t i = 0; i < n.size(); i++) out[i] = (uint8_t)std::min(255.0f, std::max(0.0f, n[i] + 0.5f));
+    return grain > 0 ? add_grain(out, W, H, grain, 31337u) : out;
+}
+
 static const float RB_ES = 0.05f, RB_HF = 0.35f, RB_P = 0.10f;
 /* limit on the change of the default model's contrast es_c50 - es_n50: 0.006, about a third of its
  * spread over real frames (sd 0.019), i.e. under 0.7 logit units at the default model's weight */
@@ -169,6 +214,8 @@ int main()
                   "%s ob %g/%g n %d vs %g/%g n %d", nm, f.ob_med, f.ob_q25, f.ob_n, ref.ob_med, ref.ob_q25, ref.ob_n);
             CHECK(close(f.hf_snr, ref.hf_snr, 1e-3f) && close(f.hp_snr, ref.hp_snr, 1e-3f) && close(f.hf_n, ref.hf_n, 1e-3f) && close(f.hp_n, ref.hp_n, 1e-3f),
                   "%s hf %g/%g/%g/%g vs %g/%g/%g/%g", nm, f.hf_snr, f.hp_snr, f.hf_n, f.hp_n, ref.hf_snr, ref.hp_snr, ref.hf_n, ref.hp_n);
+            CHECK(f.tx_ok == ref.tx_ok && close(f.tx, ref.tx, 1e-3f) && close(f.tx_s, ref.tx_s, 1e-3f),
+                  "%s tx %g ok %d s %g vs %g ok %d s %g", nm, f.tx, f.tx_ok, f.tx_s, ref.tx, ref.tx_ok, ref.tx_s);
             /* the band may differ only when p_sharp sits at a threshold */
             bool near_t = false;
             for (float t : {mdef.t_sharp, mdef.t_likely, mdef.t_unsure}) near_t |= std::fabs(ref.p_sharp - t) < 0.02f;
@@ -308,6 +355,54 @@ int main()
         std::vector<uint8_t> flat((size_t)W * H, 128);
         int rc = sharp_measure_u8(flat.data(), W, H, W, box, 800, &f);
         CHECK(rc == 0 && f.tiles == 0, "flat image tiles %d", f.tiles);
+    }
+    /* --- texture measure: a box of fine texture without strong edges. No edge tile qualifies, so
+     * the edge features give 'noedge'; tx separates the sharp texture from the defocused one, the
+     * noedge fallback bands them, grain does not raise tx on the defocused texture, and the ISA paths
+     * agree --- */
+    {
+        sharp_features f0, f1;
+        auto sharp_img = tex_scene(W, H, 5.0f, 0.0, 0.0f), soft_img = tex_scene(W, H, 5.0f, 3.0, 0.0f);
+        sharp_measure_u8(sharp_img.data(), W, H, W, box, 0.0f, &f0);
+        sharp_measure_u8(soft_img.data(), W, H, W, box, 0.0f, &f1);
+        printf("  texture: sharp tx %.3f ok %d s %.2f p %.3f %s (tiles_c %d); defocused tx %.3f ok %d s %.2f p %.3f %s (tiles_c %d)\n",
+               f0.tx, f0.tx_ok, f0.tx_s, f0.p_tex, sharp_band_name(f0.band), f0.tiles_c,
+               f1.tx, f1.tx_ok, f1.tx_s, f1.p_tex, sharp_band_name(f1.band), f1.tiles_c);
+        CHECK(f0.tiles_c == 0 && f1.tiles_c == 0, "texture scene has edge tiles %d/%d", f0.tiles_c, f1.tiles_c);
+        CHECK(f0.tx_ok && f0.tx > 0.5f && f0.p_tex > 0.8f, "sharp texture tx %g ok %d", f0.tx, f0.tx_ok);
+        CHECK(f1.tx_ok && f1.tx < 0.15f && f1.p_tex < 0.2f, "defocused texture tx %g ok %d", f1.tx, f1.tx_ok);
+        CHECK(f0.band == SHARP_BAND_SHARP && f0.p_sharp == f0.p_tex, "sharp texture band %s", sharp_band_name(f0.band));
+        CHECK(f1.band == SHARP_BAND_SOFT, "defocused texture band %s", sharp_band_name(f1.band));
+        for (float gsd : {1.5f, 3.0f}) {
+            auto sg = tex_scene(W, H, 5.0f, 0.0, gsd), dg = tex_scene(W, H, 5.0f, 3.0, gsd);
+            sharp_features a, b;
+            sharp_measure_u8(sg.data(), W, H, W, box, 0.0f, &a);
+            sharp_measure_u8(dg.data(), W, H, W, box, 0.0f, &b);
+            printf("    grain sd %.1f: sharp tx %.3f ok %d s %.2f; defocused tx %.3f ok %d s %.2f\n", gsd, a.tx, a.tx_ok, a.tx_s, b.tx, b.tx_ok, b.tx_s);
+            CHECK(a.tx_ok && a.tx > 0.3f, "grain %g: sharp texture tx %g ok %d", gsd, a.tx, a.tx_ok);
+            CHECK(!b.tx_ok || b.tx <= f1.tx + 0.05f, "grain %g: defocused texture tx %g rose from %g", gsd, b.tx, f1.tx);
+        }
+        /* with an ISO the prior caps the grain; the sharp texture stays valid and high */
+        sharp_features fi;
+        sharp_measure_u8(sharp_img.data(), W, H, W, box, 3200.0f, &fi);
+        CHECK(fi.tx_ok && fi.tx > 0.5f, "sharp texture at ISO 3200 tx %g ok %d", fi.tx, fi.tx_ok);
+        sharp_set_isa(SHARP_ISA_SCALAR);
+        sharp_features r0;
+        sharp_measure_u8(sharp_img.data(), W, H, W, box, 1600.0f, &r0);
+        for (int isa = SHARP_ISA_AVX2; isa <= SHARP_ISA_AVX512; isa++) {
+            if (!sharp_isa_available(isa)) continue;
+            sharp_set_isa(isa);
+            sharp_features r1;
+            sharp_measure_u8(sharp_img.data(), W, H, W, box, 1600.0f, &r1);
+            CHECK(r1.tx_ok == r0.tx_ok && close(r1.tx, r0.tx, 1e-3f) && r1.band == r0.band,
+                  "%s texture tx %g band %d vs scalar %g %d", sharp_isa_name(isa), r1.tx, r1.band, r0.tx, r0.band);
+        }
+        sharp_set_isa(-1);
+        /* flat box: no texture, tx_ok 0 */
+        std::vector<uint8_t> flat((size_t)W * H, 128);
+        sharp_features ff;
+        sharp_measure_u8(flat.data(), W, H, W, box, 800.0f, &ff);
+        CHECK(!ff.tx_ok && std::isnan(ff.tx) && ff.band != SHARP_BAND_SHARP, "flat box tx %g ok %d", ff.tx, ff.tx_ok);
     }
     /* --- CR3 front end: clean error codes on layouts other than a CRAW/JPEG first track --- */
     {

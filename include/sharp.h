@@ -93,6 +93,21 @@ typedef struct sharp_features {
                              es_n and es_c are the tile quantiles averaged over four grid offsets (0, 40, 80,
                              120 px on both axes), so they do not depend on where the tile grid falls */
     int   tiles_c;        /* tiles that qualified for es_c (the most at any grid offset) */
+    /* --- texture measure (hiso-tex): sharpness of fine texture without strong edges -------------
+     * Energy over the box of two band-passes, b2 = G1 - G2 of Y (~0.07-0.15 cycles/px) and b3 =
+     * G1 - G2 of the 2x2-binned image (half that frequency), each minus 1.1 x its expected grain.
+     * The grain per band is the smaller of the frame's own estimate (flattest blocks, x 1.25) and a
+     * prior by ISO and grey level (src/tex_prior.h, measured on NR-off defocused frames), scaled up by
+     * tx_s when the finest band (Y - G0.5) holds more energy than the grain predicts. Defocus removes
+     * the finer band first, so tx = texture(b2) / texture(b3) is high on sharp texture and near 0
+     * on defocused texture. Without an ISO (iso <= 0) only the frame's estimate is used. See README,
+     * "Texture measure". */
+    float tx;             /* max(T2, 0) / T3; NaN when tx_ok is 0 */
+    int   tx_ok;          /* 1 when the coarse band holds texture: T3 > 0 and T3 >= 0.25 x its grain */
+    float tx_s;           /* grain self-check factor, 1..2 */
+    float p_tex;          /* sigmoid(4 ln(tx / 0.22)); 0 when tx = 0; NaN when tx_ok is 0. When no edge
+                             tile qualified (band 'noedge') and tx_ok, p_sharp = p_tex and the band follows
+                             from it (set SHARP_TEX=0 to disable this fallback) */
 } sharp_features;
 
 /* Logistic decision model, p = sigmoid(b0 + b_es * ES + b_es2 * ES2 + b_hf * HF + b_hp * HP

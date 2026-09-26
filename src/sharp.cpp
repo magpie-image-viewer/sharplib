@@ -2,6 +2,7 @@
 #define SHARP_BUILD 1
 #include "sharp.h"
 #include "internal.h"
+#include "tex_prior.h"
 
 #include <atomic>
 #include <chrono>
@@ -179,6 +180,77 @@ static const sharp_model &model()
     return g_model;
 }
 
+/* ------------------------------------------------------------------ texture measure */
+
+/* SHARP_TEX=0 disables the noedge fallback to p_tex (the fields are still filled) */
+static bool tex_fallback()
+{
+    static const bool on = [] { const char *e = std::getenv("SHARP_TEX"); return !(e && e[0] == '0'); }();
+    return on;
+}
+
+/* prior grain variance of band b (0 = b2, 1 = b3, 2 = b0) at this ISO for every grey level 0..255:
+ * log-linear in ISO between the table ISOs (clamped at the ends), linear in grey between the
+ * 16-level bin centres 8 + 16 i (clamped) */
+static void tex_prior_row(float iso, int b, double out[256])
+{
+    double row[16];
+    const double x = std::log2(std::max(iso, 1.0f));
+    const double L0 = std::log2((double)TX_PRIOR_ISO[0]), Ln = std::log2((double)TX_PRIOR_ISO[TX_PRIOR_N - 1]);
+    if (x <= L0) for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[0][b][i];
+    else if (x >= Ln) for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[TX_PRIOR_N - 1][b][i];
+    else {
+        int j = 0;
+        while (j + 1 < TX_PRIOR_N - 1 && std::log2((double)TX_PRIOR_ISO[j + 1]) < x) j++;
+        const double La = std::log2((double)TX_PRIOR_ISO[j]), Lb = std::log2((double)TX_PRIOR_ISO[j + 1]);
+        const double t = (x - La) / (Lb - La);
+        for (int i = 0; i < 16; i++)
+            row[i] = std::exp((1.0 - t) * std::log((double)TX_PRIOR[j][b][i]) + t * std::log((double)TX_PRIOR[j + 1][b][i]));
+    }
+    for (int g = 0; g < 256; g++) {
+        const double u = (g - 8.0) / 16.0;
+        if (u <= 0.0) out[g] = row[0];
+        else if (u >= 15.0) out[g] = row[15];
+        else { const int i = (int)u; const double f = u - i; out[g] = (1.0 - f) * row[i] + f * row[i + 1]; }
+    }
+}
+
+/* the ISO-dependent part of the texture measure, in scalar code from the kernel's ISO-free sums, so
+ * that every ISA path gives the same result */
+static void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_features *f)
+{
+    f->tx = NAN; f->tx_ok = 0; f->tx_s = NAN; f->p_tex = NAN;
+    if (!r.valid || r.nhist == 0) return;
+    const bool have_p = iso > 0.0f;
+    const double cf = have_p ? P.tx_c : 1.0;
+    const float kk[3] = {r.k2, r.k3, r.k0};
+    double G[3];
+    for (int b = 0; b < 3; b++) {
+        double pr[256];
+        if (have_p) tex_prior_row(iso, b, pr);
+        const bool have_f = std::isfinite(kk[b]);
+        if (!have_p && !have_f) { G[b] = INFINITY; continue; }
+        double acc = 0.0;
+        for (int g = 0; g < 256; g++) {
+            if (!r.hist[g]) continue;
+            double v = INFINITY;
+            if (have_f) v = cf * kk[b] * P.nlf2[g];
+            if (have_p) v = std::min(v, pr[g]);
+            acc += v * r.hist[g];
+        }
+        G[b] = acc / r.nhist;
+    }
+    const double G2 = G[0], G3 = G[1], G0 = G[2];
+    const double s = std::isfinite(G0) && G0 > 0.0 ? std::min(std::max(r.E0 / G0, 1.0), (double)P.tx_smax) : 1.0;
+    const double T2 = r.E2 - (1.0 + P.tx_m) * s * G2, T3 = r.E3 - (1.0 + P.tx_m) * s * G3;
+    f->tx_s = (float)s;
+    if (!(std::isfinite(T3) && T3 > 0.0 && T3 >= P.tx_v * s * G3)) return;
+    f->tx_ok = 1;
+    const double tx = std::max(T2, 0.0) / T3;
+    f->tx = (float)tx;
+    f->p_tex = tx > 0.0 ? (float)(1.0 / (1.0 + std::pow(P.tx_t0 / tx, (double)P.tx_slope))) : 0.0f;
+}
+
 static void classify(sharp_features *f, float iso, const sharp_model &m)
 {
     f->p_sharp = NAN;
@@ -189,6 +261,12 @@ static void classify(sharp_features *f, float iso, const sharp_model &m)
     const int tiles = contrast ? f->tiles_c : robust ? f->tiles_n : f->tiles;
     if (tiles == 0 && std::isfinite(hf)) {
         f->band = SHARP_BAND_NOEDGE;
+        /* texture fallback: no edge tile qualified, but the box holds texture above the grain */
+        if (robust && f->tx_ok && std::isfinite(f->p_tex) && tex_fallback()) {
+            const float p = f->p_tex;
+            f->p_sharp = p;
+            f->band = p >= m.t_sharp ? SHARP_BAND_SHARP : p >= m.t_likely ? SHARP_BAND_LIKELY : p >= m.t_unsure ? SHARP_BAND_UNSURE : SHARP_BAND_SOFT;
+        }
         return;
     }
     if (!std::isfinite(es) || (m.b_hf != 0.0f && !std::isfinite(hf)) || (m.b_es2 != 0.0f && !std::isfinite(es2)))
@@ -251,6 +329,7 @@ static int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, 
     kt->to_f32(crop, stride, W, H, t.Y.data());
     out->crop_w = W; out->crop_h = H;
     kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    texture_finish(t.ws.tex, iso, params(), out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -264,6 +343,7 @@ static int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_feat
     TLS &t = tls();
     out->crop_w = W; out->crop_h = H;
     kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    texture_finish(t.ws.tex, iso, params(), out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -279,6 +359,8 @@ static void init_features(sharp_features *f)
     f->ob_med = f->ob_q25 = f->ob_q75 = NAN;
     f->p_sharp = NAN;
     f->band = SHARP_BAND_NODATA;
+    f->tx = f->tx_s = f->p_tex = NAN;
+    f->tx_ok = 0;
 }
 
 /* ------------------------------------------------------------------ CR3 (ISO-BMFF) */
@@ -563,6 +645,7 @@ SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff
         memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
     out->crop_w = W; out->crop_h = H;
     kt->measure(t.Y.data(), W, H, bx, params(), t.ws, *out);
+    texture_finish(t.ws.tex, iso, params(), out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;

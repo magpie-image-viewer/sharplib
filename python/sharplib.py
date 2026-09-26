@@ -24,6 +24,7 @@ _FIELDS = [
     ('noise_ref', ctypes.c_float), ('es_n50', ctypes.c_float), ('es_n75', ctypes.c_float), ('tiles_n', ctypes.c_int),
     ('hf_n', ctypes.c_float), ('hp_n', ctypes.c_float),
     ('es_c50', ctypes.c_float), ('es_c75', ctypes.c_float), ('tiles_c', ctypes.c_int),
+    ('tx', ctypes.c_float), ('tx_ok', ctypes.c_int), ('tx_s', ctypes.c_float), ('p_tex', ctypes.c_float),
 ]
 MODEL_LEGACY, MODEL_NOISE_ROBUST, MODEL_CONTRAST = 0, 1, 2
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
