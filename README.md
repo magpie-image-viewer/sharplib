@@ -1071,6 +1071,34 @@ median share of the hybrid mask outside YOLO's is 0.008. Known limit: camouflage
 bird on a dark trunk, a close-up of plumage matching the background) keep only part of the YOLO mask,
 because colour cannot separate them.
 
+### Accuracy and speed in r52
+
+r52 (branch `subject-mode`, `analysis-scripts/focus_abs/subject_mode.py eval`) rates the Subject mode
+with `p = logistic(b0 + b_c es_c50_best + b_n es_n50_best + b_ob ob_q25_best)` per source, on the 249
+frames the user rated (91 sharp; leave one burst out, 95 % intervals from 2000 burst-cluster bootstrap
+draws; pass = sharp or likely against the rating sharp; the all-fail classifier scores 0.635):
+
+| Subject mode, source | Accuracy [95 % CI] | AUC | Kept | Wrongpart caught |
+|---|---|---|---|---|
+| Camera (finder from the AF box) | 0.763 [0.689, 0.826] | 0.831 | 0.703 | 0.754 |
+| YOLO mask | 0.735 [0.670, 0.797] | 0.803 | 0.593 | 0.836 |
+| Hybrid (seeded finder) | 0.775 [0.712, 0.834] | 0.839 | 0.659 | 0.885 |
+| Hybrid, `*_all` instead of `*_best` | 0.803 [0.734, 0.863] | 0.858 | 0.714 | 0.902 |
+| Hybrid, bounding box fed to `sharp_measure_u8` | 0.711 [0.654, 0.775] | 0.783 | 0.582 | 0.754 |
+
+The shipped AF-box model scores 0.831 on the same frames (in sample), so the Subject mode is a second
+view for frames whose box lagged, not a replacement. The mask-aware call beats the bounding-box
+baseline by 0.03 to 0.06 in accuracy and AUC for every source. `*_all` scores higher than `*_best`
+on the rated frames; the zone (3 x 3, cover 0.5) was chosen on unrated frames before the ratings
+were read (mean AUC against a pseudo-label: 1 x 1 0.699, 2 x 2 0.759, 3 x 3 0.837 at cover 0.5), and
+both are reported. The full table, the 8 lagged-box frames and the R52_6465 case are in r52's
+`docs/viewer/FOCUS-MODEL.md` ("Subject mode and subject sources").
+
+Speed (Zen 5, AVX-512 path): the seeded finder alone 28.0 ms median, 60.9 ms p95, 168.8 ms max per
+crop (flat regions cost 130 to 180 ms in the max-flow). In r52, Camera end to end (region decode,
+finder, both feature calls, Python glue) is 117.6 ms median per frame in one process and 204.8 ms at
+the viewer's `-j 2` (4 workers).
+
 ## High-ISO experiments not merged
 
 These branches prototyped further ideas for the high-ISO problem and were not merged into main.
@@ -1186,6 +1214,10 @@ stale and gets re-analysed the next time its folder opens. `analysis-scripts/vie
 checked the Python path against the library itself and against `sharp_cli`'s own output: on the
 837-frame evaluation manifest (836 measurable), the AF box, the band, and `p_sharp` (within 2
 float32 ulp) agree on every frame.
+
+r52 branch `subject-mode` also binds the Subject-mode calls (`field/subject_cpu.py`: `sharp_subject_rgb_seeded`,
+`sharp_measure_mask_u8`, `sharp_measure_mask_debug_u8`) through the same library handle; without them the
+viewer's Camera source is off and the rest works as before.
 
 For a caller that only needs fa4's box measurement, the legacy mapping still holds: `fa_tile75 =
 f.es_q75`, `fa_tiles = f.tiles`, `fa_hf = 1.5 * f.hf_snr + 0.75`, `fa_sn = f.noise_sigma`,
