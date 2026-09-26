@@ -213,6 +213,23 @@ static void test_hybrid_camera()
           SHARP_OK && m3 == mp && b.conf == p.conf, "hybrid without a seed differs from sharp_subject_rgb");
 }
 
+/* images too big for the finder's int pixel counts and max-flow indices (more than 2^28 pixels) give
+ * SHARP_E_ARG before any pixel is read (the buffers here are tiny on purpose) */
+static void test_subject_too_big()
+{
+    uint8_t px[3] = {0, 0, 0}, sd[1] = {255};
+    const int W = 1 << 15, H = (1 << 13) + 1;   /* 2^28 + 2^15 pixels */
+    int box[4] = {0, 0, 64, 64};
+    sharp_subject o{};
+    int how = 0;
+    CHECK(sharp_subject_rgb(px, W, H, 3 * (ptrdiff_t)W, box, &o, nullptr) == SHARP_E_ARG, "too big: plain");
+    CHECK(sharp_subject_rgb_seeded(px, W, H, 3 * (ptrdiff_t)W, box, sd, &o, nullptr) == SHARP_E_ARG, "too big: seeded");
+    CHECK(sharp_subject_rgb_hybrid(px, W, H, 3 * (ptrdiff_t)W, box, sd, sd, &o, nullptr, &how) == SHARP_E_ARG,
+          "too big: hybrid");
+    const int W2 = 1 << 30, H2 = 4;   /* width x height overflows int */
+    CHECK(sharp_subject_rgb(px, W2, H2, 3 * (ptrdiff_t)W2, box, &o, nullptr) == SHARP_E_ARG, "too big: int overflow");
+}
+
 /* ------------------------------------------------------------------------------------------------------
  * mask-aware features
  * ---------------------------------------------------------------------------------------------------- */
@@ -507,6 +524,7 @@ int main()
     test_seed_null_identical();
     test_seed_occluder();
     test_hybrid_camera();
+    test_subject_too_big();
     test_mask_box_equivalence();
     test_mask_blur_monotone();
     test_mask_outside_ignored();
