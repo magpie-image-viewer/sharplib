@@ -141,6 +141,9 @@ int sharp_measure_mask_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, c
                           sharp_subject_features *out);
 int sharp_measure_mask_debug_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask, float iso,
                                 sharp_subject_features *out, sharp_debug *dbg);
+int sharp_measure_mask_ex_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask,
+                             const uint8_t *exclude, float iso, int flags, sharp_subject_features *out,
+                             sharp_subject_features_ex *ex, sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg);
 int sharp_subject_rgb(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], sharp_subject *out, uint8_t *mask);
 int sharp_subject_rgb_seeded(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
                              sharp_subject *out, uint8_t *mask);
@@ -275,6 +278,7 @@ f, d = sharplib.measure_debug_u8(gray_uint8_array, box, iso)   # debug API: d['c
 sharplib.debug_version()                          # 0 when the library has no debug API
 sf = sharplib.measure_mask_u8(gray_uint8_array, mask, iso)       # SubjectFeatures (mask: same shape, > 0 = subject)
 sf, d = sharplib.measure_mask_debug_u8(gray_uint8_array, mask, iso)
+sf, fx, tiles = sharplib.measure_mask_ex_u8(gray_uint8_array, mask, iso, exclude=None, flags=sharplib.MASK_REJECT)
 s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, box)                 # subject finder -> (Subject, 0/255 mask)
 s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, seed_box, seed=mask) # seeded finder
 s, m, how = sharplib.subject_rgb_hybrid(rgb_uint8_hxwx3, seed_box, mask, cam)  # hybrid source
@@ -1046,6 +1050,42 @@ typedef struct sharp_subject_features {
 - `sharp_measure_mask_debug_u8` fills `sharp_debug` for the mask call's region (`box` = the band's
   bounding box in crop pixels, `tiles` = the tiles that met the coverage, `features` = the kernel's box
   features on the band). Its subject features are bit-identical to `sharp_measure_mask_u8`.
+
+### Occluder rejection (`sharp_measure_mask_ex_u8`)
+
+A foreground object in focus that crosses the subject (a leaf, a twig, a grass blade, a fence wire in
+front of a soft bird) puts sharp edges into the subject's band and lifts the all-tiles features. With
+`flags & SHARP_MASK_REJECT` the extended call drops the tiles such an object crosses
+(`src/occluder.cpp`, half-resolution maps of the region, scalar code):
+
+- Maps: `S` = the steepest full-res gradient of G0.5(Y) in each 2 x 2 block over the local range of
+  the binned image (the kernel's es scale without its grain term); the gate = local range >= the
+  kernel's floor and structure-tensor coherence >= the kernel's threshold; `key` = the half-res
+  gradient (the candidate order); the edge orientation from the structure tensor.
+- Seeds: gated samples with `S >= 0.32` in a ring 16 half-res samples wide just outside the band of
+  the mask. `exclude` (pixels of the mask known not to be the subject) is removed from the mask before
+  the ring is placed, so an occluder there is seeded too.
+- Flags: gated band samples with `S >= 0.30` within 12 samples (24 px) of a seed. They then grow along
+  their own edge line: each flag carries the orientation of the flag it grew from, and reaches
+  samples up to 16 samples along that edge and at most 1 sample off it whose orientation is within
+  20 degrees, for at most 300 samples. A twig that crosses the whole subject is followed across
+  low-contrast stretches, while the subject's texture and outline, which turn, stop the growth.
+- A tile is rejected when at least one quarter of its strongest candidates (the top 10 % of its gated
+  band samples by `key`) are flagged. Outline points on or next to a flagged sample are dropped.
+- `out` then holds the features of the kept tiles and points; `ex` the counts and the features before
+  rejection; `tiles` (optional) every tile that met the coverage with its `occ_frac` and `rejected`.
+  When every tile is rejected the es features are NaN, unless `SHARP_MASK_KEEP_ALL`.
+- `flags` 0 with `exclude` NULL gives `sharp_measure_mask_u8`'s features bit for bit. The environment
+  variables `SHARP_OCC_SEED`, `_LOW`, `_RHO`, `_FRAC`, `_XSEED`, `_FLOOD`, `_GAP`, `_DANG` override the
+  constants for tuning runs (`_DANG 0` gives isotropic growth, `_FLOOD 0` no growth).
+
+The constants were chosen in r52 on unrated frames only (a pseudo-label from the AF-box band on frames
+whose AF box sits on the subject, and 640 synthetic sharp twigs pasted on 160 real frames, half of
+them on a blurred copy); see r52's `docs/viewer/FOCUS-MODEL.md`. `tests/subject_mode_test.cpp` checks that a sharp bar
+across a blurred subject is rejected (0.1486 before, 0.1232 after, clean 0.1219), that a clean subject
+loses no tile, that an excluded bar inside the mask is rejected, and the keep-all fallback. The
+rejection costs 3.8 ms on that 1000 x 800 test scene; in r52 the extended call takes 14.4 ms median
+per subject against 7.4 ms for the plain call (0.56 Mpx median region, Zen 5, AVX-512 kernel).
 
 ### Seeded subject finder (`sharp_subject_rgb_seeded`)
 

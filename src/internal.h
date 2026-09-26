@@ -89,6 +89,24 @@ struct Params {
     int mask_zone = 3;              /* chosen on unrated frames, r52 subject_mode.py select */
     float mask_cover = 0.5f;
     int mask_band = 8;
+    /* occluder rejection (occluder.cpp, sharp_measure_mask_ex_u8 with SHARP_MASK_REJECT): seeds are gated
+     * ring samples with S >= occ_seed, flagged are gated band samples with S >= occ_low within occ_rho px
+     * (full res) of a seed; the ring is occ_ring px (full res) wide beyond the band. The flags then grow
+     * along the occluder's edge line (occ_flood, occ_gap, occ_dang). A tile is rejected when at least
+     * occ_frac of its strongest candidates are flagged. Chosen on unrated frames and synthetic occluders
+     * (r52 .scratch cxeval/cxan, docs/viewer/FOCUS-MODEL.md). Environment overrides SHARP_OCC_SEED,
+     * SHARP_OCC_LOW, SHARP_OCC_RHO, SHARP_OCC_FRAC, SHARP_OCC_XSEED, SHARP_OCC_FLOOD, SHARP_OCC_GAP and
+     * SHARP_OCC_DANG for tuning runs. */
+    float occ_seed = 0.32f, occ_low = 0.30f, occ_frac = 0.25f;
+    int occ_rho = 24, occ_ring = 32;
+    int occ_xseed = 0;                  /* 1: excluded mask pixels seed too */
+    int occ_flood = 300, occ_gap = 16;  /* growth of the flags: at most occ_flood half-res samples from the
+                                         * first flags, bridging gaps (low-contrast stretches) of occ_gap
+                                         * samples; 0: no growth */
+    float occ_dang = 20.0f;             /* > 0: the growth follows a line: only along the edge of the flag it
+                                         * grows from (at most 1 sample off it) and only to samples whose edge
+                                         * orientation is within occ_dang degrees; 0: isotropic growth
+                                         * (Chebyshev radius occ_gap per step) */
     Params()
     {
         static const float nlf_sigma[16] = {0.567f, 0.681f, 0.846f, 0.975f, 1.051f, 1.048f, 0.992f, 0.918f,
@@ -122,6 +140,14 @@ struct Params {
             double v = atof(e);
             if (v >= 0.0 && v <= 1.0) mask_cover = (float)v;
         }
+        if (const char *e = getenv("SHARP_OCC_SEED")) occ_seed = (float)atof(e);
+        if (const char *e = getenv("SHARP_OCC_LOW")) occ_low = (float)atof(e);
+        if (const char *e = getenv("SHARP_OCC_RHO")) occ_rho = std::max(0, atoi(e));
+        if (const char *e = getenv("SHARP_OCC_FRAC")) occ_frac = (float)atof(e);
+        if (const char *e = getenv("SHARP_OCC_XSEED")) occ_xseed = atoi(e) != 0;
+        if (const char *e = getenv("SHARP_OCC_FLOOD")) occ_flood = std::max(0, atoi(e));
+        if (const char *e = getenv("SHARP_OCC_GAP")) occ_gap = std::max(1, atoi(e));
+        if (const char *e = getenv("SHARP_OCC_DANG")) occ_dang = (float)atof(e);
     }
 };
 
@@ -231,6 +257,20 @@ struct MaskCapture {
     int n_grid = 0;
     int tiles_cov_max = 0;   /* the most tiles meeting the coverage at any grid */
 };
+
+/* occluder.cpp: occluder rejection maps of the mask-aware features (half resolution of the crop) */
+struct OccMaps {
+    int w = 0, h = 0;
+    std::vector<float> S, key;      /* steepness over local range; candidate order |grad G0.75(Yb)| */
+    std::vector<uint8_t> gate;      /* local range >= floor and coherence >= coh */
+    std::vector<float> theta;       /* gradient orientation of the structure tensor, radians in [-pi/2, pi/2) */
+};
+void dilate_map(const uint8_t *m, int w, int h, int r, uint8_t *out);
+void occluder_maps(const float *Y, int W, int H, const Params &P, OccMaps &m);
+void occluder_flags(const OccMaps &m, const uint8_t *hm, const uint8_t *hx, const uint8_t *band, int band_r,
+                    const Params &P, std::vector<uint8_t> &flag);
+float occluder_tile_frac(const OccMaps &m, const uint8_t *band, const std::vector<uint8_t> &flag, int x0, int y0,
+                         int x1, int y1, std::vector<float> &buf);
 
 /* grain.cpp: the per-frame grain energies Nop from the block statistics: median over the blocks with
  * range <= thr, capped by P.grain_cap x the camera's NR-off grain at iso (iso <= 0: unknown, no cap).
