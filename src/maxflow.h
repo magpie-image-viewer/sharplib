@@ -6,6 +6,15 @@
  *   g.add_tweights(i, cap_source, cap_sink);   // cost of cutting i from the source / from the sink
  *   g.add_edge(i, j, cap, rev_cap);
  *   g.run();  g.is_source(i)                   // source side = label 1
+ *
+ * is_source() is the set of nodes reachable from the source in the residual graph of the maximum flow.
+ * That set is the same for every maximum flow (the smallest source side of a minimum cut), so the result
+ * does not depend on the order of augmentations or orphan adoptions, nor on the flow a run starts from.
+ *
+ * Reuse (Kohli and Torr's dynamic graph cuts): after run(), more add_tweights() calls may change the
+ * terminal capacities (pass the difference to the previous capacities; the n-link capacities must stay)
+ * and run() may be called again. It starts from the residual graph of the previous run, which is a valid
+ * flow for the new capacities, and gives the same is_source() as a new graph with the new capacities.
  */
 #pragma once
 #include <cstdint>
@@ -80,11 +89,11 @@ public:
                     int j = arcs_[a].head;
                     Node &u = nodes_[j];
                     if (u.parent == NONE) {
-                        u.sink = 0; u.parent = a ^ 1; u.ts = v.ts; u.dist = v.dist + 1; set_active(j);
+                        u.sink = 0; u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1; set_active(j);
                     } else if (u.sink) {
                         break;
                     } else if (u.ts <= v.ts && u.dist > v.dist) {
-                        u.parent = a ^ 1; u.ts = v.ts; u.dist = v.dist + 1;
+                        u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1;
                     }
                 }
             } else {
@@ -93,12 +102,12 @@ public:
                     int j = arcs_[a].head;
                     Node &u = nodes_[j];
                     if (u.parent == NONE) {
-                        u.sink = 1; u.parent = a ^ 1; u.ts = v.ts; u.dist = v.dist + 1; set_active(j);
+                        u.sink = 1; u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1; set_active(j);
                     } else if (!u.sink) {
                         a = a ^ 1;
                         break;
                     } else if (u.ts <= v.ts && u.dist > v.dist) {
-                        u.parent = a ^ 1; u.ts = v.ts; u.dist = v.dist + 1;
+                        u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1;
                     }
                 }
             }
@@ -129,6 +138,7 @@ private:
     static const int INF_D = 1 << 30;
     struct Node {
         int first = -1, parent = -1, next = -1, ts = 0, dist = 0;
+        int phead = -1;   /* arcs_[parent].head while parent is an arc: one load less per step up a tree */
         cap_t tr = 0;
         int sink = 0;
     };
@@ -138,7 +148,7 @@ private:
     };
     std::vector<Node> nodes_;
     std::vector<Arc> arcs_;
-    std::vector<int> orph_;
+    std::vector<int> orph_, path_;
     size_t orph_head_ = 0;
     int qf_[2], ql_[2];
     int time_ = 0;
@@ -178,41 +188,50 @@ private:
     }
     void augment(int mid)
     {
+        /* one walk up each tree collects the path (node, parent arc); the push then runs over the buffer */
         cap_t b = arcs_[mid].r;
         int i, a2;
-        for (i = arcs_[mid ^ 1].head;; i = arcs_[a2].head) {
+        path_.clear();
+        for (i = arcs_[mid ^ 1].head;; i = nodes_[i].phead) {
             a2 = nodes_[i].parent;
             if (a2 == TERMINAL) break;
+            path_.push_back(i);
+            path_.push_back(a2);
             if (b > arcs_[a2 ^ 1].r) b = arcs_[a2 ^ 1].r;
         }
+        const int is = i;
+        const size_t ns = path_.size();
         if (b > nodes_[i].tr) b = nodes_[i].tr;
-        for (i = arcs_[mid].head;; i = arcs_[a2].head) {
+        for (i = arcs_[mid].head;; i = nodes_[i].phead) {
             a2 = nodes_[i].parent;
             if (a2 == TERMINAL) break;
+            path_.push_back(i);
+            path_.push_back(a2);
             if (b > arcs_[a2].r) b = arcs_[a2].r;
         }
+        const int it = i;
         if (b > -nodes_[i].tr) b = -nodes_[i].tr;
 
         arcs_[mid ^ 1].r += b;
         arcs_[mid].r -= b;
-        for (i = arcs_[mid ^ 1].head;; i = arcs_[a2].head) {
-            a2 = nodes_[i].parent;
-            if (a2 == TERMINAL) break;
+        for (size_t k = 0; k < ns; k += 2) {
+            i = path_[k];
+            a2 = path_[k + 1];
             arcs_[a2].r += b;
             arcs_[a2 ^ 1].r -= b;
             if (!arcs_[a2 ^ 1].r) orphan_front(i);
         }
-        nodes_[i].tr -= b;
-        if (!nodes_[i].tr) orphan_front(i);
-        for (i = arcs_[mid].head;; i = arcs_[a2].head) {
-            a2 = nodes_[i].parent;
-            if (a2 == TERMINAL) break;
+        nodes_[is].tr -= b;
+        if (!nodes_[is].tr) orphan_front(is);
+        for (size_t k = ns; k < path_.size(); k += 2) {
+            i = path_[k];
+            a2 = path_[k + 1];
             arcs_[a2 ^ 1].r += b;
             arcs_[a2].r -= b;
             if (!arcs_[a2].r) orphan_front(i);
         }
-        nodes_[i].tr += b;
-        if (!nodes_[i].tr) orphan_front(i);
+        nodes_[it].tr += b;
+        if (!nodes_[it].tr) orphan_front(it);
         flow_ += b;
     }
     /* SINK = 0: an orphan of the source tree; 1: of the sink tree */
@@ -231,11 +250,11 @@ private:
                 d++;
                 if (a == TERMINAL) { u.ts = time_; u.dist = 1; break; }
                 if (a == ORPHAN) { d = INF_D; break; }
-                j = arcs_[a].head;
+                j = u.phead;
             }
             if (d < INF_D) {
                 if (d < d_min) { a0_min = a0; d_min = d; }
-                for (j = arcs_[a0].head; nodes_[j].ts != time_; j = arcs_[nodes_[j].parent].head) {
+                for (j = arcs_[a0].head; nodes_[j].ts != time_; j = nodes_[j].phead) {
                     nodes_[j].ts = time_;
                     nodes_[j].dist = d--;
                 }
@@ -244,6 +263,7 @@ private:
         Node &v = nodes_[i];
         v.parent = a0_min;
         if (a0_min != NONE) {
+            v.phead = arcs_[a0_min].head;
             v.ts = time_;
             v.dist = d_min + 1;
             return;
@@ -254,7 +274,7 @@ private:
             int a = u.parent;
             if (u.sink != SINK || a == NONE) continue;
             if (SINK ? arcs_[a0].r : arcs_[a0 ^ 1].r) set_active(j);
-            if (a != TERMINAL && a != ORPHAN && arcs_[a].head == i) {
+            if (a != TERMINAL && a != ORPHAN && u.phead == i) {
                 u.parent = ORPHAN;
                 orph_.push_back(j);
             }
