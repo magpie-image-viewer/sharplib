@@ -12,6 +12,11 @@
 namespace sharp {
 
 static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+/* clampi((int)x, lo, hi) without the undefined float-to-int conversion of NaN or of a value out of
+ * int range: NaN gives lo; for any other x the result equals clampi((int)x, lo, hi). */
+static inline int clampf_i(float x, int lo, int hi) { return x >= (float)lo ? (x < (float)hi ? (int)x : hi) : lo; }
+/* histogram bin of a value x >= 0: min((int)x, hi), and hi for NaN or +inf (never out of range) */
+static inline int bin_top(float x, int hi) { return x < (float)hi ? (int)x : hi; }
 
 /* normalised Gaussian taps, radius r = ceil(3 sigma) (as focus_abs._gkernel) */
 struct GKernel {

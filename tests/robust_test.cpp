@@ -5,6 +5,8 @@
  *                         SHARP_JPEG=turbo as well, which forces the turbojpeg decode
  *   robust_test cr3       the ISO-BMFF box walk on crafted and randomly damaged CR3 containers: every call
  *                         must return (ctest has a timeout) with a clean code, and valid variants must parse
+ *   robust_test nan       float input with NaN / inf pixels: rejected with SHARP_E_ARG inside the analysed region,
+ *                         ignored outside it; huge finite values (keys overflow to inf) must not index out of range
  *
  * Each section is its own ctest entry; run the "threads" one under ThreadSanitizer to check the races. */
 #include "sharp.h"
@@ -307,6 +309,85 @@ static void test_cr3()
     remove(path);
 }
 
+/* ---------------------------------------------------------------- nan */
+static bool same_features(sharp_features a, sharp_features b)
+{
+    a.ms = b.ms = 0.0f;
+    return !memcmp(&a, &b, sizeof a);
+}
+
+static void test_nan()
+{
+    const int W = 400, H = 400;
+    const std::vector<uint8_t> g = scene(W, H, 7u);
+    std::vector<float> clean((size_t)W * H);
+    for (size_t i = 0; i < clean.size(); i++) clean[i] = (float)g[i];
+    const int box[4] = {100, 100, 300, 300};   /* analysed region: box + 32 px margin = [68, 332) */
+    const float bad[] = {NAN, INFINITY, -INFINITY};
+    const char *bad_name[] = {"NaN", "+inf", "-inf"};
+    const int inside[][2] = {{200, 200}, {68, 68}, {331, 331}, {150, 331}};
+    for (int isa = SHARP_ISA_SCALAR; isa <= SHARP_ISA_AVX512; isa++) {
+        if (!sharp_isa_available(isa)) continue;
+        CHECK(sharp_set_isa(isa) == isa, "set isa %d", isa);
+        const char *in = sharp_isa_name(isa);
+        sharp_features ref;
+        int rc = sharp_measure_f32(clean.data(), W, H, W, box, 1600.0f, &ref);
+        CHECK(rc == SHARP_OK, "%s: clean image rc %d", in, rc);
+        /* a non-finite pixel inside the analysed region (box or margin): rejected by both entry points */
+        for (int b = 0; b < 3; b++)
+            for (auto &p : inside) {
+                std::vector<float> img = clean;
+                img[(size_t)p[1] * W + p[0]] = bad[b];
+                sharp_features f;
+                rc = sharp_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
+                CHECK(rc == SHARP_E_ARG, "%s: %s at (%d, %d): rc %d", in, bad_name[b], p[0], p[1], rc);
+                sharp_debug d;
+                memset(&d, 0x5a, sizeof d);
+                rc = sharp_measure_debug_f32(img.data(), W, H, W, box, 1600.0f, &f, &d);
+                CHECK(rc == SHARP_E_ARG, "%s: debug, %s at (%d, %d): rc %d", in, bad_name[b], p[0], p[1], rc);
+                const sharp_debug z{};
+                CHECK(!memcmp(&d, &z, sizeof d), "%s: debug struct not zeroed on rejection", in);
+                sharp_debug_free(&d);
+            }
+        /* non-finite pixels outside the analysed region: never read, the result equals the clean one */
+        {
+            std::vector<float> img = clean;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++)
+                    if (x < 60 || x >= 340 || y < 60 || y >= 340) img[(size_t)y * W + x] = bad[(x + y) % 3];
+            sharp_features f;
+            rc = sharp_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
+            CHECK(rc == SHARP_OK && same_features(f, ref), "%s: non-finite outside the region changed the result (rc %d)", in, rc);
+            /* the same with a row stride longer than the width, the extra columns non-finite */
+            const int S = W + 13;
+            std::vector<float> wide((size_t)S * H, NAN);
+            for (int y = 0; y < H; y++) memcpy(&wide[(size_t)y * S], &clean[(size_t)y * W], sizeof(float) * W);
+            rc = sharp_measure_f32(wide.data(), W, H, S, box, 1600.0f, &f);
+            CHECK(rc == SHARP_OK && same_features(f, ref), "%s: non-finite stride padding changed the result (rc %d)", in, rc);
+        }
+        /* huge finite values: the measurement keys overflow to inf (and inf * 0 = NaN in the histogram
+         * binning); the call must return a clean code without reading or writing out of range */
+        const float huge[] = {1e18f, 1e30f, 3.0e38f};
+        for (float hv : huge) {
+            std::vector<float> img = clean;
+            for (int y = 150; y < 250; y++)
+                for (int x = 150; x < 250; x++)
+                    if ((x / 7 + y / 11) % 2) img[(size_t)y * W + x] = hv;
+            sharp_features f;
+            rc = sharp_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
+            CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: huge %g: rc %d", in, hv, rc);
+            sharp_debug d;
+            rc = sharp_measure_debug_f32(img.data(), W, H, W, box, 1600.0f, &f, &d);
+            CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: debug, huge %g: rc %d", in, hv, rc);
+            sharp_debug_free(&d);
+            for (auto &v : img) v *= hv / 255.0f;   /* the whole image scaled up */
+            rc = sharp_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
+            CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: scaled %g: rc %d", in, hv, rc);
+        }
+    }
+    sharp_set_isa(-1);
+}
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "all";
@@ -314,6 +395,7 @@ int main(int argc, char **argv)
     if (all || !strcmp(what, "threads")) test_threads();
     if (all || !strcmp(what, "jpeg")) test_jpeg();
     if (all || !strcmp(what, "cr3")) test_cr3();
+    if (all || !strcmp(what, "nan")) test_nan();
     printf(fails ? "%d FAILURES\n" : "all tests passed\n", fails.load());
     return fails ? 1 : 0;
 }
