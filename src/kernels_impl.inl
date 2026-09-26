@@ -605,7 +605,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
     float *HN = ws.buf(20, nh), *NLh = ws.buf(21, nh);
     float Nop[NOP_COUNT];
     for (int i = 0; i < NOP_COUNT; i++) Nop[i] = NAN;
-    auto nlf2_at = [&](float grey) { return P.nlf2[clampi((int)(grey + 0.5f), 0, 255)]; };
+    auto nlf2_at = [&](float grey) { return P.nlf2[clampf_i(grey + 0.5f, 0, 255)]; };
     TexRaw &tex = ws.tex;              /* texture measure sums; finished (ISO, prior) in sharp.cpp */
     tex.valid = false; tex.k2 = tex.k3 = tex.k0 = NAN; tex.nhist = 0; tex.E2 = tex.E3 = tex.E0 = 0.0;
 
@@ -767,7 +767,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         memset(tex.hist, 0, sizeof tex.hist);
         for (int yy = hy0; yy < hy1; yy++) {
             const float *yb = Yb + (size_t)yy * w;
-            for (int xx = hx0; xx < hx1; xx++) tex.hist[clampi((int)(yb[xx] + 0.5f), 0, 255)]++;
+            for (int xx = hx0; xx < hx1; xx++) tex.hist[clampf_i(yb[xx] + 0.5f, 0, 255)]++;
         }
         tex.nhist = (uint32_t)(std::max(hx1 - hx0, 0) * std::max(hy1 - hy0, 0));
         tex.E3 = tex.nhist ? e3 / tex.nhist : 0.0;
@@ -952,7 +952,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             const float sc = mx > 0.0f ? (float)(NBIN - 1) / mx : 0.0f;
             std::fill(hist.begin(), hist.end(), 0u);
             for (size_t i = 0; i < c; i++) {
-                const int bi = std::min((int)(dk[i] * sc), NBIN - 1);
+                const int bi = bin_top(dk[i] * sc, NBIN - 1);   /* a NaN key goes to the top bin */
                 bin[i] = (uint16_t)bi;
                 hist[bi]++;
             }
@@ -1039,7 +1039,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                 su[HBN] = 0.0;
                 std::fill(vs, vs + HBN, 0.0);
                 for (size_t i = 0; i < n; i++) {
-                    const int bb = std::min((int)bpos[a0 + i], HBN - 1);
+                    const int bb = bin_top(bpos[a0 + i], HBN - 1);   /* a NaN key goes to the top bin */
                     bi[i] = (uint8_t)bb;
                     cu[bb + 1]++;
                     vs[bb] += dv[a0 + i];
@@ -1429,8 +1429,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                     float gfm = MG[(size_t)fy * W + fx];
                     for (int t = -3; t <= 3; t++) {
                         if (t == 0) continue;
-                        int py = clampi((int)std::floor(fy + t * ny + 0.5f), 0, H - 1);
-                        int px = clampi((int)std::floor(fx + t * nx + 0.5f), 0, W - 1);
+                        int py = clampf_i(std::floor(fy + t * ny + 0.5f), 0, H - 1);
+                        int px = clampf_i(std::floor(fx + t * nx + 0.5f), 0, W - 1);
                         gfm = std::max(gfm, MG[(size_t)py * W + px]);
                     }
                     const float nb2 = have_g2 ? 2.0f * Nop[NOP_G2] * nlf2_at(Yb[(size_t)yy * w + xx]) : noise_bias_white;

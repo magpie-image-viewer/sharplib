@@ -161,7 +161,8 @@ SHARP_API const char *sharp_band_name(int band);
  * analysed is the box plus a 32 px margin. iso: the frame's ISO for the decision (<= 0 = none). */
 SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
                                const int box[4], float iso, sharp_features *out);
-/* same, from a float grey image (grey levels 0-255 scale); stride in floats */
+/* same, from a float grey image (grey levels 0-255 scale); stride in floats. Every value in the
+ * analysed crop (box + 32 px margin, clipped) must be finite; NaN or +-inf there gives SHARP_E_ARG. */
 SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
                                 const int box[4], float iso, sharp_features *out);
 
@@ -292,6 +293,7 @@ typedef struct sharp_debug {
 SHARP_API int  sharp_debug_version(void);
 SHARP_API int  sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
                                       const int box[4], float iso, sharp_features *out, sharp_debug *dbg);
+/* the _f32 variant rejects non-finite values in the analysed crop with SHARP_E_ARG (dbg stays zeroed) */
 SHARP_API int  sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride,
                                        const int box[4], float iso, sharp_features *out, sharp_debug *dbg);
 SHARP_API void sharp_debug_free(sharp_debug *dbg);

@@ -329,6 +329,24 @@ static bool region(int width, int height, const int box[4], int b[4], int R[4])
     return true;
 }
 
+/* true when every value of the crop region R of a float image is finite (no NaN, no +-inf).
+ * Integer test on the exponent bits, so it holds under any floating-point compiler mode. */
+static bool region_finite(const float *img, ptrdiff_t stride, const int R[4])
+{
+    const int W = R[2] - R[0];
+    uint32_t bad = 0;
+    for (int y = R[1]; y < R[3]; y++) {
+        const float *row = img + (ptrdiff_t)y * stride + R[0];
+        for (int x = 0; x < W; x++) {
+            uint32_t u;
+            memcpy(&u, row + x, sizeof u);
+            bad |= (uint32_t)((u & 0x7f800000u) == 0x7f800000u);
+        }
+        if (bad) return false;
+    }
+    return true;
+}
+
 struct TLS {
     Workspace ws;
     std::vector<float> Y;
@@ -1218,6 +1236,7 @@ SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    if (!region_finite(img, stride, R)) return SHARP_E_ARG;
     int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
     memcpy(out->box, b, sizeof(int) * 4);
     auto t0 = std::chrono::steady_clock::now();
@@ -1271,6 +1290,7 @@ SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, p
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    if (!region_finite(img, stride, R)) return SHARP_E_ARG;
     int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
     memcpy(out->box, b, sizeof(int) * 4);
     const int W = R[2] - R[0], H = R[3] - R[1];
