@@ -301,7 +301,8 @@ SHARP_API void sharp_debug_free(sharp_debug *dbg);
  * around the AF box that a subject detector would search; box: the AF box in that image's pixels
  * (x0, y0, x1, y1, exclusive end). mask: width x height bytes (row stride = width) that receive
  * 255 on subject pixels and 0 elsewhere; it may be NULL. Returns SHARP_OK and fills out (out->conf 0
- * when no subject could be separated from the background), or a negative SHARP_E_* code. */
+ * when no subject could be separated from the background), or a negative SHARP_E_* code (SHARP_E_ARG
+ * also for images of more than 2^28 pixels). */
 typedef struct sharp_subject {
     int   box[4];     /* bounding box of the mask (x0, y0, x1, y1), all 0 when none */
     float conf;       /* 0..1: how clearly the subject separates from its surroundings; 0 = none */

@@ -391,28 +391,29 @@ static const int DX[4] = {1, 0, 1, -1}, DY[4] = {0, 1, 1, 1};
 static void chamfer(const uint8_t *m, int w, int h, bool edge0, std::vector<int> &d)
 {
     const int BIG = 1 << 28, E = edge0 ? 0 : BIG;
-    d.resize((size_t)w * h);
-    for (int i = 0; i < w * h; i++) d[i] = m[i] ? BIG : 0;
+    const size_t n = (size_t)w * h, W = (size_t)w;
+    d.resize(n);
+    for (size_t i = 0; i < n; i++) d[i] = m[i] ? BIG : 0;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            int i = y * w + x;
+            const size_t i = (size_t)y * W + x;
             if (!d[i]) continue;
             int v = d[i];
             v = std::min(v, (x > 0 ? d[i - 1] : E) + 3);
-            v = std::min(v, (y > 0 ? d[i - w] : E) + 3);
-            v = std::min(v, (x > 0 && y > 0 ? d[i - w - 1] : E) + 4);
-            v = std::min(v, (x < w - 1 && y > 0 ? d[i - w + 1] : E) + 4);
+            v = std::min(v, (y > 0 ? d[i - W] : E) + 3);
+            v = std::min(v, (x > 0 && y > 0 ? d[i - W - 1] : E) + 4);
+            v = std::min(v, (x < w - 1 && y > 0 ? d[i - W + 1] : E) + 4);
             d[i] = v;
         }
     for (int y = h - 1; y >= 0; y--)
         for (int x = w - 1; x >= 0; x--) {
-            int i = y * w + x;
+            const size_t i = (size_t)y * W + x;
             if (!d[i]) continue;
             int v = d[i];
             v = std::min(v, (x < w - 1 ? d[i + 1] : E) + 3);
-            v = std::min(v, (y < h - 1 ? d[i + w] : E) + 3);
-            v = std::min(v, (x < w - 1 && y < h - 1 ? d[i + w + 1] : E) + 4);
-            v = std::min(v, (x > 0 && y < h - 1 ? d[i + w - 1] : E) + 4);
+            v = std::min(v, (y < h - 1 ? d[i + W] : E) + 3);
+            v = std::min(v, (x < w - 1 && y < h - 1 ? d[i + W + 1] : E) + 4);
+            v = std::min(v, (x > 0 && y < h - 1 ? d[i + W - 1] : E) + 4);
             d[i] = v;
         }
 }
@@ -421,20 +422,20 @@ static void chamfer(const uint8_t *m, int w, int h, bool edge0, std::vector<int>
 static void geo_steps(const std::vector<uint8_t> &src, const std::vector<uint8_t> &pass, int w, int h,
                       std::vector<int> &gd)
 {
-    const int n = w * h;
+    const size_t n = (size_t)w * h;
     gd.assign(n, -1);
-    std::vector<int> cur, nxt;
-    for (int i = 0; i < n; i++)
+    std::vector<size_t> cur, nxt;
+    for (size_t i = 0; i < n; i++)
         if (src[i]) { gd[i] = 0; cur.push_back(i); }
     for (int step = 1; !cur.empty(); step++) {
         nxt.clear();
-        for (int q : cur) {
-            int qx = q % w, qy = q / w;
+        for (size_t q : cur) {
+            const int qx = (int)(q % (size_t)w), qy = (int)(q / (size_t)w);
             for (int dy = -1; dy <= 1; dy++)
                 for (int dx = -1; dx <= 1; dx++) {
                     int xx = qx + dx, yy = qy + dy;
                     if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
-                    int r = yy * w + xx;
+                    const size_t r = (size_t)yy * w + xx;
                     if (pass[r] && gd[r] < 0) { gd[r] = step; nxt.push_back(r); }
                 }
         }
@@ -868,7 +869,7 @@ static void shape_feats(const Ctx &C, Seg &S)
 static void hybrid_mask(const uint8_t *seed, const uint8_t *cam, float thin, int width, int height, float near,
                         std::vector<uint8_t> &M)
 {
-    const int n = width * height;
+    const size_t n = (size_t)width * height;
     int sx0 = width, sy0 = height, sx1 = 0, sy1 = 0;
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++)
@@ -880,70 +881,76 @@ static void hybrid_mask(const uint8_t *seed, const uint8_t *cam, float thin, int
     std::vector<uint8_t> drop;   /* pixels that may not be in the result */
     if (cam) {
         /* on the seed's bounding box (seed AND M lies inside it; outside counts as 0) */
-        const int bw = sx1 - sx0, bh = sy1 - sy0, bn = bw * bh;
+        const int bw = sx1 - sx0, bh = sy1 - sy0;
+        const size_t bn = (size_t)bw * bh;
         std::vector<uint8_t> r(bn), sm(bn);
-        int nr = 0;
+        size_t nr = 0;
         for (int y = 0; y < bh; y++)
             for (int x = 0; x < bw; x++) {
                 const size_t i = (size_t)(y + sy0) * width + x + sx0;
-                const int j = y * bw + x;
+                const size_t j = (size_t)y * bw + x;
                 sm[j] = seed[i] && M[i];
                 r[j] = sm[j] && !cam[i];
                 nr += r[j];
             }
         if (nr > 0) {
-            std::vector<int> ds, dr, comp(bn, -1), stk, part;
+            std::vector<int> ds, dr;
+            std::vector<uint8_t> seen(bn, 0);
+            std::vector<size_t> stk, part;
             chamfer(sm.data(), bw, bh, true, ds);
             chamfer(r.data(), bw, bh, true, dr);
             int smax = 0;
-            for (int j = 0; j < bn; j++) smax = std::max(smax, ds[j]);
+            for (size_t j = 0; j < bn; j++) smax = std::max(smax, ds[j]);
             const float lim = thin * (float)smax;
             drop.assign(n, 0);
-            for (int s0 = 0; s0 < bn; s0++) {
-                if (!r[s0] || comp[s0] >= 0) continue;
+            for (size_t s0 = 0; s0 < bn; s0++) {
+                if (!r[s0] || seen[s0]) continue;
                 int dmax = 0;
                 part.clear();
-                comp[s0] = s0;
+                seen[s0] = 1;
                 stk.push_back(s0);
                 while (!stk.empty()) {
-                    int q = stk.back();
+                    const size_t q = stk.back();
                     stk.pop_back();
                     part.push_back(q);
                     dmax = std::max(dmax, dr[q]);
-                    int qx = q % bw, qy = q / bw;
+                    const int qx = (int)(q % (size_t)bw), qy = (int)(q / (size_t)bw);
                     for (int dy = -1; dy <= 1; dy++)
                         for (int dx = -1; dx <= 1; dx++) {
                             int xx = qx + dx, yy = qy + dy;
                             if (xx < 0 || yy < 0 || xx >= bw || yy >= bh) continue;
-                            int q2 = yy * bw + xx;
-                            if (r[q2] && comp[q2] < 0) { comp[q2] = s0; stk.push_back(q2); }
+                            const size_t q2 = (size_t)yy * bw + xx;
+                            if (r[q2] && !seen[q2]) { seen[q2] = 1; stk.push_back(q2); }
                         }
                 }
                 if ((float)dmax <= lim)
-                    for (int q : part) drop[(size_t)(q / bw + sy0) * width + q % bw + sx0] = 1;
+                    for (size_t q : part)
+                        drop[(q / (size_t)bw + sy0) * (size_t)width + q % (size_t)bw + sx0] = 1;
             }
         }
     }
     const int rad = std::max(2, (int)std::lround(near * std::max(sx1 - sx0, sy1 - sy0)));
     std::vector<uint8_t> notseed(n);
-    for (int i = 0; i < n; i++) notseed[i] = seed[i] == 0;
+    for (size_t i = 0; i < n; i++) notseed[i] = seed[i] == 0;
     std::vector<int> d;
     chamfer(notseed.data(), width, height, false, d);   /* distance (x3) to the seed */
     std::vector<uint8_t> src(n), pass(n);
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
-            int i = y * width + x;
+            const size_t i = (size_t)y * width + x;
             const bool ok = M[i] && (drop.empty() || !drop[i]);
             src[i] = ok && seed[i];
             pass[i] = ok && x >= sx0 && x < sx1 && y >= sy0 && y < sy1 && d[i] <= 3 * rad;
         }
     std::vector<int> gd;
     geo_steps(src, pass, width, height, gd);
-    for (int i = 0; i < n; i++) M[i] = (uint8_t)(src[i] || (pass[i] && gd[i] >= 0));
+    for (size_t i = 0; i < n; i++) M[i] = (uint8_t)(src[i] || (pass[i] && gd[i] >= 0));
 }
 
 /* feat (tuning builds only, may be NULL): NFEAT diagnostic values of the chosen segmentation */
 enum { NFEAT = 32 };
+/* largest image (pixels) the finder accepts: 2^28, so 8 x pixels fits an int */
+static const int64_t SUBJ_MAX_PIXELS = (int64_t)1 << 28;
 static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
                        const uint8_t *seed, const uint8_t *cam, sharp_subject *out, uint8_t *mask, float *feat,
                        int *how)
@@ -951,6 +958,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     if (how) *how = 0;
     if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width)
         return SHARP_E_ARG;
+    /* pixel counts and max-flow node / arc indices are int (out->area, the band cut's up to 8 arcs per pixel) */
+    if ((uint64_t)width * (uint64_t)height > (uint64_t)SUBJ_MAX_PIXELS) return SHARP_E_ARG;
     auto t0 = std::chrono::steady_clock::now();
     *out = sharp_subject{};
     if (mask) std::memset(mask, 0, (size_t)width * height);
