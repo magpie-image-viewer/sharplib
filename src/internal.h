@@ -13,6 +13,16 @@ namespace sharp {
 
 static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+/* C ABI argument check of an image: p non-NULL, width and height > 0, and a row stride (in elements) whose
+ * magnitude covers a row of width * elems_per_px elements (negative = bottom-up rows, p at the top row) and
+ * is small enough that y * stride cannot overflow for any row y < height */
+static inline bool image_ok(const void *p, int width, int height, ptrdiff_t stride, ptrdiff_t elems_per_px)
+{
+    if (!p || width <= 0 || height <= 0 || stride == PTRDIFF_MIN) return false;
+    const ptrdiff_t a = stride < 0 ? -stride : stride;
+    return a >= (ptrdiff_t)width * elems_per_px && a <= PTRDIFF_MAX / height;
+}
+
 /* normalised Gaussian taps, radius r = ceil(3 sigma) (as focus_abs._gkernel) */
 struct GKernel {
     float sigma = 0.0f;

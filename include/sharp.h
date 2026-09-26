@@ -44,6 +44,15 @@ extern "C" {
 #define SHARP_E_FORMAT   -6   /* not a CR3 with an embedded JPEG (unknown or damaged layout) */
 #define SHARP_E_HEVC     -7   /* an HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG */
 
+/* Argument policy of every entry point (a violation returns SHARP_E_ARG; void functions do nothing):
+ * - pointer arguments are required unless documented as optional ("may be NULL", "optional");
+ * - image width and height are > 0;
+ * - the row stride of an image is given in elements (bytes for 8-bit images, floats for float images) and its
+ *   magnitude is at least one row (width, or 3 * width for interleaved RGB) and at most PTRDIFF_MAX / height;
+ *   a negative stride means bottom-up rows, with the image pointer at the top row (a flipped numpy view).
+ *   The subject finders (sharp_subject_rgb*) accept only a positive stride;
+ * - mask, exclude, seed and cam buffers are width x height bytes with row stride = width. */
+
 /* Band of the final decision (sharp_features.band). */
 #define SHARP_BAND_NODATA    0
 #define SHARP_BAND_SOFT      1

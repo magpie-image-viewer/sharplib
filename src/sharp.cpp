@@ -1182,16 +1182,17 @@ SHARP_API int sharp_set_isa(int isa)
     return g_isa.load() >= 0 ? g_isa.load() : best_isa();
 }
 
-SHARP_API void sharp_model_default(sharp_model *m) { model_default(m); }
-SHARP_API void sharp_model_legacy(sharp_model *m) { model_legacy(m); }
-SHARP_API void sharp_model_get(sharp_model *m) { *m = model(); }
+SHARP_API void sharp_model_default(sharp_model *m) { if (m) model_default(m); }
+SHARP_API void sharp_model_legacy(sharp_model *m) { if (m) model_legacy(m); }
+SHARP_API void sharp_model_get(sharp_model *m) { if (m) *m = model(); }
 SHARP_API void sharp_model_set(const sharp_model *m)
 {
+    if (!m) return;
     std::lock_guard<std::mutex> lk(g_model_mutex);
     g_model = *m;
     g_model_init = true;
 }
-SHARP_API void sharp_classify(sharp_features *f, float iso) { classify(f, iso, model()); }
+SHARP_API void sharp_classify(sharp_features *f, float iso) { if (f) classify(f, iso, model()); }
 
 SHARP_API const char *sharp_band_name(int band)
 {
@@ -1202,7 +1203,7 @@ SHARP_API const char *sharp_band_name(int band)
 SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
                                const int box[4], float iso, sharp_features *out)
 {
-    if (!img || !box || !out || width <= 0 || height <= 0) return SHARP_E_ARG;
+    if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
@@ -1214,7 +1215,7 @@ SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdif
 SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
                                 const int box[4], float iso, sharp_features *out)
 {
-    if (!img || !box || !out || width <= 0 || height <= 0) return SHARP_E_ARG;
+    if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
@@ -1248,7 +1249,7 @@ SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, 
                                      const int box[4], float iso, sharp_features *out, sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
-    if (!img || !box || !out || !dbg || width <= 0 || height <= 0) return SHARP_E_ARG;
+    if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
@@ -1267,7 +1268,7 @@ SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, p
                                       const int box[4], float iso, sharp_features *out, sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
-    if (!img || !box || !out || !dbg || width <= 0 || height <= 0) return SHARP_E_ARG;
+    if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
@@ -1286,7 +1287,7 @@ SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, p
 SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
                                     const uint8_t *mask, float iso, sharp_subject_features *out)
 {
-    if (!gray || !mask || !out || width <= 0 || height <= 0) return SHARP_E_ARG;
+    if (!image_ok(gray, width, height, stride, 1) || !mask || !out) return SHARP_E_ARG;
     return measure_mask(gray, width, height, stride, mask, iso, out, nullptr);
 }
 
@@ -1294,7 +1295,7 @@ SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int he
                                           const uint8_t *mask, float iso, sharp_subject_features *out, sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
-    if (!gray || !mask || !out || !dbg || width <= 0 || height <= 0) return SHARP_E_ARG;
+    if (!image_ok(gray, width, height, stride, 1) || !mask || !out || !dbg) return SHARP_E_ARG;
     const int rc = measure_mask(gray, width, height, stride, mask, iso, out, dbg);
     if (rc != SHARP_OK) debug_release(dbg);
     return rc;
@@ -1307,7 +1308,7 @@ SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int heigh
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
     if (ex) memset(ex, 0, sizeof *ex);
-    if (!gray || !mask || !out || !ex || width <= 0 || height <= 0 || tiles_cap < 0 || (tiles_cap && !tiles))
+    if (!image_ok(gray, width, height, stride, 1) || !mask || !out || !ex || tiles_cap < 0 || (tiles_cap && !tiles))
         return SHARP_E_ARG;
     ex->es_c50_all_raw = ex->es_n50_all_raw = ex->ob_q25_all_raw = NAN;
     const int rc = measure_mask(gray, width, height, stride, mask, iso, out, dbg, exclude, flags, ex, tiles, tiles_cap);
@@ -1317,6 +1318,7 @@ SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int heigh
 
 SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *height)
 {
+    if (!jpeg || !width || !height) return SHARP_E_ARG;
 #if defined(SHARP_WITH_TURBOJPEG)
     TJ &t = tj();
     if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
