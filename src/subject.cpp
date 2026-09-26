@@ -10,13 +10,20 @@
  *    pairwise costs (gamma exp(-beta |dz|^2) / dist, beta from the mean contrast), min-cut by
  *    Boykov-Kolmogorov max-flow (maxflow.h), then hard-EM refits of the GMMs from the labels.
  * 4. The foreground is reduced to the 8-connected parts holding the seeds and small enclosed holes are
- *    filled. objectness = separation of the two models along the cut x no leak (a mask that fills the
+ *    filled. Appendage cut: an opening with a radius of app x sqrt(mask area) splits the mask into thick
+ *    parts and thin residue; the thick parts holding seeds stay, other thick parts stay when big and near
+ *    them (a subject cut in pieces by grass blades), residue parts stay when short next to the subject
+ *    and not reaching the region border (legs, bill, tail) and go otherwise (a perch, a branch, a post).
+ *    objectness = separation of the two models along the cut x no leak (a mask that fills the
  *    region or runs along its border) x (1 - share of the ring that has the seed colour).
  * 5. Fallback when the box seed gives no clear object (objectness < fb_obj; the box on sky beside a
  *    flying bird, or next to the subject): the most salient blob near the box (pixels far above the
  *    ring median of -log p under the background model, weighted by closeness to the box) seeds a second
  *    GrabCut; the more object-like of the two wins.
- * 6. conf = objectness; below conf_min the result is "no subject" (conf 0, empty mask).
+ * 6. conf = objectness; below conf_min the result is "no subject" (conf 0, empty mask). Stuff rule, also
+ *    conf 0: a mask that is a speck next to the AF box (area < stuff_abox x box area), or one whose colours
+ *    separate weakly from the surroundings (sep < stuff_sep) while the foreground model also claims much of
+ *    the region outside the mask (uniq > stuff_uniq x mask area): foliage, bark, grass, a fence.
  * 7. Back to the region grid: labels are copied, and the band of low-res cells around the boundary is
  *    cut again at the region grid (final GMMs as unaries, 8-way contrast pairwise terms, the fixed
  *    pixels outside the band as terminal costs), so the outline follows the region's own edges. */
@@ -24,6 +31,11 @@
 #include "maxflow.h"
 #include <algorithm>
 #include <cfloat>
+#ifdef SHARP_SUBJ_TUNE
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#endif
 
 namespace {
 
@@ -52,7 +64,79 @@ struct Prm {
     float fb_obj = 0.5f;       /* the fallback runs when the box seed's objectness is below this */
     float fb_zone = 3.0f;      /* fallback search zone: box half-sizes around the box centre */
     float fb_sal = 12.0f;      /* salient pixel: -log p under the ring background above the ring median by this (nats) */
+    float nov_t = 0.0f;        /* novel colour: -log p under the first background model above its ring median by more
+                                  than this (nats) caps the foreground cost (multi-coloured subjects; 0 = off) */
+    float nov_g = 0.5f;        /* foreground cost below the background cost per nat of novelty above nov_t */
+    float tex_w = 0.0f;        /* weight of the texture term (log |Laplacian| histograms of the two sides; 0 = off) */
+    float tex_a = 1.0f;
+    float app = 0.15f;         /* appendage cut: opening radius, share of sqrt(mask area) (0 = off) */
+    float app_min = 1.0f;      /* smallest opening radius (low-res px) */
+    float app_big = 0.25f;     /* unseeded thick parts stay when at least this share of the seeded parts' area ... */
+    float app_gap = 0.3f;      /* ... and within app_gap sqrt(seeded area) steps of them through the mask */
+    float app_len = 1.2f;      /* thin residue parts stay when their geodesic length <= app_len sqrt(kept area) ... */
+    int app_bord = 1;          /* ... and (with 1 here) they do not reach the region border */
+    float stuff_abox = 0.12f;  /* stuff rule: mask area / AF box area below this gives conf 0 (0 = off) ... */
+    float stuff_sep = 2.0f;    /* ... as does colour separation below stuff_sep with uniqueness above stuff_uniq */
+    float stuff_uniq = 2.0f;
+    float bs_disc = 0.0f;      /* seed score x (1 - bs_disc min(1, border share / bs_sat)) (crawl's discount; 0 = off) */
+    float bs_sat = 0.4f;
+    float join_u = 0.0f;       /* other box-core clusters join the seeds when their mean unlikeness to the ring
+                                  background is at least this (nats; 0 = off) ... */
+    float join_bs = 0.15f;     /* ... their border share at most this ... */
+    float join_w = 0.1f;       /* ... and their core share at least this */
 };
+enum { TBINS = 16 };
+
+#ifdef SHARP_SUBJ_TUNE
+/* tuning hook: SHARP_SUBJ="name=value,..." overrides Prm fields */
+static void tune(Prm &P)
+{
+    const char *s = std::getenv("SHARP_SUBJ");
+    if (!s) return;
+    struct Item { const char *k; float *f; int *i; };
+    const Item T[] = {
+#define F(x) {#x, &P.x, nullptr}
+#define I(x) {#x, nullptr, &P.x}
+        I(grid), I(kfg), I(kbg), I(iters), F(gamma), F(ring), F(core), F(seed_core), I(kseed), F(prior), F(prior_r0),
+        F(var_min), F(hole), F(lscale), F(conf_min), F(ring_excl), F(gamma_r), F(uw_r), I(fb), F(fb_obj), F(fb_zone),
+        F(fb_sal), F(nov_t), F(nov_g), F(tex_w), F(tex_a), F(app), F(app_min), F(app_big), F(app_len), F(app_gap), I(app_bord), F(stuff_abox), F(stuff_sep), F(stuff_uniq), F(bs_disc), F(bs_sat), F(join_u), F(join_bs), F(join_w),
+#undef F
+#undef I
+    };
+    while (*s) {
+        const char *e = std::strchr(s, '=');
+        if (!e) break;
+        std::string k(s, e - s);
+        char *end = nullptr;
+        double v = std::strtod(e + 1, &end);
+        for (const Item &t : T)
+            if (k == t.k) {
+                if (t.f) *t.f = (float)v;
+                else *t.i = (int)v;
+            }
+        s = end;
+        while (*s == ',' || *s == ' ') s++;
+    }
+}
+/* debug dump of a low-res map as PGM (value*scale+off clamped), SHARP_SUBJ_DUMP=dir */
+static void dump(const char *name, const float *v, int w, int h, float scale, float off)
+{
+    const char *d = std::getenv("SHARP_SUBJ_DUMP");
+    if (!d) return;
+    std::string p = std::string(d) + "/" + name + ".pgm";
+    FILE *fp = std::fopen(p.c_str(), "wb");
+    if (!fp) return;
+    std::fprintf(fp, "P5 %d %d 255\n", w, h);
+    for (int i = 0; i < w * h; i++) {
+        float x = v[i] * scale + off;
+        std::fputc((int)std::max(0.0f, std::min(255.0f, x)), fp);
+    }
+    std::fclose(fp);
+}
+#define DUMP(name, v, w, h, sc, off) dump(name, v, w, h, sc, off)
+#else
+#define DUMP(name, v, w, h, sc, off) ((void)0)
+#endif
 
 static inline float srgb_lin(float v)
 {
@@ -122,6 +206,8 @@ struct Seg {
     int area = 0, nh = 0;
     float ring_seed = 0, fill = 0, fbord = 0, sep = 0, obj = 0;
     GMM fg, bg;                /* colour models of the final cut */
+    /* shape / context features (shape_feats) */
+    float compact = 0, thick = 0, uniq = 0, ringfg = 0, texd = 0, cov = 0, abox = 0, adrop = 0;
 };
 
 struct Acc {
@@ -261,13 +347,84 @@ struct Ctx {
     std::vector<uint8_t> inbox;
     std::vector<float> pw;         /* 4 n pairwise weights (right, down, down-right, down-left) */
     std::vector<float> prior;      /* foreground cost from the distance to the box */
+    std::vector<uint8_t> tb;       /* texture bin of each pixel (log mean |Laplacian| of the region's luma) */
     GMM bg0;
 };
+
+/* texture histogram (TBINS bins) -> log probabilities, smoothed */
+static void tex_model(const std::vector<uint8_t> &tb, const float *wt, int n, float a, float *lp)
+{
+    double c[TBINS] = {0}, t = 0.0;
+    for (int i = 0; i < n; i++)
+        if (wt[i] > 0) { c[tb[i]] += wt[i]; t += wt[i]; }
+    double s[TBINS];
+    for (int b = 0; b < TBINS; b++)
+        s[b] = 0.5 * c[b] + 0.25 * (c[b > 0 ? b - 1 : b] + c[b + 1 < TBINS ? b + 1 : b]);
+    double pc = std::max(1e-3, a * t / TBINS), tot = t + pc * TBINS;
+    for (int b = 0; b < TBINS; b++) lp[b] = (float)std::log((s[b] + pc) / tot);
+}
 static const int DX[4] = {1, 0, 1, -1}, DY[4] = {0, 1, 1, 1};
+
+/* chamfer 3-4 distance (x3 px) of each pixel with m[i] != 0 to the nearest pixel with m[i] == 0 (the image
+ * outside counts as 0 when `edge0`); 0 on pixels with m[i] == 0 */
+static void chamfer(const uint8_t *m, int w, int h, bool edge0, std::vector<int> &d)
+{
+    const int BIG = 1 << 28, E = edge0 ? 0 : BIG;
+    d.resize((size_t)w * h);
+    for (int i = 0; i < w * h; i++) d[i] = m[i] ? BIG : 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            if (!d[i]) continue;
+            int v = d[i];
+            v = std::min(v, (x > 0 ? d[i - 1] : E) + 3);
+            v = std::min(v, (y > 0 ? d[i - w] : E) + 3);
+            v = std::min(v, (x > 0 && y > 0 ? d[i - w - 1] : E) + 4);
+            v = std::min(v, (x < w - 1 && y > 0 ? d[i - w + 1] : E) + 4);
+            d[i] = v;
+        }
+    for (int y = h - 1; y >= 0; y--)
+        for (int x = w - 1; x >= 0; x--) {
+            int i = y * w + x;
+            if (!d[i]) continue;
+            int v = d[i];
+            v = std::min(v, (x < w - 1 ? d[i + 1] : E) + 3);
+            v = std::min(v, (y < h - 1 ? d[i + w] : E) + 3);
+            v = std::min(v, (x < w - 1 && y < h - 1 ? d[i + w + 1] : E) + 4);
+            v = std::min(v, (x > 0 && y < h - 1 ? d[i + w - 1] : E) + 4);
+            d[i] = v;
+        }
+}
+
+/* 8-connected step distance from the pixels with src != 0 through the pixels with pass != 0 (-1 = unreached) */
+static void geo_steps(const std::vector<uint8_t> &src, const std::vector<uint8_t> &pass, int w, int h,
+                      std::vector<int> &gd)
+{
+    const int n = w * h;
+    gd.assign(n, -1);
+    std::vector<int> cur, nxt;
+    for (int i = 0; i < n; i++)
+        if (src[i]) { gd[i] = 0; cur.push_back(i); }
+    for (int step = 1; !cur.empty(); step++) {
+        nxt.clear();
+        for (int q : cur) {
+            int qx = q % w, qy = q / w;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int xx = qx + dx, yy = qy + dy;
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                    int r = yy * w + xx;
+                    if (pass[r] && gd[r] < 0) { gd[r] = step; nxt.push_back(r); }
+                }
+        }
+        cur.swap(nxt);
+    }
+}
 
 /* GrabCut from hard seed pixels `hard` whose colour, weighted by `seedw` (> 0 on the seed colour's pixels),
  * is the seed colour; false when there are no seed pixels */
-static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::vector<float> &seedw, Seg &S)
+static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::vector<float> &seedw,
+                    const std::vector<int> &seedl, Seg &S)
 {
     const Prm &P = *C.P;
     const int w = C.w, h = C.h, n = C.n;
@@ -278,14 +435,28 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
     S.nh = nh;
 
     /* background model without the ring pixels of the seed colour (the subject may leave the region) */
-    Acc sa;
-    sa.clear();
-    for (int i = 0; i < n; i++)
-        if (seedw[i] > 0) sa.add(lab + 3 * (size_t)i, seedw[i]);
     GMM s1;
-    s1.k = 1;
-    set_comp(s1.g[0], sa, sa.w, P.var_min);
-    s1.g[0].c = 0.0f;
+    {
+        Acc sa[8];
+        int ns = 0;
+        for (int i = 0; i < n; i++)
+            if (seedw[i] > 0) ns = std::max(ns, std::min(7, seedl[i]) + 1);
+        for (int c = 0; c < ns; c++) sa[c].clear();
+        for (int i = 0; i < n; i++)
+            if (seedw[i] > 0) sa[std::min(7, seedl[i])].add(lab + 3 * (size_t)i, seedw[i]);
+        s1.k = 0;
+        for (int c = 0; c < ns; c++)
+            if (sa[c].w > 0) {
+                set_comp(s1.g[s1.k], sa[c], sa[c].w, P.var_min);
+                s1.g[s1.k++].c = 0.0f;
+            }
+        if (s1.k == 0) return false;
+    }
+    auto seed_m2 = [&](const float *z) {
+        float b = -FLT_MAX;
+        for (int j = 0; j < s1.k; j++) b = std::max(b, s1.lcomp(j, z));
+        return -2.0f * b;
+    };
     GMM bg = C.bg0, fg;
     std::vector<float> lbg = C.lbg0;
     std::vector<float> wt(n, 0.0f);
@@ -293,11 +464,19 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
     int nr = 0;
     for (int i = 0; i < n; i++) {
         if (C.ringw[i] <= 0) continue;
-        float m2 = -2.0f * s1.lcomp(0, lab + 3 * (size_t)i);
+        float m2 = seed_m2(lab + 3 * (size_t)i);
         wt[i] = P.ring_excl > 0 ? std::min(1.0f, m2 / P.ring_excl) : 1.0f;
         nr += m2 > 9.0f;
     }
     S.ring_seed = 1.0f - (float)nr / C.nring;
+    float ltf[TBINS], ltb[TBINS];
+    const bool tex = P.tex_w > 0 && !C.tb.empty();
+    if (tex) {
+        tex_model(C.tb, wt.data(), n, P.tex_a, ltb);
+        std::vector<float> sw2(n);
+        for (int i = 0; i < n; i++) sw2[i] = hard[i] ? 1.0f : seedw[i];
+        tex_model(C.tb, sw2.data(), n, P.tex_a, ltf);
+    }
     if (P.ring_excl > 0) {
         int nk = 0;
         for (int i = 0; i < n; i++) nk += wt[i] > 0.5f;
@@ -310,6 +489,28 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
             }
         }
     }
+    /* novelty under the first background model, relative to its ring median */
+    std::vector<float> nov;
+    if (P.nov_t > 0) {
+        std::vector<float> v;
+        for (int i = 0; i < n; i++)
+            if (C.ringw[i] > 0) v.push_back(-lbg[i]);
+        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+        float med = v[v.size() / 2];
+        nov.resize(n);
+        for (int i = 0; i < n; i++) nov[i] = -lbg[i] - med - P.nov_t;
+    }
+#ifdef SHARP_SUBJ_TUNE
+    {
+        std::vector<float> v(n);
+        for (int i = 0; i < n; i++) v[i] = -lbg[i] - C.ring_med;
+        DUMP("novR", v.data(), w, h, 8.0f, 64.0f);
+        for (int i = 0; i < n; i++) v[i] = -C.lbg0[i] - C.ring_med;
+        DUMP("nov0", v.data(), w, h, 8.0f, 64.0f);
+        for (int i = 0; i < n; i++) v[i] = hard[i] ? 255.f : (seedw[i] > 0 ? 128.f : 0.f);
+        DUMP("seed", v.data(), w, h, 1.0f, 0.0f);
+    }
+#endif
     /* first foreground model: the seed cluster at full weight, other box pixels by how unlike the
      * background they are */
     for (int i = 0; i < n; i++) {
@@ -337,6 +538,11 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                 continue;
             }
             float dfg = -lfg[i] + C.prior[i], dbg = -lbg[i];
+            if (tex) {
+                dfg -= P.tex_w * ltf[C.tb[i]];
+                dbg -= P.tex_w * ltb[C.tb[i]];
+            }
+            if (!nov.empty() && nov[i] > 0) dfg = std::min(dfg, dbg - P.nov_g * nov[i] + C.prior[i]);
             float m = std::min(dfg, dbg);
             g.add_tweights(i, (MaxFlow::cap_t)std::lround(std::min(1e5f, dbg - m) * SCALE),
                            (MaxFlow::cap_t)std::lround(std::min(1e5f, dfg - m) * SCALE));
@@ -364,6 +570,12 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
         fit_gmm(nbg, lab, wt.data(), lb.data(), n, bg.k, P.var_min);
         if (nfg.k > 0) fg = nfg;
         if (nbg.k > 0) bg = nbg;
+        if (tex) {
+            std::vector<float> a1(n), a0(n);
+            for (int i = 0; i < n; i++) { a1[i] = lab1[i]; a0[i] = 1.0f - lab1[i]; }
+            tex_model(C.tb, a1.data(), n, P.tex_a, ltf);
+            tex_model(C.tb, a0.data(), n, P.tex_a, ltb);
+        }
     }
 
     /* connected parts holding the seeds (8-way), then small enclosed holes (4-way) */
@@ -417,7 +629,118 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                 for (int p : members) keep[p] = 1;
         }
     }
+    /* appendage cut: an opening with a radius relative to the mask size splits the mask into thick parts and
+     * thin residue. Thick parts stay when they hold seeds or are big next to the seeded part (a subject cut in
+     * pieces by grass blades); residue parts stay when they are short next to the subject size (legs, bill,
+     * tail tip) and go when long (a perch, a branch, a post). A mask that is thin everywhere vanishes. */
+    if (P.app > 0) {
+        int a0 = 0;
+        for (int i = 0; i < n; i++) a0 += keep[i];
+        const float r3 = 3.0f * std::max(P.app_min, P.app * std::sqrt((float)a0));
+        std::vector<int> d;
+        chamfer(keep.data(), w, h, false, d);
+        std::vector<uint8_t> ner(n), op(n, 0);
+        int ne = 0;
+        for (int i = 0; i < n; i++) { ner[i] = !(d[i] > r3); ne += !ner[i]; }
+        if (ne > 0) {
+            chamfer(ner.data(), w, h, false, d);   /* distance to the eroded set */
+            for (int i = 0; i < n; i++) op[i] = keep[i] && d[i] <= r3 + 1.5f;
+        }
+        /* label the thick parts */
+        std::vector<int> lab(n, -1), stk;
+        std::vector<int> la;          /* area per label */
+        std::vector<uint8_t> lseed;   /* holds a seed */
+        for (int i = 0; i < n; i++)
+            if (op[i] && lab[i] < 0) {
+                int L = (int)la.size();
+                la.push_back(0);
+                lseed.push_back(0);
+                lab[i] = L;
+                stk.push_back(i);
+                while (!stk.empty()) {
+                    int q = stk.back();
+                    stk.pop_back();
+                    la[L]++;
+                    if (hard[q]) lseed[L] = 1;
+                    int qx = q % w, qy = q / w;
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++) {
+                            int xx = qx + dx, yy = qy + dy;
+                            if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                            int r = yy * w + xx;
+                            if (op[r] && lab[r] < 0) { lab[r] = L; stk.push_back(r); }
+                        }
+                }
+            }
+        int as = 0;
+        for (size_t L = 0; L < la.size(); L++)
+            if (lseed[L]) as += la[L];
+        std::vector<uint8_t> nk(n, 0);
+        if (as > 0) {
+            /* seeded thick parts, then unseeded thick parts that are big and close (through the mask) to them */
+            for (int i = 0; i < n; i++)
+                if (lab[i] >= 0 && lseed[lab[i]]) nk[i] = 1;
+            std::vector<int> gd;
+            geo_steps(nk, keep, w, h, gd);
+            const int glim = std::max(1, (int)std::lround(P.app_gap * std::sqrt((float)as)));
+            std::vector<int> lmin(la.size(), 1 << 30);
+            for (int i = 0; i < n; i++)
+                if (lab[i] >= 0 && gd[i] >= 0) lmin[lab[i]] = std::min(lmin[lab[i]], gd[i]);
+            for (int i = 0; i < n; i++)
+                if (lab[i] >= 0 && !lseed[lab[i]] && la[lab[i]] >= P.app_big * as && lmin[lab[i]] <= glim) nk[i] = 1;
+            /* residue: geodesic (8-connected steps) distance from the kept thick parts through the removed
+             * pixels; a residue part is re-added when its farthest pixel is within app_len sqrt(area) and,
+             * with app_bord, it does not reach the region border (perches and branches run out of it) */
+            int ak = 0;
+            for (int i = 0; i < n; i++) ak += nk[i];
+            const int lim = std::max(1, (int)std::lround(P.app_len * std::sqrt((float)ak)));
+            std::vector<uint8_t> res(n);
+            for (int i = 0; i < n; i++) res[i] = keep[i] && !nk[i];
+            geo_steps(nk, res, w, h, gd);
+            /* residue parts: components of keep & !nk reached from the kept parts */
+            std::vector<uint8_t> seen(n, 0);
+            std::vector<int> mem;
+            for (int i = 0; i < n; i++)
+                if (keep[i] && !nk[i] && gd[i] > 0 && !seen[i]) {
+                    mem.clear();
+                    seen[i] = 1;
+                    stk.push_back(i);
+                    int mx = 0;
+                    bool bord = false;
+                    while (!stk.empty()) {
+                        int q = stk.back();
+                        stk.pop_back();
+                        mem.push_back(q);
+                        mx = std::max(mx, gd[q]);
+                        int qx = q % w, qy = q / w;
+                        if (qx == 0 || qy == 0 || qx == w - 1 || qy == h - 1) bord = true;
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++) {
+                                int xx = qx + dx, yy = qy + dy;
+                                if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                                int r = yy * w + xx;
+                                if (keep[r] && !nk[r] && gd[r] > 0 && !seen[r]) { seen[r] = 1; stk.push_back(r); }
+                            }
+                    }
+                    if (mx <= lim && !(bord && P.app_bord))
+                        for (int q : mem) nk[q] = 2;
+                }
+            for (int i = 0; i < n; i++) nk[i] = nk[i] ? 1 : 0;
+        }
+        keep.swap(nk);
+        int a1 = 0;
+        for (int i = 0; i < n; i++) a1 += keep[i];
+        S.adrop = a0 ? 1.0f - (float)a1 / a0 : 0.0f;
+        if (a1 == 0) return false;
+    }
 
+#ifdef SHARP_SUBJ_TUNE
+    {
+        std::vector<float> v(n);
+        for (int i = 0; i < n; i++) v[i] = keep[i] ? 255.f : (lab1[i] ? 100.f : 0.f);
+        DUMP("keep", v.data(), w, h, 1.0f, 0.0f);
+    }
+#endif
     /* features: separation of the final colour models near the cut, leaks */
     area = 0;
     int bord = 0;
@@ -473,10 +796,51 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
     return true;
 }
 
-}  // namespace
+/* shape and context features of a segmentation: compactness 4 pi A / P^2, thickness (mean chamfer distance to
+ * the outside over sqrt(area)), uniqueness (pixels outside the mask that the foreground model explains better than
+ * the background model, over the mask area), ring pixels the foreground model explains better, texture step
+ * (mean texture bin inside minus outside the mask, in bins), share of the box on the mask, mask area over box area */
+static void shape_feats(const Ctx &C, Seg &S)
+{
+    const int w = C.w, h = C.h, n = C.n;
+    const std::vector<uint8_t> &k = S.keep;
+    int per = 0, area = 0, nbox = 0, cbox = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            size_t i = (size_t)y * w + x;
+            nbox += C.inbox[i];
+            if (!k[i]) continue;
+            area++;
+            cbox += C.inbox[i];
+            per += (x == 0 || !k[i - 1]) + (x == w - 1 || !k[i + 1]) + (y == 0 || !k[i - w]) + (y == h - 1 || !k[i + w]);
+        }
+    if (area == 0) return;
+    S.compact = (float)(4.0 * 3.14159265 * area / ((double)per * per));
+    std::vector<int> d;
+    chamfer(k.data(), w, h, true, d);
+    double ds = 0.0;
+    for (int i = 0; i < n; i++) ds += d[i] / 3.0;
+    S.thick = (float)(ds / area / std::sqrt((double)area));
+    int u = 0, rf = 0, nr = 0;
+    double ti = 0.0, to = 0.0;
+    for (int i = 0; i < n; i++) {
+        const float *z = &C.lab[3 * (size_t)i];
+        bool f = S.fg.logp(z) > S.bg.logp(z);
+        if (!k[i] && f) u++;
+        if (C.ringw[i] > 0) { nr++; rf += f; }
+        if (!C.tb.empty()) (k[i] ? ti : to) += C.tb[i];
+    }
+    S.uniq = (float)u / area;
+    S.ringfg = nr ? (float)rf / nr : 0.0f;
+    S.texd = C.tb.empty() || area == n ? 0.0f : (float)(ti / area - to / (n - area));
+    S.cov = nbox ? (float)cbox / nbox : 0.0f;
+    S.abox = nbox ? (float)area / nbox : 0.0f;
+}
 
-extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                           const int box[4], sharp_subject *out, uint8_t *mask)
+/* feat (tuning builds only, may be NULL): NFEAT diagnostic values of the chosen segmentation */
+enum { NFEAT = 32 };
+static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4], sharp_subject *out,
+                       uint8_t *mask, float *feat)
 {
     if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width)
         return SHARP_E_ARG;
@@ -484,6 +848,9 @@ extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int he
     *out = sharp_subject{};
     if (mask) std::memset(mask, 0, (size_t)width * height);
     Prm P;
+#ifdef SHARP_SUBJ_TUNE
+    tune(P);
+#endif
     int bx0 = sharp::clampi(std::min(box[0], box[2]), 0, width), bx1 = sharp::clampi(std::max(box[0], box[2]), 0, width);
     int by0 = sharp::clampi(std::min(box[1], box[3]), 0, height), by1 = sharp::clampi(std::max(box[1], box[3]), 0, height);
     auto finish = [&](int rc) {
@@ -524,6 +891,55 @@ extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int he
                 lin_lab(acc[3 * gx] * ic, acc[3 * gx + 1] * ic, acc[3 * gx + 2] * ic, P.lscale, &lab[3 * ((size_t)gy * w + gx)]);
             }
         }
+    }
+    /* texture: log(1 + mean |Laplacian| of the luma) per low-res cell, 3x3 smoothed, binned between its 1st and
+     * 99th percentiles */
+    if (P.tex_w > 0) {
+        std::vector<float> acc(n, 0.0f), cnt(n, 0.0f);
+        std::vector<float> Y((size_t)width * 3);
+        auto luma = [&](int y, float *o) {
+            const uint8_t *r = rgb + (ptrdiff_t)y * stride;
+            for (int x = 0; x < width; x++) o[x] = 0.299f * r[3 * x] + 0.587f * r[3 * x + 1] + 0.114f * r[3 * x + 2];
+        };
+        float *y0 = &Y[0], *y1 = &Y[width], *y2 = &Y[2 * (size_t)width];
+        luma(0, y1);
+        luma(std::min(1, height - 1), y2);
+        for (int y = 0; y < height; y++) {
+            std::swap(y0, y1);
+            std::swap(y1, y2);   /* y0 = row y-1, y1 = row y */
+            if (y + 1 < height) luma(y + 1, y2);
+            if (y == 0 || y + 1 >= height) continue;
+            float *a = &acc[(size_t)(y / f) * w], *c = &cnt[(size_t)(y / f) * w];
+            for (int x = 1; x + 1 < width; x++) {
+                float l = std::fabs(4.0f * y1[x] - y1[x - 1] - y1[x + 1] - y0[x] - y2[x]);
+                a[x / f] += l;
+                c[x / f] += 1.0f;
+            }
+        }
+        std::vector<float> t(n), t2(n);
+        for (int i = 0; i < n; i++) t[i] = std::log1p(cnt[i] > 0 ? acc[i] / cnt[i] : 0.0f);
+        for (int gy = 0; gy < h; gy++)
+            for (int gx = 0; gx < w; gx++) {
+                float s = 0.0f;
+                int k = 0;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int xx = gx + dx, yy = gy + dy;
+                        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                        s += t[(size_t)yy * w + xx];
+                        k++;
+                    }
+                t2[(size_t)gy * w + gx] = s / k;
+            }
+        std::vector<float> v(t2);
+        std::nth_element(v.begin(), v.begin() + n / 100, v.end());
+        float lo = v[n / 100];
+        std::nth_element(v.begin(), v.begin() + (n - 1 - n / 100), v.end());
+        float hi = std::max(lo + 1e-3f, v[n - 1 - n / 100]);
+        C.tb.resize(n);
+        for (int i = 0; i < n; i++)
+            C.tb[i] = (uint8_t)sharp::clampi((int)((t2[i] - lo) / (hi - lo) * TBINS), 0, TBINS - 1);
+        DUMP("tex", t2.data(), w, h, 255.0f / (hi - lo), -lo * 255.0f / (hi - lo));
     }
     /* box on the low-res grid */
     const float fb0 = (float)bx0 / f, fb1 = (float)bx1 / f, fc0 = (float)by0 / f, fc1 = (float)by1 / f;
@@ -618,24 +1034,63 @@ extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int he
 
     /* ---- 4. GrabCut from the seed colour: the box-core cluster with the best core share x unlikeness to the
      * ring background (so an occluder crossing the box edge or sky around a small bird is not the seed) ---- */
+    /* border share of each core cluster: ring pixels within Mahalanobis^2 9 of its colour */
+    double BS[8] = {0};
+    {
+        Acc a[8];
+        for (int c = 0; c < C.nc; c++) a[c].clear();
+        for (int i = 0; i < n; i++)
+            if (C.cl[i] >= 0) a[C.cl[i]].add(&lab[3 * (size_t)i], C.cw[i]);
+        for (int c = 0; c < C.nc; c++) {
+            if (a[c].w <= 0) continue;
+            GMM g1;
+            g1.k = 1;
+            set_comp(g1.g[0], a[c], a[c].w, P.var_min);
+            g1.g[0].c = 0.0f;
+            int k = 0;
+            for (int i = 0; i < n; i++)
+                if (C.ringw[i] > 0 && -2.0f * g1.lcomp(0, &lab[3 * (size_t)i]) <= 9.0f) k++;
+            BS[c] = (double)k / C.nring;
+        }
+    }
     int cbest = -1;
     double pbest = 0.0;
     for (int c = 0; c < C.nc; c++)
         if (W[c] > 0) {
             double unlike = std::min(1.0, std::max(0.1, U[c] / W[c] / 4.0));
-            double pre = W[c] / Wt * unlike;
+            double pre = W[c] / Wt * unlike * (1.0 - P.bs_disc * std::min(1.0, BS[c] / P.bs_sat));
             if (cbest < 0 || pre > pbest) { cbest = c; pbest = pre; }
         }
+#ifdef SHARP_SUBJ_TUNE
+    if (std::getenv("SHARP_SUBJ_V"))
+        for (int c = 0; c < C.nc; c++)
+            std::fprintf(stderr, "cl %d W %.3f U %.2f BS %.3f%s\n", c, W[c] / Wt, W[c] > 0 ? U[c] / W[c] : 0.0, BS[c],
+                         c == cbest ? " best" : "");
+    {
+        std::vector<float> v(n);
+        for (int i = 0; i < n; i++) v[i] = C.cl[i] < 0 ? 0.f : 60.f + 60.f * C.cl[i];
+        DUMP("cl", v.data(), w, h, 1.0f, 0.0f);
+    }
+#endif
     Seg best;
     bool found = false;
+    int used_fb = 0;
     if (cbest >= 0) {
+        bool join[8] = {false};
+        join[cbest] = true;
+        if (P.join_u > 0)
+            for (int c = 0; c < C.nc; c++)
+                if (W[c] > 0 && U[c] / W[c] >= P.join_u && BS[c] <= P.join_bs && W[c] / Wt >= P.join_w) join[c] = true;
         std::vector<uint8_t> hard(n);
         std::vector<float> sw(n);
+        std::vector<int> sl(n, 0);
         for (int i = 0; i < n; i++) {
-            hard[i] = C.cl[i] == cbest && C.seedzone[i];
-            sw[i] = C.cl[i] == cbest ? C.cw[i] : 0.0f;
+            bool j = C.cl[i] >= 0 && join[C.cl[i]];
+            hard[i] = j && C.seedzone[i];
+            sw[i] = j ? C.cw[i] : 0.0f;
+            sl[i] = j ? C.cl[i] : 0;
         }
-        found = segment(C, hard, sw, best);
+        found = segment(C, hard, sw, sl, best);
     }
     /* ---- fallback: the box sits on background (sky beside a flying bird, the box next to the subject):
      * seed from the most salient blob near the box, salient = badly explained by the ring background ---- */
@@ -684,15 +1139,29 @@ extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int he
                 sw[i] = hard[i] ? 1.0f : 0.0f;
             }
             Seg S;
-            if (segment(C, hard, sw, S) && (!found || S.obj > best.obj)) {
+            std::vector<int> sl(n, 0);
+            if (segment(C, hard, sw, sl, S) && (!found || S.obj > best.obj)) {
                 best = std::move(S);
                 found = true;
+                used_fb = 1;
             }
         }
     }
     if (!found) return finish(SHARP_OK);
+    shape_feats(C, best);
+    if (feat) {
+        float *q = feat;
+        q[0] = best.obj; q[1] = best.sep; q[2] = best.fill; q[3] = best.fbord; q[4] = best.ring_seed;
+        q[5] = cbest >= 0 ? (float)BS[cbest] : -1.f; q[6] = cbest >= 0 && W[cbest] > 0 ? (float)(U[cbest] / W[cbest]) : -1.f;
+        q[7] = cbest >= 0 ? (float)(W[cbest] / Wt) : -1.f; q[8] = (float)used_fb;
+        q[9] = best.abox; q[10] = best.cov; q[11] = best.compact; q[12] = best.uniq; q[13] = best.thick;
+        q[14] = best.texd; q[15] = best.ringfg; q[16] = (float)best.area / n; q[17] = best.adrop;
+    }
     float conf = best.obj;
     if (conf < P.conf_min) return finish(SHARP_OK);
+    /* stuff rule: a mask that is a speck next to the AF box, or one whose colours are weakly separated from
+     * the surroundings and common outside the mask (foliage, bark, grass), is no subject: conf 0 */
+    if (best.abox < P.stuff_abox || (best.sep < P.stuff_sep && best.uniq > P.stuff_uniq)) return finish(SHARP_OK);
     const std::vector<uint8_t> &keep = best.keep;
 
     /* ---- 5. back to the region grid ---- */
@@ -802,3 +1271,21 @@ extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int he
     out->conf = conf;
     return finish(SHARP_OK);
 }
+
+}  // namespace
+
+extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                           const int box[4], sharp_subject *out, uint8_t *mask)
+{
+    return subject_run(rgb, width, height, stride, box, out, mask, nullptr);
+}
+
+#ifdef SHARP_SUBJ_TUNE
+extern "C" SHARP_API int sharp_subject_rgb_feat(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                                const int box[4], sharp_subject *out, uint8_t *mask, float *feat)
+{
+    if (feat)
+        for (int i = 0; i < NFEAT; i++) feat[i] = NAN;
+    return subject_run(rgb, width, height, stride, box, out, mask, feat);
+}
+#endif
