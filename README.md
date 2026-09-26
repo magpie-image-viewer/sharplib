@@ -155,7 +155,7 @@ The region analysed is the box plus a 32 px margin, clipped to the image; boxes 
 ### What the library sees (debug API)
 
 ```c
-int  sharp_debug_version(void);             /* SHARP_DEBUG_VERSION (2); absent in older libraries */
+int  sharp_debug_version(void);             /* SHARP_DEBUG_VERSION (3); absent in older libraries */
 int  sharp_measure_debug_u8(const uint8_t *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
                             sharp_features *out, sharp_debug *dbg);
 int  sharp_measure_debug_f32(const float *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
@@ -168,11 +168,16 @@ arithmetic on the same ISA path. `*out` is bit-identical to the normal call exce
 on the AVX-512, AVX2 and scalar paths. The kernels are compiled twice from one template
 (`measure_crop_t<DBG>`), so the normal path has no debug branches. The debug instantiation only copies
 values out, into separate buffers. On an error return `*dbg` holds no buffers. Callers detect the API
-with `sharp_debug_version()`. Version 2 of `sharp_debug` (library version 3) adds `grain_measured[5]`
+with `sharp_debug_version()` and must check that it equals the `SHARP_DEBUG_VERSION` they were built
+with, since `sharp_debug` embeds `sharp_features` and grows between versions. Version 2 of `sharp_debug`
+(library version 3) adds `grain_measured[5]`
 and `grain_limit[5]` after `grain_energy[5]`, and `tex_energy[3]`, `tex_grain[3]` and `tex_fallback`
 after `ob_rstep`; its embedded `features` is the larger version-3 `sharp_features`. Every value the
 debug struct reports is the one the measurement used (the capped grain, the grain the texture
-measure subtracted).
+measure subtracted). Version 3 (independent x / y tile-grid offsets, hiso-cover) keeps every field of
+version 2 in its place and appends the grid fields (`n_grid`, `grid_*`) at the end; `tiles[].offset` is
+now the grid index, and the per-offset arrays (`offsets`, `es_c50_off`, ...) describe the diagonal grids
+(x offset = y offset).
 
 `sharp_debug` (all buffers owned by the library, freed by `sharp_debug_free`):
 
@@ -183,9 +188,10 @@ measure subtracted).
 | `grain_measured[5]`, `grain_limit[5]` | per operator: the flat-block median before the cap and the cap (`grain_cap` x the ISO prior; NaN when that operator is not capped or `iso <= 0`); `grain_energy = min(measured, limit)` |
 | `blocks_x, blocks_y`, `block_sigma`, `block_range`, `block_grey`, `block_used`, `block_range_thr` | the 16 px noise blocks: high-pass sigma, mean local range, mean grey, and whether the block is in the flattest quarter that fed the estimate |
 | `grain_w, grain_h`, `grain_sigma` | half-resolution map of the expected high-pass grain sigma at each grey level (`noise_ref * sqrt(nlf)`) |
-| `tile, cell, n_off, offsets`, `es_c50_off`, `es_n50_off`, `tiles_c_off`, `tiles_n_off` | the steepness grid (160 px tiles from 40 px cells at `n_off` offsets) and the per-offset medians and qualifying tile counts; `es_c50` / `es_n50` are the means of the per-offset medians |
-| `n_tiles`, `tiles` | every tile at every offset: rectangle, gated candidate counts, `es_c` / `es_n` value (NaN when the tile did not qualify) |
-| `edge_c`, `edge_n` | `w * h` maps: 0 not a candidate, 1 gated candidate, 1 + k selected into the top 10 % of its tile at k offsets |
+| `tile, cell, n_off, offsets`, `es_c50_off`, `es_n50_off`, `tiles_c_off`, `tiles_n_off` | the steepness grid (160 px tiles from 40 px cells, `n_off` = 4 offsets per axis) and the medians and qualifying tile counts of the diagonal grids (x offset = y offset = `offsets[k]`) |
+| `n_grid`, `grid_x`, `grid_y`, `grid_es_c50`, `grid_es_n50`, `grid_tiles_c`, `grid_tiles_n` | every grid averaged (16: each pair of x and y offsets, the 4 diagonal grids first; 4 with `SHARP_TILES=legacy`): its offsets, per-grid medians and qualifying tile counts; `es_c50` / `es_n50` are the means of the per-grid medians over the grids that had a qualifying tile |
+| `n_tiles`, `tiles` | every tile of every grid: grid index (`offset`), rectangle, gated candidate counts, `es_c` / `es_n` value (NaN when the tile did not qualify) |
+| `edge_c`, `edge_n` | `w * h` maps: 0 not a candidate, 1 gated candidate, 1 + k selected into the top 10 % of its tile in k of the `n_grid` grids |
 | `n_points`, `points`, `ob_amin`, `ob_rstep` | outline-blur points (position, blur sigma, weight, fine/coarse ratio, amplitude, pass flag) and the gates |
 | `tex_energy[3]`, `tex_grain[3]`, `tex_fallback` | texture measure: box energies E2, E3, E0 of b2, b3, b0 and the grain G2, G3, G0 subtracted from them (before the self-check factor `tx_s`); NaN when not measured. `tex_fallback` is 1 when `p_sharp` came from `p_tex` (no edge tile, `tx_ok`) |
 | `model`, `iso`, `z`, `t_b0 .. t_iso`, `ob_imputed`, `es, es2, hf, hp` | the model used, the logit and its terms (`z` is their float sum in `sharp_classify`'s order; `p = 1 / (1 + exp(-z))`); all NaN when `tex_fallback` is 1 |
@@ -370,11 +376,18 @@ trace (the factor was chosen label-free on the ladder). It admits edges that are
 fine scale, i.e. feather detail, which only exists when the focus is right.
 
 **Grid averaging.** `es_n50` / `es_c50` (and the 75th percentiles) are the tile medians averaged
-over four placements of the 160 px tile grid, shifted by 0, 40, 80 and 120 px on both axes. With
+over 16 placements of the 160 px tile grid: every pair of an x shift and a y shift of 0, 40, 80
+and 120 px. Until hiso-cover the x and y shifts were equal (4 diagonal grids, still available with
+the environment variable `SHARP_TILES=legacy`). For a box under two tiles wide (the 192 px boxes
+of small subjects) each grid holds a single tile, clipped to the box and kept when it is longer
+than half a tile, so the 4 diagonal grids only ever placed that tile at the top-left or the
+bottom-right corner, and a feature in the top-right or bottom-left corner was never at the centre
+of a tile. The 16 grids add those placements (hiso-cover, below). With
 a single grid the per-frame contrast es_c50 - es_n50 depended on where the tiles fell on the
 subject (correlation 0.85 between one grid and the average), and out-of-fold accuracy ranged from
 0.667 to 0.771 across grid shifts. Candidates are collected once per 40 px cell and the tiles of
-every offset are assembled from cells, so the averaging costs about 1 ms per frame, not 4x.
+every grid are assembled from cells, so the averaging costs about 1 ms per frame, not 4x (the 16
+grids add about 0.2 ms to the 4).
 
 **hf_n / hp_n.** Band-pass and high-pass energies over the box minus the grain's expected energy
 in that band. They are computed but not used by the default model (they cost ladder invariance
@@ -382,10 +395,12 @@ and did not add accuracy out of fold).
 
 **Default model (`SHARP_MODEL_CONTRAST`).**
 `p = sigmoid(b0 + b_es * es_c50 + b_es2 * es_n50 + b_ob * ob_q25)` (with `ob_missing` in place
-of the ob term when `ob_q25` is NaN), `b0 -0.90882`, `b_es 100.68669`, `b_es2 -103.24812`,
-`b_ob -0.83117`, `ob_missing -0.98336`, no ISO term (refitted on the grain-capped features in version
-3; version 2 had `b0 -1.06678`, `b_es 103.02996`, `b_es2 -105.25757`, `b_ob -0.77780`,
-`ob_missing -0.92021`). The fit weighs es_c50 and es_n50 almost
+of the ob term when `ob_q25` is NaN), no ISO term. Current coefficients (16 grids, grain cap;
+hiso-cover below): `b0 -0.76648`, `b_es 122.11794`, `b_es2 -127.61960`, `b_ob -0.81939`,
+`ob_missing -0.96942`. With `SHARP_TILES=legacy` (4 diagonal grids) the version-3 grain-cap
+coefficients are used: `b0 -0.90882`, `b_es 100.68669`, `b_es2 -103.24812`, `b_ob -0.83117`,
+`ob_missing -0.98336`; version 2 had `b0 -1.06678`, `b_es 103.02996`, `b_es2 -105.25757`,
+`b_ob -0.77780`, `ob_missing -0.92021`. The fit weighs es_c50 and es_n50 almost
 exactly oppositely, so it reads their difference: how much steeper the fine coherent detail is
 than the outlines. A soft frame has blurred detail and outlines alike; a sharp frame has fine
 detail beyond its outlines. Bands: p >= 0.8 `sharp`, >= 0.5 `likely`, >= 0.2 `unsure`, else
@@ -431,6 +446,72 @@ same specification; its gain over 0.743 is inside the paired CI ([-0.004, +0.032
   plaster (2.6 - 2.9); caps tighter than 2 x sigma break the synthetic 25600 rung (above); capping
   the G2-gradient energy too lifts the basket (box384 0.35) but costs 0.004 AUC of the shipped p and
   0.025 ladder agreement at 12800 against main.
+
+## Tile coverage (hiso-cover)
+
+**Problem.** The user reported that small AF boxes seemed to be analysed only in their top-left
+corner (R52_6489 / R52_6490: the same 192 px box on the eye, similarly sharp, p 0.36 against 0.05).
+The steepness tiles are 160 px, built from 40 px cells anchored at the box corner, and a clipped
+tile counts when it is longer than half a tile. The 4 grids used until now shifted x and y by the
+same amount, so a 192 px box had exactly one tile per grid, at [0, 160]^2, [0, 120]^2, [80, 192]^2
+and [40, 192]^2: only the top-left and bottom-right placements. The fix averages 16 grids, every
+pair of x and y offsets (0 / 40 / 80 / 120 px), which adds the top-right and bottom-left
+placements. `SHARP_TILES=legacy` (or `0`) restores the 4 diagonal grids and the matching
+coefficients, and reproduces the previous output bit for bit (837 frames).
+
+**R52_6489 / R52_6490 is not a layout problem.** In the debug output every tile of R52_6490,
+including the tiles that hold the eye, has a contrast es_c - es_n between -0.004 and +0.006, while
+R52_6489's tiles range from +0.002 to +0.025. The dark, low-contrast crown of 6490 gives es_c = es_n
+wherever the tile sits. With 16 grids the pair scores 0.26 / 0.04 (4 grids: 0.36 / 0.05), and no
+layout or aggregation tried below lifts 6490 above 0.16.
+
+**Evaluation** (`tools/cover/cover_eval.py`; every variant with its own refit of
+es_c50, es_n50, ob_q25, so layouts are compared at their own calibration; figures on the merged
+build with the grain cap and the texture fallback, against `SHARP_TILES=legacy`):
+
+| measure | 4 diagonal grids (legacy) | 16 grids (default) |
+|---|---|---|
+| box shift +-16 / +-32 px (25 positions, rated frames): logit sd within frame / sd between frames | 0.310 | 0.278 |
+| same, boxes <= 240 px / > 240 px | 0.350 / 0.258 | 0.337 / 0.195 |
+| same, real2 scenes, box 192 / 384 | 0.294 / 0.130 | 0.273 / 0.105 |
+| LOBO accuracy (paired bootstrap CI of the difference) | 0.755 | 0.775 [+0.000, +0.043] |
+| LOBO AUC | 0.797 | 0.811 [-0.001, +0.031] |
+| 10-fold x 20 accuracy / AUC | 0.750 / 0.797 | 0.770 / 0.812 |
+| within-burst pairs (sharp vs not, same burst; 512 pairs, 18 bursts): p ranks right | 0.838 | 0.848 [-0.008, +0.031] |
+| ladder, shipped band, pass agreement 3200 / 6400 / 12800 / 25600 | 0.969 / 0.956 / 0.956 / 0.906 | 0.981 / 0.950 / 0.937 / 0.881 |
+| ladder, shipped band, 4-band agreement | 0.918 / 0.893 / 0.855 / 0.742 | 0.925 / 0.893 / 0.843 / 0.704 |
+| real1 series A (box 384) p at ISO <= 1600 / >= 3200; A vs B-D AUC | 0.742 / 0.566; 1.00 | 0.868 / 0.715; 1.00 |
+| real2 box 384: F vs O AUC per scene, ISO <= 12800 | 1.00 everywhere | 1.00 everywhere |
+| real2 box 192 cutout: F vs O AUC ISO <= 1600 / 3200 - 12800 | 0.42 / 1.00 | 0.33 / 0.67 |
+| steepness stage, AVX-512 (3 alternating runs, pinned) | 1.52 - 1.58 ms | 1.65 - 1.79 ms |
+
+The label-free gain is the shift stability: the logit moves 10 % less when the box moves, 24 %
+less for boxes over 240 px, but only 4 % less for the small boxes of the report. The accuracy
+gains are within noise (the CIs touch 0). The costs: 3 - 4 more flips of 159 on the 12800 and
+25600 ladder rungs, and the 192 px box of the printed cutout scene, which was already failing.
+Its texture inflates the grain estimate, so the in-focus contrast is about 0 or negative (-0.008 to
++0.002 with 16 grids): all six in-focus frames at ISO <= 1600 score p 0.02 - 0.05. With 4 grids
+four of them score 0.01 - 0.04 and two (ISO 800 / 1600) 0.42 / 0.23, where the two diagonal
+placements happened to catch detail with a positive contrast; the 16-grid average dilutes it. AVX-512, AVX2 and scalar give identical
+es_c50 / es_n50 and bands on the 837 frames.
+
+**Tried and rejected** (measured before the grain cap, at 3df205a, against its 4-grid baseline:
+shift ratio 0.312, LOBO AUC 0.795, within-burst p 0.848; each with its own refit; the switches are
+in commit 332d2fd, `SHARP_TILES="layout,tile_min,q50,cand_scale"`):
+
+- anchored edge tiles (a clipped tile at the far edge moved back inside the box so it is always
+  full size): shift ratio 0.300, LOBO AUC 0.784, within-burst p 0.807 [-0.087, -0.004];
+- anchored tiles with independent x / y offsets: 0.287, AUC 0.791, within-burst 0.811;
+- tiles scaled to the box (half the box, at least 80 px), with and without scaled candidate
+  minimums: 0.406 / 0.494, AUC 0.775 / 0.812, within-burst 0.771; 120 px scaled: 0.343, AUC 0.791
+  (smaller tiles hold too few candidates and are noisier);
+- one whole-box tile for boxes under 1.5 tiles: 0.330, AUC 0.775;
+- four corner tiles for boxes under 2 tiles (median / mean): 0.292 / 0.264, AUC 0.762 / 0.759;
+- 75th percentile or maximum over tiles instead of the median (with anchored tiles): 0.305 /
+  0.259, AUC 0.744 [-0.109, -0.002] / 0.680; 75th percentile with 80 px tiles: 0.369, AUC 0.737;
+- mean over tiles instead of the median: with the 4 grids 0.292, AUC 0.794 but LOBO accuracy
+  0.715; with the 16 grids 0.270, AUC 0.812, contrast within-burst 0.896 [+0.010, +0.069] against
+  0.854 but no better on p, so the median was kept.
 
 ## Texture measure (hiso-tex)
 
@@ -544,7 +625,9 @@ Pass/fail: band `sharp` or `likely` against the rating `sharp`. Out-of-fold (OOF
 leave-one-burst-out (LOBO) with the specification refitted in each fold (pass = p >= 0.5);
 10-fold x 20 grouped by burst gives 0.750 for the default (LOBO 0.755). CIs are cluster
 bootstraps over bursts. All figures in this section are version 3 (grain cap, refitted
-coefficients, texture fallback); version 2's are given for comparison.
+coefficients, texture fallback) with the 4 diagonal tile grids, i.e. `SHARP_TILES=legacy`; version
+2's are given for comparison. The default now averages 16 grids: LOBO 0.775 [0.728, 0.824],
+10-fold x 20 0.770, OOF AUC 0.810 (paired figures and ladder in "Tile coverage (hiso-cover)").
 
 Version 3 against version 2 (main 3df205a), paired over the same frames, burst bootstrap:
 
@@ -627,6 +710,8 @@ for the single grid, the legacy specification and es_n50 + ob_q25 are version 2 
 | default: flips pass-to-fail / fail-to-pass | 5 / 0 | 6 / 1 | 6 / 1 | 8 / 7 |
 | default: pass rate (clean 0.409) | 0.377 | 0.377 | 0.377 | 0.403 |
 | default: p_sharp change, median / half-IQR | -0.001 / 0.014 | +0.001 / 0.025 | -0.002 / 0.035 | +0.010 / 0.057 |
+| 16 grids (hiso-cover default): 4-band / pass agreement | 0.925 / 0.981 | 0.893 / 0.950 | 0.843 / 0.937 | 0.704 / 0.881 |
+| 16 grids: flips pass-to-fail / fail-to-pass; pass rate (clean 0.409) | 3 / 0; 0.390 | 5 / 3; 0.396 | 6 / 4; 0.396 | 11 / 8; 0.390 |
 | version 2 default: 4-band / pass agreement | 0.937 / 0.975 | 0.912 / 0.969 | 0.868 / 0.962 | 0.736 / 0.899 |
 | version 2 default: flips pass-to-fail / fail-to-pass; pass rate (clean 0.396) | 4 / 0; 0.371 | 4 / 1; 0.377 | 4 / 2; 0.384 | 7 / 9; 0.409 |
 | default, single grid (before averaging): pass / 4-band agreement | 0.981 / 0.925 | 0.969 / 0.874 | 0.931 / 0.780 | 0.937 / 0.767 |
@@ -721,7 +806,7 @@ Per-stage split (ms/frame, same session):
 | noise blocks (NLF) | 0.57 | 0.66 | 1.61 |
 | gradients + fine tensor | 0.55 | 0.60 | 2.11 |
 | coarse scale | 0.55 | 0.59 | 2.63 |
-| steepness (es, es_n, es_c; cells, 4 grid offsets) | 1.48 | 1.83 | 3.73 |
+| steepness (es, es_n, es_c; cells, 4 grid offsets; the 16 grids of hiso-cover add about 0.2) | 1.48 | 1.83 | 3.73 |
 | band energies | 0.35 | 0.36 | 0.58 |
 | outline blur | 0.74 | 0.75 | 1.77 |
 
@@ -782,8 +867,9 @@ about 183 ms per frame for the measurement alone.
   and f32 input, on synthetic scenes (clean, noisy and grainy, portrait, a box at the image edge, a
   small box, a box over the 1200 px cap, a flat image, a grainy scene at ISO 400 where the grain
   cap applies, and a texture without edges at ISO 1600 and without an ISO);
-- the buffers explain the features: the per-offset medians are the medians of the listed tiles and
-  `es_c50` / `es_n50` their means; the tile counts match; the selected pixels in `edge_c` / `edge_n`
+- the buffers explain the features: the per-grid medians are the medians of the listed tiles and
+  `es_c50` / `es_n50` their means, and the diagonal grids equal the per-offset fields; the tile
+  counts match; the selected pixels in `edge_c` / `edge_n`
   add up to the top-10 % counts of the qualifying tiles; `noise_sigma` is the median sigma of the
   used blocks / 0.62; `ob_cand`, `ob_n`, `ob_q25` and `ob_med` follow from the points; the terms add
   up to `z` and `p = 1 / (1 + exp(-z))`; the crop is the input region;

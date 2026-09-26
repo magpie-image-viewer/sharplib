@@ -162,18 +162,28 @@ static void model_default(sharp_model *m)
      * es_c50 and es_n50 almost exactly oppositely, i.e. it reads their difference: the steepness of
      * the edges that are coherent at the fine scale (feather detail) beyond that of the edges
      * coherent at the coarse scale (outlines). Both are noise-corrected, so no ISO term is needed.
-     * Both are averaged over four tile-grid offsets, so the fit does not depend on one grid placement.
+     * Both are averaged over 16 tile grids (every pair of x and y offsets), so the fit does not depend
+     * on one grid placement.
      * The specification was chosen after trying about 14 on the same 249 labels, so its gain over the
      * legacy model is not proven. Refitted on the features with the grain cap (hiso-grain merge; the
      * cap changes 14 of the rated frames): LOBO accuracy 0.755 [0.705, 0.808], 10-fold x 20 0.750, OOF
      * AUC 0.796 (before the cap: 0.743 / 0.740 / 0.794, coefficients b0 -1.06678, b_es 103.02996,
      * b_es2 -105.25757, b_ob -0.77780, ob_missing -0.92021). The texture fallback does not change the
-     * edge features, so it does not enter the fit. README, "Accuracy"; refit with
+     * edge features, so it does not enter the fit. Refitted on the 16 independent-offset grids
+     * (hiso-cover): LOBO accuracy 0.775 [0.728, 0.824], 10-fold x 20 0.770, OOF AUC 0.810. With
+     * SHARP_TILES=legacy (the 4 diagonal grids) the grain-cap coefficients above are used, so that
+     * setting reproduces the previous release. README, "Accuracy"; refit with
      * tools/hiso/fit_model.py --cols es_c50,es_n50,ob_q25. */
     model_legacy(m);
-    m->b0 = -0.90882f; m->b_es = 100.68669f; m->b_es2 = -103.24812f; m->b_hf = 0.0f; m->b_hp = 0.0f;
-    m->b_ob = -0.83117f; m->b_iso = 0.0f;
-    m->ob_missing = -0.98336f;         /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
+    const char *tiles = getenv("SHARP_TILES");
+    if (tiles && (!strcmp(tiles, "legacy") || !strcmp(tiles, "0"))) {
+        m->b0 = -0.90882f; m->b_es = 100.68669f; m->b_es2 = -103.24812f;
+        m->b_ob = -0.83117f; m->ob_missing = -0.98336f;
+    } else {
+        m->b0 = -0.76648f; m->b_es = 122.11794f; m->b_es2 = -127.61960f;
+        m->b_ob = -0.81939f; m->ob_missing = -0.96942f;   /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
+    }
+    m->b_hf = 0.0f; m->b_hp = 0.0f; m->b_iso = 0.0f;
     m->kind = SHARP_MODEL_CONTRAST;
 }
 
