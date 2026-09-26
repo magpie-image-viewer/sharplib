@@ -20,9 +20,14 @@ per frame on one core (plus the JPEG decode), and needs no GPU, no scipy and no 
 - C ABI + a ctypes wrapper (`python/sharplib.py`), a CLI for manifests, a self-test binary;
 - builds with GCC, Clang, MSVC and clang-cl through CMake.
 
-Version 2 (this version) adds noise-robust features (`noise_ref`, `es_n50/75`, `es_c50/75`,
-`hf_n`, `hp_n`) and makes a model on them the default (`SHARP_MODEL_CONTRAST`, no ISO term). The
+Version 2 added noise-robust features (`noise_ref`, `es_n50/75`, `es_c50/75`,
+`hf_n`, `hp_n`) and made a model on them the default (`SHARP_MODEL_CONTRAST`, no ISO term). The
 version-1 features and model are still computed and available (`sharp_model_legacy`).
+Version 3 (this version) caps the per-frame grain estimate at 4x the camera's NR-off grain at the
+frame's ISO (textured boxes without flat blocks no longer read their texture as grain; "Grain cap"),
+refits the default model on the capped features, and adds a texture measure (`tx`, `tx_ok`,
+`tx_s`, `p_tex`) that gives boxes without edge tiles a `p_sharp` instead of NaN ("Texture measure").
+The four new fields are appended to `sharp_features`, so the struct is larger than in version 2.
 
 ## Layout
 
@@ -103,7 +108,7 @@ Everything is in `include/sharp.h`; all functions are thread-safe and each threa
 scratch memory (thread-local), so the library can be called from a thread pool without locks.
 
 ```c
-int   sharp_version(void);                          /* SHARP_VERSION (2) */
+int   sharp_version(void);                          /* SHARP_VERSION (3) */
 int   sharp_get_isa(void);  int sharp_set_isa(int isa);   int sharp_isa_available(int isa);
 const char *sharp_isa_name(int isa);
 
@@ -150,7 +155,7 @@ The region analysed is the box plus a 32 px margin, clipped to the image; boxes 
 ### What the library sees (debug API)
 
 ```c
-int  sharp_debug_version(void);             /* SHARP_DEBUG_VERSION (1); absent in older libraries */
+int  sharp_debug_version(void);             /* SHARP_DEBUG_VERSION (2); absent in older libraries */
 int  sharp_measure_debug_u8(const uint8_t *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
                             sharp_features *out, sharp_debug *dbg);
 int  sharp_measure_debug_f32(const float *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
@@ -162,23 +167,28 @@ The debug calls run the same measurement as `sharp_measure_u8` / `_f32`: the sam
 arithmetic on the same ISA path. `*out` is bit-identical to the normal call except for `ms`. This holds
 on the AVX-512, AVX2 and scalar paths. The kernels are compiled twice from one template
 (`measure_crop_t<DBG>`), so the normal path has no debug branches. The debug instantiation only copies
-values out, into separate buffers. On an error return `*dbg` holds no buffers. The API is additive:
-`SHARP_VERSION` and the `sharp_features` layout are unchanged, and callers detect the API with
-`sharp_debug_version()`.
+values out, into separate buffers. On an error return `*dbg` holds no buffers. Callers detect the API
+with `sharp_debug_version()`. Version 2 of `sharp_debug` (library version 3) adds `grain_measured[5]`
+and `grain_limit[5]` after `grain_energy[5]`, and `tex_energy[3]`, `tex_grain[3]` and `tex_fallback`
+after `ob_rstep`; its embedded `features` is the larger version-3 `sharp_features`. Every value the
+debug struct reports is the one the measurement used (the capped grain, the grain the texture
+measure subtracted).
 
 `sharp_debug` (all buffers owned by the library, freed by `sharp_debug_free`):
 
 | field | content |
 |---|---|
 | `x0, y0, w, h`, `box`, `crop` | the analysed region in image pixels (box + 32 px margin, clipped, origin rounded down to even), the measured box in crop pixels, and the `w * h` grey levels as analysed |
-| `noise_ref`, `noise_sigma`, `grain_energy[5]` | the noise estimates and the per-operator grain energies (Y - G1, G0.5 - G1, gradients of Y, G2, G0.5) |
+| `noise_ref`, `noise_sigma`, `grain_energy[5]` | the noise estimates and the per-operator grain energies used (Y - G1, G0.5 - G1, gradients of Y, G2, G0.5; after the grain cap) |
+| `grain_measured[5]`, `grain_limit[5]` | per operator: the flat-block median before the cap and the cap (`grain_cap` x the ISO prior; NaN when that operator is not capped or `iso <= 0`); `grain_energy = min(measured, limit)` |
 | `blocks_x, blocks_y`, `block_sigma`, `block_range`, `block_grey`, `block_used`, `block_range_thr` | the 16 px noise blocks: high-pass sigma, mean local range, mean grey, and whether the block is in the flattest quarter that fed the estimate |
 | `grain_w, grain_h`, `grain_sigma` | half-resolution map of the expected high-pass grain sigma at each grey level (`noise_ref * sqrt(nlf)`) |
 | `tile, cell, n_off, offsets`, `es_c50_off`, `es_n50_off`, `tiles_c_off`, `tiles_n_off` | the steepness grid (160 px tiles from 40 px cells at `n_off` offsets) and the per-offset medians and qualifying tile counts; `es_c50` / `es_n50` are the means of the per-offset medians |
 | `n_tiles`, `tiles` | every tile at every offset: rectangle, gated candidate counts, `es_c` / `es_n` value (NaN when the tile did not qualify) |
 | `edge_c`, `edge_n` | `w * h` maps: 0 not a candidate, 1 gated candidate, 1 + k selected into the top 10 % of its tile at k offsets |
 | `n_points`, `points`, `ob_amin`, `ob_rstep` | outline-blur points (position, blur sigma, weight, fine/coarse ratio, amplitude, pass flag) and the gates |
-| `model`, `iso`, `z`, `t_b0 .. t_iso`, `ob_imputed`, `es, es2, hf, hp` | the model used, the logit and its terms (`z` is their float sum in `sharp_classify`'s order; `p = 1 / (1 + exp(-z))`) |
+| `tex_energy[3]`, `tex_grain[3]`, `tex_fallback` | texture measure: box energies E2, E3, E0 of b2, b3, b0 and the grain G2, G3, G0 subtracted from them (before the self-check factor `tx_s`); NaN when not measured. `tex_fallback` is 1 when `p_sharp` came from `p_tex` (no edge tile, `tx_ok`) |
+| `model`, `iso`, `z`, `t_b0 .. t_iso`, `ob_imputed`, `es, es2, hf, hp` | the model used, the logit and its terms (`z` is their float sum in `sharp_classify`'s order; `p = 1 / (1 + exp(-z))`); all NaN when `tex_fallback` is 1 |
 | `features` | a copy of `*out` |
 
 Cost: the debug call adds about 4 ms per box on the largest boxes (the 40 largest boxes of the
@@ -246,7 +256,7 @@ sharplib.debug_version()                          # 0 when the library has no de
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires
-library version 2 and has no dependency beyond the standard library, except the debug functions,
+library version 3 and has no dependency beyond the standard library, except the debug functions,
 which return numpy arrays (the library buffers are copied and freed before they return).
 
 ### CLI
@@ -259,7 +269,7 @@ sharp_cli --one FILE.CR3 x0 y0 x1 y1 [iso]
 The manifest needs columns `path`, `af_box` (or `--box-col`, as `x0,y0,x1,y1` or
 `x0 y0 x1 y1`) and `iso`. With one thread it also prints the per-stage ms/frame.
 
-## Method (version 2)
+## Method (versions 2 and 3)
 
 The problem at high ISO: every fine-scale sharpness statistic rises with grain. fa4's steepness
 and hf statistics both drift between ISO 3200 and 25600 on the same scene, so the legacy model
@@ -327,9 +337,24 @@ textured boxes at ISO 400 - 500) newly pass on the clean rung and fall back at t
 where the synthetic grain makes the measurement fall under the cap again. The 25600 rung's synthetic
 grain (median `noise_ref` 5.95) is 1.45 times the camera's real grain at 25600 (4.10 on both real
 ladders; the rung is extrapolated from the 12800 spectrum), so a cap under 2 x sigma breaks that rung
-(k = 1.0 / 1.1 / 1.2 sigma: 0.78 / 0.79 / 0.87). Refit on the full set with the cap: `b0 -0.90882`,
-`b_es 100.68669`, `b_es2 -103.24812`, `b_ob -0.83117`, `ob_missing -0.98336` (LOBO 0.755
-[0.705, 0.808], AUC 0.796); not applied, the default coefficients are unchanged.
+(k = 1.0 / 1.1 / 1.2 sigma: 0.78 / 0.79 / 0.87). The table above is the hiso-grain branch alone
+with the old coefficients. Version 3 ships the model refitted on the capped features
+(`tools/hiso/fit_model.py --cols es_c50,es_n50,ob_q25` on the merged build gives the same
+coefficients as the branch's proposal, below; LOBO 0.755 [0.705, 0.808], AUC 0.796, against
+0.743 / 0.794 before the cap). `SHARP_GRAIN_CAP=k[,mask]` overrides `grain_cap` and the set of
+capped operators for experiments (`0` turns the cap off, bit-identical to version 2's features).
+
+On the controlled focus sweeps (R52_8000 - 8501, a halftone card at ISO 800, the lens
+position as ground truth) the card's texture lifts `noise_ref` near focus to 2.3 - 2.9 against 1.15
+away from it; the cap engages on those frames (to 2.22, twice the prior sigma) but leaves `es_c50`
+and `es_n50` almost unchanged (at most 0.008), so the per-sweep keeper of `p_sharp` is the same as
+without the cap (the least-defocused frame in 1 of 3 sweeps) and the pair accuracy within the
+sweeps' near-focus window (clear pairs at a blur diameter <= 150 px, `tools/temporal/sweep_eval.py`
+of the temporal branch, region box_c) is 0.875 [0.705, 0.989] for version 3 against 0.883
+[0.723, 0.990] for version 2. The p that falls
+at the sharpest frames there follows the contrast `es_c50 - es_n50`, which turns negative there
+(`es_n50` rises faster than `es_c50`: -0.012 / -0.024 before the cap, -0.009 / -0.021 with it); the
+cap moves it only slightly (`SHARP_GRAIN_CAP=0` with the version-3 coefficients gives 0.879).
 
 **es_n (coarse-gated steepness).** Per 160 px tile, candidate pixels are those whose coarse-scale
 (sigma about 4) structure-tensor coherence is >= 0.7 and whose pre-smoothed local range (on
@@ -357,12 +382,15 @@ and did not add accuracy out of fold).
 
 **Default model (`SHARP_MODEL_CONTRAST`).**
 `p = sigmoid(b0 + b_es * es_c50 + b_es2 * es_n50 + b_ob * ob_q25)` (with `ob_missing` in place
-of the ob term when `ob_q25` is NaN), `b0 -1.06678`, `b_es 103.02996`, `b_es2 -105.25757`,
-`b_ob -0.77780`, `ob_missing -0.92021`, no ISO term. The fit weighs es_c50 and es_n50 almost
+of the ob term when `ob_q25` is NaN), `b0 -0.90882`, `b_es 100.68669`, `b_es2 -103.24812`,
+`b_ob -0.83117`, `ob_missing -0.98336`, no ISO term (refitted on the grain-capped features in version
+3; version 2 had `b0 -1.06678`, `b_es 103.02996`, `b_es2 -105.25757`, `b_ob -0.77780`,
+`ob_missing -0.92021`). The fit weighs es_c50 and es_n50 almost
 exactly oppositely, so it reads their difference: how much steeper the fine coherent detail is
 than the outlines. A soft frame has blurred detail and outlines alike; a sharp frame has fine
 detail beyond its outlines. Bands: p >= 0.8 `sharp`, >= 0.5 `likely`, >= 0.2 `unsure`, else
-`soft`; `noedge` when no tile qualified for es_c; `wrongpart` when a sharp/likely region has
+`soft`; `noedge` when no tile qualified for es_c and the texture fallback has no valid `tx`
+(with a valid `tx`, `p_sharp` is `p_tex` and the band follows from it); `wrongpart` when a sharp/likely region has
 `ob_n >= 22` outline points with `ob_med >= 3.0` px. Pass = `sharp` or `likely`.
 The coefficients are a ridge logistic fit (ridge 1e-2 on standardised features) to the user's
 ratings: `tools/hiso/fit_model.py --cols es_c50,es_n50,ob_q25`.
@@ -373,7 +401,8 @@ frames. The figures below are out of fold for a fixed specification, but the cho
 specification was not, so the gain over the legacy model is suggestive, not proven. The grid
 averaging was added afterwards for a label-free reason (the feature should not depend on the tile
 grid); it lowered the headline LOBO from 0.771 (the luckiest single grid) to 0.743, which is the
-more honest figure for new data.
+more honest figure for new data. The version-3 refit on the capped features (LOBO 0.755) reuses the
+same specification; its gain over 0.743 is inside the paired CI ([-0.004, +0.032]).
 
 **Tried and rejected** (same labels, out of fold, and the ladder):
 
@@ -474,10 +503,11 @@ sharp, all unrated), the rest have no texture above the grain.
 
 **Integration.** As a fallback only: when no edge tile qualified (`noedge`) and `tx_ok`, the
 default model's `p_sharp` is `p_tex` and the band follows from it (on by default; `SHARP_TEX=0`
-turns it off; the fields are filled either way). The default coefficients are unchanged, and
-every frame with edge features gets exactly the same features, `p_sharp` and band as before
-(checked on the 249 rated frames). As an extra term of the default model it was not adopted:
-paired LOBO OOF AUC +0.001 [-0.021, +0.023] against 0.795, LOBO accuracy 0.751 against 0.743
+turns it off; the fields are filled either way). The fallback does not enter the model fit, and
+every frame with edge features gets exactly the same features, `p_sharp` and band as without it
+(checked on the 249 rated frames). In the merged version 3 the fallback bands the 22 real2 wall
+frames as above; on the full manifest it changes no rated frame. As an extra term of the default
+model it was not adopted (hiso-tex branch, version-2 features): paired LOBO OOF AUC +0.001 [-0.021, +0.023] against 0.795, LOBO accuracy 0.751 against 0.743
 (difference [-0.011, +0.031]); no loss, no proven gain. Earlier variants showed up to +0.030
 [-0.001, +0.075] but moved with details such as the ISO interpolation of the prior (+0.023 with
 the nearest table ISO, +0.013 with log-linear), so the term is fragile.
@@ -512,8 +542,32 @@ Ground truth is the user's own ratings only (249 rated single-box `testsel` fram
 bursts, 91 rated `sharp`; the blind-rater columns in r52 are Claude agents and were not used).
 Pass/fail: band `sharp` or `likely` against the rating `sharp`. Out-of-fold (OOF) figures are
 leave-one-burst-out (LOBO) with the specification refitted in each fold (pass = p >= 0.5);
-10-fold x 20 grouped by burst gives 0.740 for the default (LOBO 0.743). CIs are cluster
-bootstraps over bursts.
+10-fold x 20 grouped by burst gives 0.750 for the default (LOBO 0.755). CIs are cluster
+bootstraps over bursts. All figures in this section are version 3 (grain cap, refitted
+coefficients, texture fallback); version 2's are given for comparison.
+
+Version 3 against version 2 (main 3df205a), paired over the same frames, burst bootstrap:
+
+| check | version 2 | version 3 |
+|---|---|---|
+| full set, AUC of the shipped p (NaN as 0) | 0.827 | 0.829 [-0.006, +0.013] |
+| full set, pass accuracy of the shipped band | 0.763 | 0.775 [+0.000, +0.030] |
+| full set, refitted OOF AUC | 0.795 | 0.797 [-0.008, +0.017] |
+| full set, LOBO accuracy | 0.743 | 0.755 [-0.004, +0.032] |
+| synthetic ladder, shipped-band pass agreement 3200 / 6400 / 12800 / 25600 | 0.975 / 0.969 / 0.962 / 0.899 | 0.969 / 0.956 / 0.956 / 0.906 |
+| real2 box384, sharp (F) p mean / min at ISO <= 1600: cutout / basket / cat | 0.45 / 0.39, 0.26 / 0.18, 0.74 / 0.51 | 0.71 / 0.61, 0.29 / 0.21, 0.74 / 0.51 |
+| real2 box384, wall F p mean / min at ISO <= 1600; O p max, all ISO | NaN (noedge) | 1.00 / 1.00; 0.04 |
+| real2 box384, F vs O AUC per scene, ISO <= 1600 / 3200 - 12800 | 1.00 / 1.00 (wall: none) | 1.00 / 1.00 (wall included) |
+| real2 box192, F p mean at ISO <= 1600: basket / cutout; cutout F vs O AUC | 0.37 / 0.13; 1.00 | 0.26 / 0.12; 0.42 |
+| real1 box384, series A p at <= 1600 / >= 3200; A vs B/C/D AUC | 0.745 / 0.567; 1.000 | 0.742 / 0.566; 1.000 |
+| real1 box192, series A p at <= 1600 / >= 3200; B/C/D max p | 0.694 / 0.457; 0.138 | 0.692 / 0.454; 0.143 |
+
+The grain cap changes the features of 28 of the 837 manifest frames (14 rated); the texture
+fallback changes no rated frame. With version 2's coefficients on the capped features the first
+two rows are the same (0.829 [-0.005, +0.013], 0.775), so the gain there is the cap's, not the
+refit's. The box192 cutout loss is the single-tile noise described under "Grain cap" (its F and O
+frames all fail there in both versions). `iso_table.py` below drops NaN p instead of scoring it 0,
+hence its AUC 0.827 against 0.825 for version 2.
 
 ### Per-ISO table (full 837-frame manifest)
 
@@ -522,14 +576,16 @@ Cells are accuracy / AUC / balanced accuracy unless stated.
 
 | row | ISO < 1600 | 1600 - 6400 | 6400 - 12800 | >= 12800 | all |
 |---|---|---|---|---|---|
-| all frames: n / pass share (no labels) | 159 / 0.396 | 384 / 0.305 | 224 / 0.268 | 69 / 0.101 | 836 / 0.295 |
+| all frames: n / pass share (no labels) | 159 / 0.409 | 384 / 0.302 | 224 / 0.268 | 69 / 0.101 | 836 / 0.297 |
 | rated: n / share sharp | 35 / 0.257 | 115 / 0.330 | 82 / 0.451 | 17 / 0.412 | 249 / 0.365 |
 | all-fail classifier accuracy | 0.743 | 0.670 | 0.549 | 0.588 | 0.635 |
-| default model, OOF | 0.829 / 0.898 / 0.739 | 0.748 / 0.778 / 0.698 | 0.720 / 0.805 / 0.708 | 0.647 / 0.643 / 0.593 | 0.743 [0.694, 0.794] / 0.794 / 0.702 |
+| default model, OOF | 0.857 / 0.902 / 0.795 | 0.765 / 0.778 / 0.711 | 0.720 / 0.802 / 0.708 | 0.647 / 0.643 / 0.593 | 0.755 [0.705, 0.808] / 0.796 / 0.714 |
+| version 2 default model, OOF | 0.829 / 0.898 / 0.739 | 0.748 / 0.778 / 0.698 | 0.720 / 0.805 / 0.708 | 0.647 / 0.643 / 0.593 | 0.743 [0.694, 0.794] / 0.794 / 0.702 |
 | legacy spec (es_q75, hf_snr, hp_snr, ob_q25, ISO), OOF | 0.829 / 0.795 / 0.703 | 0.687 / 0.723 / 0.620 | 0.659 / 0.774 / 0.646 | 0.588 / 0.671 / 0.586 | 0.691 [0.606, 0.774] / 0.749 / 0.644 |
-| shipped default, in sample | 0.857 / 0.907 / 0.759 | 0.757 / 0.827 / 0.685 | 0.756 / 0.827 / 0.747 | 0.647 / 0.643 / 0.593 | 0.763 / 0.825 / 0.715 |
+| shipped default, in sample | 0.914 / 0.912 / 0.870 | 0.765 / 0.824 / 0.691 | 0.756 / 0.823 / 0.747 | 0.647 / 0.643 / 0.593 | 0.775 / 0.827 / 0.730 |
+| version 2 shipped default, in sample | 0.857 / 0.907 / 0.759 | 0.757 / 0.827 / 0.685 | 0.756 / 0.827 / 0.747 | 0.647 / 0.643 / 0.593 | 0.763 / 0.825 / 0.715 |
 
-ISO >= 6400 out of fold: default 0.707 [0.620, 0.771], legacy spec 0.646. Paired OOF AUC
+ISO >= 6400 out of fold (version 2): default 0.707 [0.620, 0.771], legacy spec 0.646. Paired OOF AUC
 differences for the same specification: G0.5-gradient value against the earlier pixel-gradient
 value +0.012 [+0.002, +0.025] (single grid); grid-averaged against single grid -0.006
 [-0.064, +0.051]. Single grids shifted by 0 / 40 / 80 / 120 px scored LOBO 0.771 / 0.743 / 0.719 /
@@ -540,7 +596,7 @@ Reading the table:
 - Read accuracy against the base rate. The all-fail classifier scores 0.743 below ISO 1600, so
   0.83 there is a modest gain; AUC and balanced accuracy are the fairer measures.
 - ISO >= 12800 is weak: 17 labels in 8 bursts, AUC 0.64, balanced accuracy 0.59. The library
-  passes only 10 % of the 69 frames in that bin (0.27 - 0.40 below). The 7 rated-sharp frames
+  passes only 10 % of the 69 frames in that bin (0.27 - 0.41 below). The 7 rated-sharp frames
   there have a contrast (es_c50 - es_n50) of 0.018 median, against 0.024 - 0.027 for sharp frames
   at lower ISO. The synthetic ladder shows no such drift, so the likely cause is in-camera noise
   reduction removing fine detail (which the ladder does not model) or the scenes; the labels
@@ -558,15 +614,21 @@ Reading the table:
 and sigma(brightness) at that ISO (minus the frame's own noise), then re-encoding with the
 camera's luma quantisation table. The rungs differ only by the grain, so any change of feature or
 band is noise sensitivity. `ladder_eval.py` reports the library's shipped band;
-`ladder_models.py` refits a specification on the rated frames (pass = p >= 0.5).
+`ladder_models.py` refits a specification on the rated frames (pass = p >= 0.5). Version 3 loses
+one or two frames per rung at 3200 - 12800 against version 2: textured frames that the grain cap
+lets pass on the clean rung (the clean pass rate rises from 0.396 to 0.409) fall back at the noisy
+rungs, where the synthetic grain brings the measurement under the cap again ("Grain cap"). The rows
+for the single grid, the legacy specification and es_n50 + ob_q25 are version 2 figures.
 
 | rung | 3200 | 6400 | 12800 | 25600 |
 |---|---|---|---|---|
-| default, shipped band: 4-band agreement with clean | 0.937 | 0.912 | 0.868 | 0.736 |
-| default, shipped band: pass agreement | 0.975 | 0.969 | 0.962 | 0.899 |
-| default: flips pass-to-fail / fail-to-pass | 4 / 0 | 4 / 1 | 4 / 2 | 7 / 9 |
-| default: pass rate (clean 0.396) | 0.371 | 0.377 | 0.384 | 0.409 |
-| default: p_sharp change, median / half-IQR | +0.000 / 0.012 | +0.003 / 0.022 | +0.000 / 0.032 | +0.014 / 0.059 |
+| default, shipped band: 4-band agreement with clean | 0.918 | 0.893 | 0.855 | 0.742 |
+| default, shipped band: pass agreement | 0.969 | 0.956 | 0.956 | 0.906 |
+| default: flips pass-to-fail / fail-to-pass | 5 / 0 | 6 / 1 | 6 / 1 | 8 / 7 |
+| default: pass rate (clean 0.409) | 0.377 | 0.377 | 0.377 | 0.403 |
+| default: p_sharp change, median / half-IQR | -0.001 / 0.014 | +0.001 / 0.025 | -0.002 / 0.035 | +0.010 / 0.057 |
+| version 2 default: 4-band / pass agreement | 0.937 / 0.975 | 0.912 / 0.969 | 0.868 / 0.962 | 0.736 / 0.899 |
+| version 2 default: flips pass-to-fail / fail-to-pass; pass rate (clean 0.396) | 4 / 0; 0.371 | 4 / 1; 0.377 | 4 / 2; 0.384 | 7 / 9; 0.409 |
 | default, single grid (before averaging): pass / 4-band agreement | 0.981 / 0.925 | 0.969 / 0.874 | 0.931 / 0.780 | 0.937 / 0.767 |
 | legacy spec: pass agreement | 0.937 | 0.893 | 0.849 | 0.742 |
 | legacy spec: flips pass-to-fail / fail-to-pass | 0 / 10 | 5 / 12 | 4 / 20 | 3 / 38 |
@@ -620,6 +682,20 @@ works on the box alone, without the detector.
 frames the same way, and `fa_hf ~ 1.5 * hf_snr + 0.75` gives the closest band agreement.
 
 ## Speed
+
+Version 3 against version 2 (main 3df205a), `tools/hiso/bench_crops.py` on the 453 crops below,
+pinned to one core (`taskset -c 2`) under `flock`, runs in ABBA order, load average 1.6 - 7.9:
+
+| path | version 2, ms/frame (two runs) | version 3 | difference |
+|---|---|---|---|
+| AVX-512 (k = 8) | 5.14 / 5.15 | 5.38 / 5.40 | +0.25 |
+| AVX2 (k = 5) | 5.98 / 5.97 | 6.33 / 6.29 | +0.34 |
+| scalar (k = 3) | 17.87 / 17.86 | 17.90 / 17.45 | none measurable |
+
+The added time is the texture measure (coarse stage +0.18 on AVX-512 and +0.19 on AVX2 for the extra
+G1 blur of the binned image, noise blocks +0.09 / +0.10 for the per-block band variances); the grain
+cap costs nothing measurable. Earlier rounds taken while other jobs loaded the machine (load 4 - 31)
+scattered by +-2 ms per run and are not used. The tables below are version 2 figures.
 
 Measurement only (JPEG decode excluded), on 453 pre-decoded box crops of the evaluation set
 (mean box 0.44 Mpx), `tools/hiso/bench_crops.py -k 3` under `flock` pinned to one core
@@ -704,22 +780,30 @@ about 183 ms per frame for the measurement alone.
 
 - the debug call's features equal the normal call's bit for bit (all fields except `ms`), for u8
   and f32 input, on synthetic scenes (clean, noisy and grainy, portrait, a box at the image edge, a
-  small box, a box over the 1200 px cap, a flat image);
+  small box, a box over the 1200 px cap, a flat image, a grainy scene at ISO 400 where the grain
+  cap applies, and a texture without edges at ISO 1600 and without an ISO);
 - the buffers explain the features: the per-offset medians are the medians of the listed tiles and
   `es_c50` / `es_n50` their means; the tile counts match; the selected pixels in `edge_c` / `edge_n`
   add up to the top-10 % counts of the qualifying tiles; `noise_sigma` is the median sigma of the
   used blocks / 0.62; `ob_cand`, `ob_n`, `ob_q25` and `ob_med` follow from the points; the terms add
   up to `z` and `p = 1 / (1 + exp(-z))`; the crop is the input region;
+- the grain cap: `grain_energy` is `min(grain_measured, grain_limit)` per operator and the G2 limit
+  is NaN; the texture measure: `tx` and `tx_ok` follow from `tex_energy`, `tex_grain` and `tx_s`
+  (within 1e-3); when `tex_fallback` is set, `p_sharp` equals `p_tex` and `z` is NaN;
 - error returns leave no buffers, and repeated calls release everything.
 
 With `-DSHARP_TEST_MANIFEST=frames.csv` (columns `path`, `af_box`, `iso`; needs turbojpeg) ctest also runs
 `debug_test_real`, which measures every 120th frame of the manifest the same way (`SHARP_TEST_EVERY` changes
 the step). On the 837-frame manifest with every 8th frame (105 frames, 3 ISA paths, u8 and f32) all checks pass,
-and the ctest suite passes under AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`,
-leak check on).
+and at version 3 they pass on all 837 frames (`SHARP_TEST_EVERY=1`, 71 million checks). The ctest suite passes
+under AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`, leak check on).
 
 On the 837 real frames at c51ed3e and again at 507336e (AVX-512, AVX2 and scalar), `es_*`,
-`es_n*`, `es_c*`, the tile counts and the bands are identical on every frame.
+`es_n*`, `es_c*`, the tile counts and the bands are identical on every frame. At version 3 the
+same holds, and `tx`, `p_tex` and `p_sharp` agree within 1e-5 between the paths (the same spread
+as version 2's `p_sharp`, 1e-6 - 1e-5). With `SHARP_GRAIN_CAP=0 SHARP_TEX=0` and version 2's
+coefficients, version 3 returns version 2's `sharp_features` fields bit for bit on all 836
+measurable manifest frames.
 
 ## Reproducing the figures
 
@@ -751,7 +835,9 @@ Pillow only (no scipy, no sklearn).
   decoder only skips them faster, it cannot jump over them). Batch across frames
   (`sharp_measure_cr3_batch`) to use the cores.
 - The noise level function template is the R5 II's; other cameras need their own `nlf2` (the
-  per-frame scale is measured, only the shape is fixed).
+  per-frame scale is measured, only the shape is fixed). The grain cap's prior and the texture
+  measure's grain prior are the R5 II's NR-off grain by ISO too; on a noisier body the cap would
+  be too low (pass `iso <= 0` to use the frame's own estimate only).
 - Boxes under 32 px a side are refused; boxes over 1200 px are capped to a centred square.
 - Only grey input; colour JPEGs are decoded to the luma plane.
 - Built and tested on Linux (GCC 15, Clang) on a Zen 5 with all three paths forced through
@@ -770,4 +856,6 @@ detector's subject features (fa4b). There are two ways to use the library:
 
 Load `python/sharplib.py` (or point `SHARP_LIB` at the binary), and use
 `sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)` for whole-shoot passes. Bump the box
-cache version so cached values are recomputed. `core/` (the AF research toolchain) is untouched.
+cache version so cached values are recomputed. A caller that mirrors `sharp_features` itself (a
+ctypes structure such as r52's `field/cppbox.py`) must append the version-3 fields after `tiles_c`
+(`float tx; int tx_ok; float tx_s; float p_tex;`) and check `sharp_version() == 3`. `core/` (the AF research toolchain) is untouched.
