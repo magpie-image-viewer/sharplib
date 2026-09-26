@@ -654,9 +654,19 @@ static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
     return SHARP_OK;
 }
 
+/* closes a FILE when the scope ends, also when a std::bad_alloc unwinds through it */
+struct FileCloser {
+    FILE *f;
+    explicit FileCloser(FILE *fp) : f(fp) {}
+    ~FileCloser() { if (f) fclose(f); }
+    FileCloser(const FileCloser &) = delete;
+    FileCloser &operator=(const FileCloser &) = delete;
+};
+
 static int cr3_read_jpeg(const char *path, std::vector<uint8_t> &jpg, uint64_t *off_out, uint64_t *sz_out)
 {
-    FILE *fp = fopen(path, "rb");
+    FileCloser file(fopen(path, "rb"));
+    FILE *fp = file.f;
     if (!fp) return SHARP_E_IO;
     uint64_t off, sz;
     int rc = cr3_locate(fp, &off, &sz);
@@ -674,7 +684,6 @@ static int cr3_read_jpeg(const char *path, std::vector<uint8_t> &jpg, uint64_t *
             else if (jpg[0] != 0xff || jpg[1] != 0xd8) rc = SHARP_E_FORMAT;
         }
     }
-    fclose(fp);
     return rc;
 }
 
@@ -1168,31 +1177,42 @@ SHARP_API const char *sharp_isa_name(int isa)
 }
 
 SHARP_API int sharp_isa_available(int isa) { return isa >= 0 && isa <= best_isa() ? 1 : 0; }
-SHARP_API int sharp_get_isa(void) { return current_isa(); }
+SHARP_API int sharp_get_isa(void) { return api_guard([] { return current_isa(); }); }
 
 SHARP_API int sharp_set_isa(int isa)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
-    if (isa < 0) {
-        g_isa.store(-1);
-    } else {
-        if (isa > best_isa() || isa > SHARP_ISA_AVX512) return SHARP_E_ARG;
-        g_isa.store(isa);
-    }
-    return g_isa.load() >= 0 ? g_isa.load() : best_isa();
+    return api_guard([&] {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        if (isa < 0) {
+            g_isa.store(-1);
+        } else {
+            if (isa > best_isa() || isa > SHARP_ISA_AVX512) return SHARP_E_ARG;
+            g_isa.store(isa);
+        }
+        return g_isa.load() >= 0 ? g_isa.load() : best_isa();
+    });
 }
 
 SHARP_API void sharp_model_default(sharp_model *m) { if (m) model_default(m); }
 SHARP_API void sharp_model_legacy(sharp_model *m) { if (m) model_legacy(m); }
-SHARP_API void sharp_model_get(sharp_model *m) { if (m) *m = model(); }
+SHARP_API void sharp_model_get(sharp_model *m)
+{
+    if (m) (void)api_guard([&] { *m = model(); return SHARP_OK; });
+}
 SHARP_API void sharp_model_set(const sharp_model *m)
 {
     if (!m) return;
-    std::lock_guard<std::mutex> lk(g_model_mutex);
-    g_model = *m;
-    g_model_init = true;
+    (void)api_guard([&] {
+        std::lock_guard<std::mutex> lk(g_model_mutex);
+        g_model = *m;
+        g_model_init = true;
+        return SHARP_OK;
+    });
 }
-SHARP_API void sharp_classify(sharp_features *f, float iso) { if (f) classify(f, iso, model()); }
+SHARP_API void sharp_classify(sharp_features *f, float iso)
+{
+    if (f) (void)api_guard([&] { classify(f, iso, model()); return SHARP_OK; });
+}
 
 SHARP_API const char *sharp_band_name(int band)
 {
@@ -1204,37 +1224,41 @@ SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdif
                                const int box[4], float iso, sharp_features *out)
 {
     if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
-    init_features(out);
-    int b[4], R[4];
-    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
-    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-    memcpy(out->box, b, sizeof(int) * 4);
-    return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out);
+    return api_guard([&] {
+        init_features(out);
+        int b[4], R[4];
+        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+        int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+        memcpy(out->box, b, sizeof(int) * 4);
+        return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out);
+    });
 }
 
 SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
                                 const int box[4], float iso, sharp_features *out)
 {
     if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
-    init_features(out);
-    int b[4], R[4];
-    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
-    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-    memcpy(out->box, b, sizeof(int) * 4);
-    auto t0 = std::chrono::steady_clock::now();
-    const KernelTable *kt = table_for(current_isa());
-    TLS &t = tls();
-    const int W = R[2] - R[0], H = R[3] - R[1];
-    size_t n = (size_t)W * H;
-    if (t.Y.size() < n) t.Y.resize(n);
-    for (int y = 0; y < H; y++)
-        memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
-    out->crop_w = W; out->crop_h = H;
-    kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
-    texture_finish(t.ws.tex, iso, params(), out);
-    classify(out, iso, model());
-    out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    return SHARP_OK;
+    return api_guard([&] {
+        init_features(out);
+        int b[4], R[4];
+        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+        int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+        memcpy(out->box, b, sizeof(int) * 4);
+        auto t0 = std::chrono::steady_clock::now();
+        const KernelTable *kt = table_for(current_isa());
+        TLS &t = tls();
+        const int W = R[2] - R[0], H = R[3] - R[1];
+        size_t n = (size_t)W * H;
+        if (t.Y.size() < n) t.Y.resize(n);
+        for (int y = 0; y < H; y++)
+            memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
+        out->crop_w = W; out->crop_h = H;
+        kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
+        texture_finish(t.ws.tex, iso, params(), out);
+        classify(out, iso, model());
+        out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return SHARP_OK;
+    });
 }
 
 SHARP_API int sharp_debug_version(void) { return SHARP_DEBUG_VERSION; }
@@ -1250,16 +1274,18 @@ SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, 
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
     if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
-    init_features(out);
-    int b[4], R[4];
-    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
-    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-    memcpy(out->box, b, sizeof(int) * 4);
-    const int W = R[2] - R[0], H = R[3] - R[1];
-    TLS &t = tls();
-    if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
-    table_for(current_isa())->to_f32(img + (ptrdiff_t)R[1] * stride + R[0], stride, W, H, t.Y.data());
-    int rc = measure_crop_debug(W, H, R, bx, iso, out, dbg);
+    const int rc = api_guard([&] {
+        init_features(out);
+        int b[4], R[4];
+        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+        int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+        memcpy(out->box, b, sizeof(int) * 4);
+        const int W = R[2] - R[0], H = R[3] - R[1];
+        TLS &t = tls();
+        if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
+        table_for(current_isa())->to_f32(img + (ptrdiff_t)R[1] * stride + R[0], stride, W, H, t.Y.data());
+        return measure_crop_debug(W, H, R, bx, iso, out, dbg);
+    });
     if (rc != SHARP_OK) debug_release(dbg);
     return rc;
 }
@@ -1269,17 +1295,19 @@ SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, p
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
     if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
-    init_features(out);
-    int b[4], R[4];
-    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
-    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-    memcpy(out->box, b, sizeof(int) * 4);
-    const int W = R[2] - R[0], H = R[3] - R[1];
-    TLS &t = tls();
-    if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
-    for (int y = 0; y < H; y++)
-        memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
-    int rc = measure_crop_debug(W, H, R, bx, iso, out, dbg);
+    const int rc = api_guard([&] {
+        init_features(out);
+        int b[4], R[4];
+        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+        int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+        memcpy(out->box, b, sizeof(int) * 4);
+        const int W = R[2] - R[0], H = R[3] - R[1];
+        TLS &t = tls();
+        if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
+        for (int y = 0; y < H; y++)
+            memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
+        return measure_crop_debug(W, H, R, bx, iso, out, dbg);
+    });
     if (rc != SHARP_OK) debug_release(dbg);
     return rc;
 }
@@ -1288,7 +1316,7 @@ SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, 
                                     const uint8_t *mask, float iso, sharp_subject_features *out)
 {
     if (!image_ok(gray, width, height, stride, 1) || !mask || !out) return SHARP_E_ARG;
-    return measure_mask(gray, width, height, stride, mask, iso, out, nullptr);
+    return api_guard([&] { return measure_mask(gray, width, height, stride, mask, iso, out, nullptr); });
 }
 
 SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
@@ -1296,7 +1324,7 @@ SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int he
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
     if (!image_ok(gray, width, height, stride, 1) || !mask || !out || !dbg) return SHARP_E_ARG;
-    const int rc = measure_mask(gray, width, height, stride, mask, iso, out, dbg);
+    const int rc = api_guard([&] { return measure_mask(gray, width, height, stride, mask, iso, out, dbg); });
     if (rc != SHARP_OK) debug_release(dbg);
     return rc;
 }
@@ -1311,7 +1339,9 @@ SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int heigh
     if (!image_ok(gray, width, height, stride, 1) || !mask || !out || !ex || tiles_cap < 0 || (tiles_cap && !tiles))
         return SHARP_E_ARG;
     ex->es_c50_all_raw = ex->es_n50_all_raw = ex->ob_q25_all_raw = NAN;
-    const int rc = measure_mask(gray, width, height, stride, mask, iso, out, dbg, exclude, flags, ex, tiles, tiles_cap);
+    const int rc = api_guard([&] {
+        return measure_mask(gray, width, height, stride, mask, iso, out, dbg, exclude, flags, ex, tiles, tiles_cap);
+    });
     if (rc != SHARP_OK && dbg) debug_release(dbg);
     return rc;
 }
@@ -1320,11 +1350,13 @@ SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *he
 {
     if (!jpeg || !width || !height) return SHARP_E_ARG;
 #if defined(SHARP_WITH_TURBOJPEG)
-    TJ &t = tj();
-    if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
-    *width = tj3Get(t.h, TJPARAM_JPEGWIDTH);
-    *height = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
-    return SHARP_OK;
+    return api_guard([&] {
+        TJ &t = tj();
+        if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
+        *width = tj3Get(t.h, TJPARAM_JPEGWIDTH);
+        *height = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
+        return SHARP_OK;
+    });
 #else
     (void)jpeg; (void)size; (void)width; (void)height;
     return SHARP_E_JPEG;
@@ -1336,7 +1368,7 @@ SHARP_API int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4]
     if (!jpeg || !box || !out || size < 4) return SHARP_E_ARG;
     init_features(out);
 #if defined(SHARP_WITH_TURBOJPEG)
-    return jpeg_measure(jpeg, size, box, iso, out);
+    return api_guard([&] { return jpeg_measure(jpeg, size, box, iso, out); });
 #else
     return SHARP_E_JPEG;
 #endif
@@ -1345,26 +1377,27 @@ SHARP_API int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4]
 SHARP_API int sharp_cr3_jpeg(const char *path, uint64_t *offset, uint64_t *size, void **buf)
 {
     if (!path) return SHARP_E_ARG;
-    std::vector<uint8_t> jpg;
-    uint64_t off = 0, sz = 0;
-    int rc;
-    if (buf) {
-        rc = cr3_read_jpeg(path, jpg, &off, &sz);
-        if (rc == SHARP_OK) {
-            void *p = malloc(jpg.size());
-            if (!p) return SHARP_E_NOMEM;
-            memcpy(p, jpg.data(), jpg.size());
-            *buf = p;
+    return api_guard([&] {
+        std::vector<uint8_t> jpg;
+        uint64_t off = 0, sz = 0;
+        int rc;
+        if (buf) {
+            rc = cr3_read_jpeg(path, jpg, &off, &sz);
+            if (rc == SHARP_OK) {
+                void *p = malloc(jpg.size());
+                if (!p) return SHARP_E_NOMEM;
+                memcpy(p, jpg.data(), jpg.size());
+                *buf = p;
+            }
+        } else {
+            FileCloser fp(fopen(path, "rb"));
+            if (!fp.f) return SHARP_E_IO;
+            rc = cr3_locate(fp.f, &off, &sz);
         }
-    } else {
-        FILE *fp = fopen(path, "rb");
-        if (!fp) return SHARP_E_IO;
-        rc = cr3_locate(fp, &off, &sz);
-        fclose(fp);
-    }
-    if (offset) *offset = off;
-    if (size) *size = sz;
-    return rc;
+        if (offset) *offset = off;
+        if (size) *size = sz;
+        return rc;
+    });
 }
 
 SHARP_API void sharp_free(void *p) { free(p); }
@@ -1375,14 +1408,18 @@ SHARP_API int sharp_measure_cr3(const char *path, const int box[4], float iso, s
     init_features(out);
 #if defined(SHARP_WITH_TURBOJPEG)
     static thread_local std::vector<uint8_t> jpg;
-    auto t0 = std::chrono::steady_clock::now();
-    int rc = cr3_read_jpeg(path, jpg, nullptr, nullptr);
-    g_stage_ms[10] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (rc != SHARP_OK) return rc;
-    g_grain_tag = path;
-    rc = jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
-    g_grain_tag = nullptr;
-    return rc;
+    return api_guard([&] {
+        auto t0 = std::chrono::steady_clock::now();
+        int rc = cr3_read_jpeg(path, jpg, nullptr, nullptr);
+        g_stage_ms[10] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        if (rc != SHARP_OK) return rc;
+        /* the grain dump's file tag, reset also when jpeg_measure throws */
+        struct GrainTag {
+            explicit GrainTag(const char *p) { g_grain_tag = p; }
+            ~GrainTag() { g_grain_tag = nullptr; }
+        } tag(path);
+        return jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
+    });
 #else
     return SHARP_E_JPEG;
 #endif
@@ -1405,8 +1442,23 @@ SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int
             if (r == SHARP_OK) ok.fetch_add(1);
         }
     };
+    /* work() does not throw (sharp_measure_cr3 is guarded). Starting a thread can (std::system_error at a
+     * thread limit), and a joinable std::thread destroyed during unwinding calls std::terminate: reserve
+     * first, so that emplace_back cannot reallocate, and stop starting threads at the first failure. The
+     * threads already started and this one then share all frames. */
     std::vector<std::thread> pool;
-    for (int t = 1; t < threads; t++) pool.emplace_back(work);
+    try {
+        pool.reserve((size_t)threads - 1);
+    } catch (...) {
+        threads = 1;
+    }
+    for (int t = 1; t < threads; t++) {
+        try {
+            pool.emplace_back(work);
+        } catch (...) {
+            break;
+        }
+    }
     work();
     for (auto &t : pool) t.join();
     return ok.load();

@@ -7,6 +7,12 @@
  *                         must return (ctest has a timeout) with a clean code, and valid variants must parse
  *   robust_test api       the argument checks of every entry point (NULL pointers, sizes, row strides) and
  *                         negative (bottom-up) row strides
+ *   robust_test nomem     no C++ exception crosses the C ABI (Linux only; each case runs in a forked child):
+ *                         an address-space limit makes the allocations fail (SHARP_E_NOMEM, no abort, no
+ *                         leaked FILE), a process limit makes thread creation in sharp_measure_cr3_batch
+ *                         fail (the calling thread measures all frames, no std::terminate). The allocation
+ *                         case is skipped under AddressSanitizer and ThreadSanitizer (their shadow memory
+ *                         does not fit an address-space limit).
  *
  * Each section is its own ctest entry; run the "threads" one under ThreadSanitizer to check the races. */
 #include "sharp.h"
@@ -21,6 +27,19 @@
 #include <thread>
 #include <vector>
 #include "data/jpeg_unknown_samp.h"
+#if defined(__linux__)
+#include <dirent.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define ROBUST_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define ROBUST_SANITIZED 1
+#endif
+#endif
 
 static std::atomic<int> fails{0};
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -479,6 +498,158 @@ static void test_api()
     }
 }
 
+/* ---------------------------------------------------------------- nomem */
+#if defined(__linux__)
+/* runs body() in a forked child, so that its resource limit cannot reach the other tests; the child exits
+ * with its failure count (77: the limit had no effect, skipped). A signal (std::terminate aborts) fails. */
+template <class F> static void in_child(const char *what, F body)
+{
+    fflush(stdout);
+    const pid_t pid = fork();
+    if (pid < 0) { CHECK(false, "%s: fork failed", what); return; }
+    if (pid == 0) {
+        const int before = fails.load();
+        const int r = body();
+        fflush(stdout);
+        _exit(r == 77 ? 77 : std::min(fails.load() - before, 76));
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) { CHECK(false, "%s: waitpid failed", what); return; }
+    if (WIFSIGNALED(st)) CHECK(false, "%s: the child died from signal %d (an exception crossed the C ABI?)", what, WTERMSIG(st));
+    else if (WEXITSTATUS(st) == 77) printf("  %s: the resource limit had no effect here, skipped\n", what);
+    else if (WEXITSTATUS(st)) { fails += WEXITSTATUS(st); printf("  %s: %d failures in the child\n", what, WEXITSTATUS(st)); }
+}
+
+[[maybe_unused]] static long vm_size_bytes()
+{
+    FILE *fp = fopen("/proc/self/status", "r");
+    if (!fp) return -1;
+    char line[256];
+    long kb = -1;
+    while (fgets(line, sizeof line, fp))
+        if (!strncmp(line, "VmSize:", 7)) { kb = strtol(line + 7, nullptr, 10); break; }
+    fclose(fp);
+    return kb < 0 ? -1 : kb * 1024;
+}
+
+[[maybe_unused]] static int open_fds()
+{
+    DIR *d = opendir("/proc/self/fd");
+    if (!d) return -1;
+    int n = 0;
+    while (readdir(d)) n++;
+    closedir(d);
+    return n;
+}
+
+[[maybe_unused]] static bool zero_debug(const sharp_debug &d)
+{
+    static const sharp_debug z = {};
+    return !memcmp(&d, &z, sizeof d);
+}
+
+static void test_nomem()
+{
+    [[maybe_unused]] const int W = 1600, H = 1600;
+    const int box[4] = {200, 200, 1400, 1400};   /* a 1264 x 1264 region: 6.4 MB of float work buffers */
+    [[maybe_unused]] const float iso = 1600.0f;
+
+#if !defined(ROBUST_SANITIZED)
+    in_child("allocation failure", [&]() {
+        const std::vector<uint8_t> img = scene(W, H, 11);
+        std::vector<float> imgf(img.begin(), img.end());
+        std::vector<uint8_t> mask((size_t)W * H, 0);
+        for (int y = 300; y < 1300; y++) memset(&mask[(size_t)y * W + 300], 1, 1000);
+        const char *path = "robust_test_nomem.cr3";
+        Bytes sample(8u << 20, 0x55);   /* a JPEG-looking 8 MB sample: the read buffer is resized to it */
+        sample[0] = 0xff; sample[1] = 0xd8;
+        if (!write_file(path, cr3_file(sample))) { CHECK(false, "write %s", path); return 0; }
+        { uint64_t o = 0, z = 0; CHECK(sharp_cr3_jpeg(path, &o, &z, nullptr) == SHARP_OK && z == sample.size(), "nomem cr3 fixture"); }
+        (void)sharp_get_isa();
+        sharp_model m;
+        sharp_model_get(&m);
+        printf("  address-space limit: VmSize + 1 MB\n");
+        fflush(stdout);
+        const int fds = open_fds();
+        const long vm = vm_size_bytes();
+        if (vm <= 0) { printf("  no VmSize, skipped\n"); remove(path); return 77; }
+        struct rlimit old_lim, lim;
+        getrlimit(RLIMIT_AS, &old_lim);
+        lim = old_lim;
+        lim.rlim_cur = (rlim_t)vm + (1u << 20);
+        if (setrlimit(RLIMIT_AS, &lim) != 0) { remove(path); return 77; }
+        void *volatile probe = malloc(8u << 20);   /* volatile: the compiler may not drop the malloc/free pair */
+        if (probe) { free(probe); setrlimit(RLIMIT_AS, &old_lim); remove(path); return 77; }
+
+        sharp_features f;
+        int rc = sharp_measure_u8(img.data(), W, H, W, box, iso, &f);
+        CHECK(rc == SHARP_E_NOMEM, "nomem u8: rc %d", rc);
+        rc = sharp_measure_f32(imgf.data(), W, H, W, box, iso, &f);
+        CHECK(rc == SHARP_E_NOMEM, "nomem f32: rc %d", rc);
+        sharp_debug dbg;
+        rc = sharp_measure_debug_u8(img.data(), W, H, W, box, iso, &f, &dbg);
+        CHECK(rc == SHARP_E_NOMEM && zero_debug(dbg), "nomem debug u8: rc %d (debug buffers must be released)", rc);
+        rc = sharp_measure_debug_f32(imgf.data(), W, H, W, box, iso, &f, &dbg);
+        CHECK(rc == SHARP_E_NOMEM && zero_debug(dbg), "nomem debug f32: rc %d (debug buffers must be released)", rc);
+        sharp_subject_features sf;
+        rc = sharp_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, &sf);
+        CHECK(rc == SHARP_E_NOMEM, "nomem mask: rc %d", rc);
+        rc = sharp_measure_mask_debug_u8(img.data(), W, H, W, mask.data(), iso, &sf, &dbg);
+        CHECK(rc == SHARP_E_NOMEM && zero_debug(dbg), "nomem mask debug: rc %d (debug buffers must be released)", rc);
+        void *buf = nullptr;
+        rc = sharp_cr3_jpeg(path, nullptr, nullptr, &buf);
+        CHECK(rc == SHARP_E_NOMEM && !buf, "nomem cr3_jpeg: rc %d", rc);
+        rc = sharp_measure_cr3(path, box, iso, &f);
+        CHECK(rc == SHARP_E_NOMEM || rc == SHARP_E_JPEG, "nomem measure_cr3: rc %d", rc);
+        CHECK(open_fds() == fds, "nomem: %d open file descriptors after the failed CR3 reads, %d before", open_fds(), fds);
+        sharp_cr3_jpeg(path, nullptr, nullptr, &buf);   /* a second round: the failed calls must not leave state behind */
+        int brc = 0;
+        const int ok = sharp_measure_cr3_batch(1, &path, box, &iso, 1, &f, &brc);
+        CHECK(ok == 0 && brc == SHARP_E_NOMEM, "nomem batch: %d frames measured, rc %d", ok, brc);
+
+        /* the limit lifted, the same calls work again */
+        setrlimit(RLIMIT_AS, &old_lim);
+        rc = sharp_measure_u8(img.data(), W, H, W, box, iso, &f);
+        CHECK(rc == SHARP_OK, "u8 after the limit: rc %d", rc);
+        rc = sharp_measure_debug_f32(imgf.data(), W, H, W, box, iso, &f, &dbg);
+        CHECK(rc == SHARP_OK, "debug f32 after the limit: rc %d", rc);
+        if (rc == SHARP_OK) sharp_debug_free(&dbg);
+        rc = sharp_cr3_jpeg(path, nullptr, nullptr, &buf);
+        CHECK(rc == SHARP_OK && buf, "cr3_jpeg after the limit: rc %d", rc);
+        sharp_free(buf);
+        remove(path);
+        return 0;
+    });
+#else
+    printf("  allocation failure: skipped under a sanitizer\n");
+#endif
+
+    in_child("thread creation failure", [&]() {
+        if (geteuid() == 0) { printf("  root ignores RLIMIT_NPROC\n"); return 77; }
+        (void)sharp_get_isa();
+        struct rlimit lim = {1, 1};
+        if (setrlimit(RLIMIT_NPROC, &lim) != 0) return 77;
+        bool started = false;
+        try { std::thread([] {}).join(); started = true; } catch (...) {}
+        if (started) return 77;
+        const int n = 64;
+        std::vector<const char *> paths(n, "robust_test_no_such_file.cr3");
+        std::vector<int> boxes((size_t)n * 4);
+        for (int i = 0; i < n; i++) memcpy(&boxes[(size_t)i * 4], box, sizeof box);
+        std::vector<sharp_features> out(n);
+        std::vector<int> rcs(n, 12345);
+        const int ok = sharp_measure_cr3_batch(n, paths.data(), boxes.data(), nullptr, 8, out.data(), rcs.data());
+        CHECK(ok == 0, "batch without threads: %d frames measured", ok);
+        int io = 0;
+        for (int r : rcs) io += r == SHARP_E_IO;
+        CHECK(io == n, "batch without threads: %d of %d frames returned SHARP_E_IO", io, n);
+        return 0;
+    });
+}
+#else
+static void test_nomem() { printf("  nomem: Linux only, skipped\n"); }
+#endif
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "all";
@@ -487,6 +658,7 @@ int main(int argc, char **argv)
     if (all || !strcmp(what, "jpeg")) test_jpeg();
     if (all || !strcmp(what, "cr3")) test_cr3();
     if (all || !strcmp(what, "api")) test_api();
+    if (all || !strcmp(what, "nomem")) test_nomem();
     printf(fails ? "%d FAILURES\n" : "all tests passed\n", fails.load());
     return fails ? 1 : 0;
 }

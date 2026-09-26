@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <cmath>
 #include <vector>
 #include <chrono>
@@ -21,6 +22,20 @@ static inline bool image_ok(const void *p, int width, int height, ptrdiff_t stri
     if (!p || width <= 0 || height <= 0 || stride == PTRDIFF_MIN) return false;
     const ptrdiff_t a = stride < 0 ? -stride : stride;
     return a >= (ptrdiff_t)width * elems_per_px && a <= PTRDIFF_MAX / height;
+}
+
+/* C ABI boundary: runs f() and turns any C++ exception into a return code, so that none reaches a C caller
+ * (unwinding through an extern "C" frame is undefined; MSVC /EHsc assumes such functions never throw).
+ * Table-based exception handling costs nothing on the path that does not throw. */
+template <class F> static inline int api_guard(F &&f) noexcept
+{
+    try {
+        return f();
+    } catch (const std::bad_alloc &) {
+        return SHARP_E_NOMEM;
+    } catch (...) {
+        return SHARP_E_INTERNAL;
+    }
 }
 
 /* normalised Gaussian taps, radius r = ceil(3 sigma) (as focus_abs._gkernel) */
