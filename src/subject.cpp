@@ -31,6 +31,7 @@
 #include "maxflow.h"
 #include <algorithm>
 #include <cfloat>
+#include <memory>
 #ifdef SHARP_SUBJ_TUNE
 #include <cstdio>
 #include <cstdlib>
@@ -443,10 +444,18 @@ static void geo_steps(const std::vector<uint8_t> &src, const std::vector<uint8_t
     }
 }
 
+/* the low-res graph of a call, kept across GrabCut rounds and segment() calls: the n-links (C.pw) are the
+ * same in all of them, only the terminal capacities change, so each max-flow starts from the previous one's
+ * residual graph (MaxFlow reuse; the cut is the same as from a new graph) */
+struct Cut {
+    std::unique_ptr<MaxFlow> g;
+    std::vector<MaxFlow::cap_t> net;   /* terminal capacity (source - sink) of each node in the graph now */
+};
+
 /* GrabCut from hard seed pixels `hard` whose colour, weighted by `seedw` (> 0 on the seed colour's pixels),
  * is the seed colour; false when there are no seed pixels */
 static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::vector<float> &seedw,
-                    const std::vector<int> &seedl, Seg &S)
+                    const std::vector<int> &seedl, Seg &S, Cut &cut)
 {
     const Prm &P = *C.P;
     const int w = C.w, h = C.h, n = C.n;
@@ -553,10 +562,22 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
         for (int i = 0; i < n; i++) lfg[i] = fg.logp(lab + 3 * (size_t)i);
         if (it > 0)
             for (int i = 0; i < n; i++) lbg[i] = bg.logp(lab + 3 * (size_t)i);
-        MaxFlow g(n, 4 * n);
+        const bool fresh = !cut.g;
+        if (fresh) {
+            cut.g.reset(new MaxFlow(n, 4 * n));
+            cut.net.assign(n, 0);
+        }
+        MaxFlow &g = *cut.g;
+        /* terminal capacities: the change from the graph's current ones */
+        auto set_t = [&](int i, MaxFlow::cap_t cs, MaxFlow::cap_t ck) {
+            const MaxFlow::cap_t t = cs - ck, d = t - cut.net[i];
+            if (d > 0) g.add_tweights(i, d, 0);
+            else if (d < 0) g.add_tweights(i, 0, -d);
+            cut.net[i] = t;
+        };
         for (int i = 0; i < n; i++) {
             if (hard[i]) {
-                g.add_tweights(i, HARD, 0);
+                set_t(i, HARD, 0);
                 continue;
             }
             float dfg = -lfg[i] + C.prior[i], dbg = -lbg[i];
@@ -566,18 +587,19 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
             }
             if (!nov.empty() && nov[i] > 0) dfg = std::min(dfg, dbg - P.nov_g * nov[i] + C.prior[i]);
             float m = std::min(dfg, dbg);
-            g.add_tweights(i, (MaxFlow::cap_t)std::lround(std::min(1e5f, dbg - m) * SCALE),
-                           (MaxFlow::cap_t)std::lround(std::min(1e5f, dfg - m) * SCALE));
+            set_t(i, (MaxFlow::cap_t)std::lround(std::min(1e5f, dbg - m) * SCALE),
+                  (MaxFlow::cap_t)std::lround(std::min(1e5f, dfg - m) * SCALE));
         }
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                for (int d = 0; d < 4; d++) {
-                    int xx = x + DX[d], yy = y + DY[d];
-                    if (xx < 0 || xx >= w || yy >= h) continue;
-                    size_t i = (size_t)y * w + x;
-                    MaxFlow::cap_t c = (MaxFlow::cap_t)std::lround(C.pw[4 * i + d] * SCALE);
-                    if (c > 0) g.add_edge((int)i, yy * w + xx, c, c);
-                }
+        if (fresh)
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    for (int d = 0; d < 4; d++) {
+                        int xx = x + DX[d], yy = y + DY[d];
+                        if (xx < 0 || xx >= w || yy >= h) continue;
+                        size_t i = (size_t)y * w + x;
+                        MaxFlow::cap_t c = (MaxFlow::cap_t)std::lround(C.pw[4 * i + d] * SCALE);
+                        if (c > 0) g.add_edge((int)i, yy * w + xx, c, c);
+                    }
         g.run();
         for (int i = 0; i < n; i++) lab1[i] = (uint8_t)g.is_source(i);
         if (it + 1 == P.iters) break;   /* the features below use the models of the final cut */
@@ -1352,6 +1374,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     Seg best;
     bool found = false;
     int used_fb = 0;
+    Cut cut;
     if (cbest >= 0) {
         bool join[8] = {false};
         join[cbest] = true;
@@ -1368,7 +1391,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
             sw[i] = j ? C.cw[i] : 0.0f;
             sl[i] = j ? C.cl[i] : 0;
         }
-        found = segment(C, hard, sw, sl, best);
+        found = segment(C, hard, sw, sl, best, cut);
     }
     /* ---- fallback: the box sits on background (sky beside a flying bird, the box next to the subject):
      * seed from the most salient blob near the box, salient = badly explained by the ring background ---- */
@@ -1426,7 +1449,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                 for (int i = 0; i < n; i++) { t += C.cw[i]; if (g.keep[i]) a += C.cw[i]; }
                 return g.obj * std::min(1.0, t > 0 ? P.sd_fbcov * a / t : 0.0);
             };
-            bool ok = segment(C, hard, sw, sl, S);
+            bool ok = segment(C, hard, sw, sl, S, cut);
 #ifdef SHARP_SUBJ_TUNE
             if (std::getenv("SHARP_SUBJ_V"))
                 std::fprintf(stderr, "fallback obj %.3f score %.3f vs first obj %.3f score %.3f\n", ok ? S.obj : -1.f,
