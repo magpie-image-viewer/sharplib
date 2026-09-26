@@ -39,7 +39,8 @@ extern "C" {
 #define SHARP_E_SMALL    -3   /* the box is too small to measure (< 32 px a side) */
 #define SHARP_E_JPEG     -4   /* JPEG decode failed (or the library was built without turbojpeg) */
 #define SHARP_E_IO       -5   /* file could not be read */
-#define SHARP_E_FORMAT   -6   /* not a CR3 with an embedded JPEG */
+#define SHARP_E_FORMAT   -6   /* not a CR3 with an embedded JPEG (unknown or damaged layout) */
+#define SHARP_E_HEVC     -7   /* an HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG */
 
 /* Band of the final decision (sharp_features.band). */
 #define SHARP_BAND_NODATA    0

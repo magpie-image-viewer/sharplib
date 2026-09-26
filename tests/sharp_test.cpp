@@ -94,6 +94,47 @@ static const float RB_CON = 0.006f;
 static bool same(float a, float b) { return (std::isnan(a) && std::isnan(b)) || a == b; }
 static bool close(float a, float b, float tol) { return (std::isnan(a) && std::isnan(b)) || std::fabs(a - b) <= tol * std::max(1.0f, std::fabs(b)); }
 
+/* --- synthetic CR3 containers (ISO-BMFF boxes) for the CR3 front end ---------------------- */
+static void put32(std::vector<uint8_t> &v, uint32_t x) { for (int i = 3; i >= 0; i--) v.push_back((uint8_t)(x >> (8 * i))); }
+static std::vector<uint8_t> bx(const char *type, const std::vector<uint8_t> &payload)
+{
+    std::vector<uint8_t> v;
+    put32(v, (uint32_t)(8 + payload.size()));
+    v.insert(v.end(), type, type + 4);
+    v.insert(v.end(), payload.begin(), payload.end());
+    return v;
+}
+static std::vector<uint8_t> cat(std::initializer_list<std::vector<uint8_t>> parts)
+{
+    std::vector<uint8_t> v;
+    for (auto &p : parts) v.insert(v.end(), p.begin(), p.end());
+    return v;
+}
+/* ftyp crx, moov/trak/mdia/minf/stbl with a CRAW sample entry holding `codec` ("JPEG" or "hvcC"), stsz and
+ * stco pointing at `sample` in mdat; with_stbl = false leaves out stbl */
+static std::vector<uint8_t> cr3_file(const char *codec, const std::vector<uint8_t> &sample, bool with_stbl = true)
+{
+    std::vector<uint8_t> entry(78, 0);
+    auto stsd = bx("stsd", cat({{0, 0, 0, 0, 0, 0, 0, 1}, bx("CRAW", cat({entry, bx(codec, {0, 0, 0, 0})}))}));
+    std::vector<uint8_t> stsz_p; put32(stsz_p, 0); put32(stsz_p, (uint32_t)sample.size()); put32(stsz_p, 1);
+    auto ftyp = bx("ftyp", {'c', 'r', 'x', ' ', 0, 0, 0, 1});
+    auto build = [&](uint32_t off) {
+        std::vector<uint8_t> stco_p; put32(stco_p, 0); put32(stco_p, 1); put32(stco_p, off);
+        auto stbl = bx("stbl", cat({stsd, bx("stsz", stsz_p), bx("stco", stco_p)}));
+        auto minf = bx("minf", with_stbl ? stbl : std::vector<uint8_t>{});
+        return cat({ftyp, bx("moov", bx("trak", bx("mdia", minf)))});
+    };
+    uint32_t off = (uint32_t)(build(0).size() + 8);
+    return cat({build(off), bx("mdat", sample)});
+}
+static bool write_file(const char *path, const std::vector<uint8_t> &v)
+{
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return false;
+    bool ok = fwrite(v.data(), 1, v.size(), fp) == v.size();
+    return fclose(fp) == 0 && ok;
+}
+
 int main()
 {
     printf("sharp %d, best isa %s\n", sharp_version(), sharp_isa_name(sharp_get_isa()));
@@ -267,6 +308,35 @@ int main()
         std::vector<uint8_t> flat((size_t)W * H, 128);
         int rc = sharp_measure_u8(flat.data(), W, H, W, box, 800, &f);
         CHECK(rc == 0 && f.tiles == 0, "flat image tiles %d", f.tiles);
+    }
+    /* --- CR3 front end: clean error codes on layouts other than a CRAW/JPEG first track --- */
+    {
+        const char *path = "sharp_test_synthetic.cr3";
+        std::vector<uint8_t> jpg = {0xff, 0xd8, 0xff, 0xd9, 1, 2, 3, 4};
+        uint64_t off = 0, sz = 0;
+        void *buf = nullptr;
+        CHECK(write_file(path, cr3_file("JPEG", jpg)), "write %s", path);
+        int rc = sharp_cr3_jpeg(path, &off, &sz, &buf);
+        CHECK(rc == SHARP_OK && sz == jpg.size() && buf && !memcmp(buf, jpg.data(), jpg.size()), "cr3 jpeg rc %d", rc);
+        sharp_free(buf);
+        buf = nullptr;
+        CHECK(write_file(path, cr3_file("hvcC", jpg)), "write %s", path);
+        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_HEVC, "hdr pq locate rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, &buf)) == SHARP_E_HEVC && !buf, "hdr pq read rc %d", rc);
+        int b4[4] = {0, 0, 64, 64};
+        sharp_features f;
+        CHECK((rc = sharp_measure_cr3(path, b4, 0, &f)) == SHARP_E_HEVC || rc == SHARP_E_JPEG, "hdr pq measure rc %d", rc);
+        CHECK(write_file(path, cr3_file("JPEG", jpg, false)), "write %s", path);
+        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_FORMAT, "no stbl rc %d", rc);
+        std::vector<uint8_t> not_jpeg = {1, 2, 3, 4, 5, 6};
+        CHECK(write_file(path, cr3_file("JPEG", not_jpeg)), "write %s", path);
+        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, &buf)) == SHARP_E_FORMAT && !buf, "not a jpeg rc %d", rc);
+        /* a damaged top-level box: 64-bit size of 2^60 must end the walk, not allocate */
+        auto bad = cat({bx("ftyp", {'c', 'r', 'x', ' '}), {0, 0, 0, 1, 'u', 'u', 'i', 'd', 0x10, 0, 0, 0, 0, 0, 0, 0}});
+        CHECK(write_file(path, bad), "write %s", path);
+        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_FORMAT, "damaged box rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg("no/such/file.cr3", &off, &sz, nullptr)) == SHARP_E_IO, "missing file rc %d", rc);
+        remove(path);
     }
     printf(fails ? "%d FAILURES\n" : "all tests passed\n", fails);
     return fails ? 1 : 0;

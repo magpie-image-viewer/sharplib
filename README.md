@@ -128,7 +128,18 @@ void sharp_profile_ms(double ms[16], int reset);    /* per-stage timings of the 
 
 Return codes: `0` ok, `SHARP_E_ARG -1`, `SHARP_E_NOMEM -2`, `SHARP_E_SMALL -3` (box under 32 px a
 side after clipping), `SHARP_E_JPEG -4`, `SHARP_E_IO -5`, `SHARP_E_FORMAT -6` (not a CR3 with an
-embedded JPEG).
+embedded JPEG: unknown or damaged layout), `SHARP_E_HEVC -7` (an HDR PQ CR3).
+
+CR3 bodies: the front end reads the first track's sample (the full-size JPEG) of CR3s from every
+Canon body that writes one. It was checked on 66 JPEG-bearing CR3s from 28 bodies (EOS R-series,
+M-series, DSLRs from the 250D to the 1D X Mark III and four PowerShots; RAW and C-RAW, full frame and
+crop; the list is in the r52 repository's docs/CR3-COMPATIBILITY.md): the JPEG bytes
+equal `field/cr3.read_cr3` and `sharp_measure_cr3` equals `sharp_measure_jpeg` on those bytes and the
+turbojpeg path (`SHARP_JPEG=turbo`) bit for bit. In HDR PQ mode (seen on EOS R5 Mark II and R8
+samples) the first track, the preview and the thumbnail are HEVC and there is no JPEG: the CRAW
+sample entry is checked before any read and the functions return `SHARP_E_HEVC`. A box walk that
+runs past 64 MB before `mdat`, or a sample over 256 MB, returns `SHARP_E_FORMAT` instead of
+allocating.
 
 The region analysed is the box plus a 32 px margin, clipped to the image; boxes larger than
 1200 px a side are capped to a centred 1200 px square (same rule as `focus_abs`).
