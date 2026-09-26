@@ -27,7 +27,9 @@
 extern "C" {
 #endif
 
-#define SHARP_VERSION 2
+/* 3: sharp_features gained tx, tx_ok, tx_s, p_tex (appended). A caller that allocates sharp_features
+ * itself must check sharp_version() == SHARP_VERSION before measuring. */
+#define SHARP_VERSION 3
 
 #define SHARP_ISA_SCALAR 0
 #define SHARP_ISA_AVX2   1
@@ -93,6 +95,21 @@ typedef struct sharp_features {
                              es_n and es_c are the tile quantiles averaged over four grid offsets (0, 40, 80,
                              120 px on both axes), so they do not depend on where the tile grid falls */
     int   tiles_c;        /* tiles that qualified for es_c (the most at any grid offset) */
+    /* --- texture measure (hiso-tex): sharpness of fine texture without strong edges -------------
+     * Energy over the box of two band-passes, b2 = G1 - G2 of Y (~0.07-0.15 cycles/px) and b3 =
+     * G1 - G2 of the 2x2-binned image (half that frequency), each minus 1.1 x its expected grain.
+     * The grain per band is the smaller of the frame's own estimate (flattest blocks, x 1.25) and a
+     * prior by ISO and grey level (src/tex_prior.h, measured on NR-off defocused frames), scaled up by
+     * tx_s when the finest band (Y - G0.5) holds more energy than the grain predicts. Defocus removes
+     * the finer band first, so tx = texture(b2) / texture(b3) is high on sharp texture and near 0
+     * on defocused texture. Without an ISO (iso <= 0) only the frame's estimate is used. See README,
+     * "Texture measure". */
+    float tx;             /* max(T2, 0) / T3; NaN when tx_ok is 0 */
+    int   tx_ok;          /* 1 when the coarse band holds texture: T3 > 0 and T3 >= 0.25 x its grain */
+    float tx_s;           /* grain self-check factor, 1..2 */
+    float p_tex;          /* sigmoid(4 ln(tx / 0.22)); 0 when tx = 0; NaN when tx_ok is 0. When no edge
+                             tile qualified (band 'noedge') and tx_ok, p_sharp = p_tex and the band follows
+                             from it (set SHARP_TEX=0 to disable this fallback) */
 } sharp_features;
 
 /* Logistic decision model, p = sigmoid(b0 + b_es * ES + b_es2 * ES2 + b_hf * HF + b_hp * HP
@@ -178,9 +195,11 @@ SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int
  * pixel (x0 + i, y0 + j). Continuous positions (the outline points) use pixel-edge coordinates, in which
  * pixel i covers [i, i + 1).
  *
- * The debug API is additive: the sharp_features layout and SHARP_VERSION are unchanged. A caller detects it
- * with sharp_debug_version() (absent in libraries built before it). */
-#define SHARP_DEBUG_VERSION 1
+ * The debug API is additive: a caller detects it with sharp_debug_version() (absent in libraries built
+ * before it) and must check it equals SHARP_DEBUG_VERSION, since sharp_debug embeds sharp_features.
+ * Version 2 (SHARP_VERSION 3): sharp_features with the texture fields; grain_measured, grain_limit,
+ * tex_energy, tex_grain, tex_fallback added; z / terms NaN when p_sharp comes from the texture fallback. */
+#define SHARP_DEBUG_VERSION 2
 
 /* one steepness tile at one grid offset (es_c / es_n tile values; NaN when the tile did not qualify:
  * fewer than 400 gated candidates, or fewer than 40 in the top 10 %) */
@@ -212,6 +231,9 @@ typedef struct sharp_debug {
     float noise_ref, noise_sigma;   /* = the features */
     float grain_energy[5];   /* grain energy per operator at relative noise variance 1: high pass Y - G1, band pass
                                 G0.5 - G1, gradient of Y, gradient of G2, gradient of G0.5 (NaN = not measured) */
+    float grain_measured[5]; /* the same energies as measured (median over the flattest blocks), before the grain cap */
+    float grain_limit[5];    /* the grain cap per operator: grain_cap x the R5 II's NR-off grain at iso (src/grain.cpp);
+                                NaN = no cap (unknown iso, cap off, the G2 gradient). grain_energy = min(measured, limit) */
     int   block;             /* noise block size (16 px); block (i, j) covers crop pixels [16 i, 16 i + 16) x [16 j, ...) */
     int   blocks_x, blocks_y;
     float *block_sigma;      /* blocks_x * blocks_y: high-pass (Y - G1) residual sigma of each block */
@@ -237,10 +259,17 @@ typedef struct sharp_debug {
     int   n_points;
     sharp_debug_point *points;
     float ob_amin, ob_rstep; /* amplitude floor used (max(50, 8 noise_sigma)) and ratio ceiling */
+    /* texture measure (features tx, tx_ok, tx_s, p_tex) */
+    float tex_energy[3];     /* box mean energy of b2 = G1 - G2, b3 = G1 - G2 of the half-res image, b0 = Y - G0.5 */
+    float tex_grain[3];      /* grain energy expected in each band over the box, before the tx_s scaling (the smaller of
+                                the frame's estimate x 1.25 and the ISO prior, per grey level); NaN when the box was not
+                                measured, infinite when there is neither a frame estimate nor an ISO */
+    int   tex_fallback;      /* 1: p_sharp is p_tex (no edge tile qualified, the box holds texture) */
     /* decision: z = t_b0 + t_es + t_es2 + t_hf + t_hp + t_ob + t_iso (float, in sharp_classify's order), p = 1/(1+e^-z) */
     sharp_model model;       /* the model that rated the region */
     float iso;
-    float z;                 /* logit (NaN when the band is nodata or noedge) */
+    float z;                 /* logit (NaN when the band is nodata or noedge, and when p_sharp = p_tex: the
+                                texture fallback of a box without edge tiles) */
     float t_b0, t_es, t_es2, t_hf, t_hp, t_ob, t_iso;   /* terms (0 when the model does not use them) */
     int   ob_imputed;        /* 1: t_ob is the model's ob_missing (ob_q25 not measured) */
     float es, es2, hf, hp;   /* the feature values the terms use (depend on model.kind) */

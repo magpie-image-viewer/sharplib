@@ -592,6 +592,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
     float Nop[NOP_COUNT];
     for (int i = 0; i < NOP_COUNT; i++) Nop[i] = NAN;
     auto nlf2_at = [&](float grey) { return P.nlf2[clampi((int)(grey + 0.5f), 0, 255)]; };
+    TexRaw &tex = ws.tex;              /* texture measure sums; finished (ISO, prior) in sharp.cpp */
+    tex.valid = false; tex.k2 = tex.k3 = tex.k0 = NAN; tex.nhist = 0; tex.E2 = tex.E3 = tex.E0 = 0.0;
 
     /* --- half-res image, local ranges, blurs, noise ----------------------------------------- */
     bin2(Y, W, w, h, Yb);
@@ -611,6 +613,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         gblur3(gs, W, H, gk, gd, ring, pad3);
     }
     sw_.mark(8);
+    std::vector<int> tx_blocks;      /* the flat blocks (index by * nb_x + bx) and their nlf2, for b3's grain */
+    std::vector<float> tx_s2;
+    const int tx_nbx = W / 16;
     {
         int nb_y = H / 16, nb_x = W / 16;
         GrainBlocks &gb = ws.grain;
@@ -650,7 +655,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             dc->range_thr = thr;
 #endif
             const bool all = grain_all_blocks();
-            std::vector<float> sel;
+            std::vector<float> sel, ev_t2, ev_t0;
             for (size_t i = 0; i < nbk; i++) {
                 const bool flat = gb.range[i] <= thr;
                 if (flat) sel.push_back(hb[i]);
@@ -664,6 +669,15 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                 double d1 = 0.0, d2 = 0.0;
                 strip_diff_stats(B2 + bx * 16, B1 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
                 gb.e[NOP_DOG][i] = (float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2);
+                if (flat) {   /* texture measure: grain of b2 = G1 - G2 and b0 = Y - G0.5 in the flat blocks */
+                    tx_blocks.push_back((int)i); tx_s2.push_back((float)s2);
+                    d1 = d2 = 0.0;
+                    strip_diff_stats(B1 + bx * 16, B3 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
+                    ev_t2.push_back((float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2));
+                    d1 = d2 = 0.0;
+                    strip_diff_stats(Y + bx * 16, B2 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
+                    ev_t0.push_back((float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2));
+                }
                 /* gradient energy (central differences, factor 0.5), interior blocks only */
                 const int xs = bx * 16, ya = std::max(by * 16, 1), yb = std::min(by * 16 + 16, H - 1);
                 if (xs < 1 || xs + 17 > W || yb - ya < 8) continue;
@@ -680,6 +694,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                 }
             }
             grain_estimate(gb, thr, iso, P, W, H, box, Nop);
+            if (!ev_t2.empty()) { tex.k2 = std::max(quantile_sorted(ev_t2, 0.5), 0.0f); tex.k0 = std::max(quantile_sorted(ev_t0, 0.5), 0.0f); }
             if (!sel.empty()) {
                 float med = quantile_sorted(sel, 0.5);
                 float s = med / 0.62f;
@@ -721,6 +736,40 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
 
     /* --- coarse scale on the half grid: G_2(Yb) ~ G_4(Y); gradient in full-res units ------ */
     gblur(Yb, HB, HT, pad, w, h, P.gc_half);           /* HB = coarse image */
+    {   /* texture measure, coarse band b3 = G1(Yb) - G2(Yb) (half res): box energy, flat-block grain,
+         * and the histogram of Yb over the box (for the grain at the box's grey levels) */
+        float *G1h = ws.buf(31, nh);
+        gblur(Yb, G1h, HT, pad, w, h, P.gh1_half);
+        const int hx0 = std::max(0, x0 / 2), hx1 = std::min(w, x1 / 2), hy0 = std::max(0, y0 / 2), hy1 = std::min(h, y1 / 2);
+        double e3 = 0.0;
+        for (int yy = hy0; yy < hy1; yy++) {
+            const float *a = G1h + (size_t)yy * w, *b = HB + (size_t)yy * w;
+            VF acc = VF::zero();
+            int xx = hx0;
+            for (; xx + N <= hx1; xx += N) { VF d = VF::load(a + xx) - VF::load(b + xx); acc = acc + d * d; }
+            if (xx < hx1) { VF d = VF::loadn(a + xx, hx1 - xx) - VF::loadn(b + xx, hx1 - xx); acc = acc + d * d; }
+            e3 += hsum(acc);
+        }
+        memset(tex.hist, 0, sizeof tex.hist);
+        for (int yy = hy0; yy < hy1; yy++) {
+            const float *yb = Yb + (size_t)yy * w;
+            for (int xx = hx0; xx < hx1; xx++) tex.hist[clampi((int)(yb[xx] + 0.5f), 0, 255)]++;
+        }
+        tex.nhist = (uint32_t)(std::max(hx1 - hx0, 0) * std::max(hy1 - hy0, 0));
+        tex.E3 = tex.nhist ? e3 / tex.nhist : 0.0;
+        std::vector<float> ev3;
+        ev3.reserve(tx_blocks.size());
+        for (size_t j = 0; j < tx_blocks.size(); j++) {
+            const int by = tx_blocks[j] / tx_nbx, bx = tx_blocks[j] % tx_nbx;
+            double d1 = 0.0, d2 = 0.0;
+            for (int yy = by * 8; yy < by * 8 + 8; yy++) {
+                const float *a = G1h + (size_t)yy * w + bx * 8, *b = HB + (size_t)yy * w + bx * 8;
+                for (int xx = 0; xx < 8; xx++) { const float d = a[xx] - b[xx]; d1 += d; d2 += (double)d * d; }
+            }
+            ev3.push_back((float)((d2 / 64.0 - (d1 / 64.0) * (d1 / 64.0)) / tx_s2[j]));
+        }
+        if (!ev3.empty()) tex.k3 = std::max(quantile_sorted(ev3, 0.5), 0.0f);
+    }
     grads(HB, w, h, 0.25f, HCX, HCY);                  /* d/dx_full = 0.5 d/dx_half, central diff 0.5 */
     hypot_map(HCX, HCY, nh, HP);                       /* HP = coarse |grad| */
     products(HCX, HCY, nh, HCO, HB, HC);
@@ -1164,28 +1213,36 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
 
     /* --- hf band (G0.5 - G1) and high pass (Y - G1) energy over the box ------------------ */
     {
-        double e_dog = 0.0, e_hp = 0.0;
+        double e_dog = 0.0, e_hp = 0.0, e_t2 = 0.0, e_t0 = 0.0;
         for (int yy = y0; yy < y1; yy++) {
-            const float *b1 = B1 + (size_t)yy * W, *b2 = B2 + (size_t)yy * W, *yr = Y + (size_t)yy * W;
-            VF acc1 = VF::zero(), acc2 = VF::zero();
+            const float *b1 = B1 + (size_t)yy * W, *b2 = B2 + (size_t)yy * W, *b3 = B3 + (size_t)yy * W, *yr = Y + (size_t)yy * W;
+            VF acc1 = VF::zero(), acc2 = VF::zero(), acc3 = VF::zero(), acc4 = VF::zero();
             int xx = x0;
             for (; xx + N <= x1; xx += N) {
-                VF v1 = VF::load(b1 + xx), v2 = VF::load(b2 + xx), vy = VF::load(yr + xx);
-                VF d = v2 - v1, hp = vy - v1;
+                VF v1 = VF::load(b1 + xx), v2 = VF::load(b2 + xx), v3 = VF::load(b3 + xx), vy = VF::load(yr + xx);
+                VF d = v2 - v1, hp = vy - v1, t2 = v1 - v3, t0 = vy - v2;
                 acc1 = acc1 + d * d;
                 acc2 = acc2 + hp * hp;
+                acc3 = acc3 + t2 * t2;
+                acc4 = acc4 + t0 * t0;
             }
             if (xx < x1) {
                 int m = x1 - xx;
-                VF v1 = VF::loadn(b1 + xx, m), v2 = VF::loadn(b2 + xx, m), vy = VF::loadn(yr + xx, m);
-                VF d = v2 - v1, hp = vy - v1;
+                VF v1 = VF::loadn(b1 + xx, m), v2 = VF::loadn(b2 + xx, m), v3 = VF::loadn(b3 + xx, m), vy = VF::loadn(yr + xx, m);
+                VF d = v2 - v1, hp = vy - v1, t2 = v1 - v3, t0 = vy - v2;
                 acc1 = acc1 + d * d;
                 acc2 = acc2 + hp * hp;
+                acc3 = acc3 + t2 * t2;
+                acc4 = acc4 + t0 * t0;
             }
             e_dog += hsum(acc1);
             e_hp += hsum(acc2);
+            e_t2 += hsum(acc3);
+            e_t0 += hsum(acc4);
         }
         double px = (double)bw * bh;
+        tex.E2 = e_t2 / px; tex.E0 = e_t0 / px;
+        tex.valid = tex.nhist > 0;
         f.band_energy = (float)(e_dog / px);
         f.hp_energy = (float)(e_hp / px);
         if (std::isfinite(sn) && sn > 0) {

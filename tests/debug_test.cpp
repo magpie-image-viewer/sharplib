@@ -115,6 +115,16 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
         }
         CHECK(d.blocks_x == d.w / 16 && d.blocks_y == d.h / 16 && d.grain_w == d.w / 2 && d.grain_h == d.h / 2, "%s: block grid", what);
         if (std::isfinite(f.noise_ref)) CHECK(same(std::sqrt(d.grain_energy[0]), f.noise_ref), "%s: noise_ref vs grain energy", what);
+        /* grain cap: the energy used is the measured one, limited by the cap where one applies */
+        for (int k = 0; k < 5; k++) {
+            const float e = std::isfinite(d.grain_limit[k]) && std::isfinite(d.grain_measured[k])
+                                ? std::min(d.grain_measured[k], d.grain_limit[k]) : d.grain_measured[k];
+            CHECK(same(e, d.grain_energy[k]), "%s: grain energy %d: %g vs min(%g, %g)", what, k, d.grain_energy[k],
+                  d.grain_measured[k], d.grain_limit[k]);
+        }
+        CHECK(std::isnan(d.grain_limit[3]), "%s: the G2 gradient is capped", what);
+        if (verbose && d.iso > 0.0f)
+            printf("    %-40s grain HP %.4g measured %.4g limit %.4g\n", what, d.grain_energy[0], d.grain_measured[0], d.grain_limit[0]);
     }
     /* steepness: per-offset medians of the tiles, their mean, the tile counts, the selected pixels */
     {
@@ -166,8 +176,20 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
         if (std::isfinite(f.ob_q25))
             CHECK(same(weighted_quantile(sw, 0.25), f.ob_q25) && same(weighted_quantile(sw, 0.5), f.ob_med), "%s: ob quantiles", what);
     }
+    /* texture: tx from the band energies and grains (float copies of double values: close, not bit-equal) */
+    if (f.tx_ok) {
+        const double m = 1.1 * f.tx_s;
+        const double T2 = d.tex_energy[0] - m * d.tex_grain[0], T3 = d.tex_energy[1] - m * d.tex_grain[1];
+        const double tx = std::max(T2, 0.0) / T3;
+        CHECK(T3 > 0.0 && std::fabs(tx - f.tx) <= 1e-3 * std::max(1.0, std::fabs(tx)), "%s: tx %g vs energies %g", what, f.tx, tx);
+    } else
+        CHECK(std::isnan(f.tx), "%s: tx without tx_ok", what);
     /* decision */
-    if (std::isfinite(f.p_sharp)) {
+    const int tiles_m = d.model.kind == SHARP_MODEL_CONTRAST ? f.tiles_c : d.model.kind == SHARP_MODEL_NOISE_ROBUST ? f.tiles_n : f.tiles;
+    CHECK(d.tex_fallback == (std::isfinite(f.p_sharp) && tiles_m == 0 ? 1 : 0), "%s: tex_fallback %d", what, d.tex_fallback);
+    if (d.tex_fallback) {
+        CHECK(f.p_sharp == f.p_tex && f.tx_ok && std::isnan(d.z), "%s: texture fallback p %g p_tex %g z %g", what, f.p_sharp, f.p_tex, d.z);
+    } else if (std::isfinite(f.p_sharp)) {
         const float p = 1.0f / (1.0f + std::exp(-d.z));
         CHECK(p == f.p_sharp, "%s: p %.9g vs 1/(1+exp(-z)) %.9g", what, f.p_sharp, p);
         float z = d.t_b0 + d.t_es;
@@ -239,6 +261,7 @@ int main()
         {"landscape clean", 700, 520, {60, 40, 640, 480}, 0.0f, 800.0f},
         {"landscape noisy", 700, 520, {60, 40, 640, 480}, 3.0f, 3200.0f},
         {"landscape grainy", 700, 520, {60, 40, 640, 480}, 12.0f, 12800.0f},
+        {"grainy at ISO 400 (grain cap)", 700, 520, {60, 40, 640, 480}, 12.0f, 400.0f},
         {"portrait", 460, 760, {31, 57, 433, 701}, 4.0f, 6400.0f},
         {"odd box at the edge", 640, 480, {-37, 101, 333, 480}, 2.0f, 1600.0f},
         {"small box", 400, 300, {150, 100, 233, 181}, 2.0f, 400.0f},
@@ -252,6 +275,28 @@ int main()
         for (const Case &c : cases) {
             auto img = scene(c.W, c.H, c.noise, 777u + (uint32_t)c.W);
             compare(c.name, img.data(), c.W, c.H, c.box, c.iso);
+        }
+        {   /* fine texture without strong edges (band-limited noise, flat squares for the grain estimate):
+             * no edge tile, the texture fallback sets p_sharp */
+            const int W = 520, H = 440;
+            std::vector<float> nz((size_t)W * H), tz(nz.size());
+            rng = 4242u;
+            for (auto &v : nz) v = gauss();
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    float s = 0; for (int i = -2; i <= 2; i++) s += nz[(size_t)y * W + std::min(std::max(x + i, 0), W - 1)];
+                    tz[(size_t)y * W + x] = s / 5;
+                }
+            std::vector<uint8_t> tex((size_t)W * H);
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    float s = 0; for (int i = -2; i <= 2; i++) s += tz[(size_t)std::min(std::max(y + i, 0), H - 1) * W + x];
+                    const bool flat = (x % 96) < 32 && (y % 96) < 32;
+                    tex[(size_t)y * W + x] = (uint8_t)std::min(255.0f, std::max(0.0f, 120.0f + (flat ? 0.0f : 12.0f * s / 5) + 0.5f));
+                }
+            int box[4] = {40, 40, 480, 400};
+            compare("texture, no edges", tex.data(), W, H, box, 1600.0f);
+            compare("texture, no edges, no iso", tex.data(), W, H, box, 0.0f);
         }
         {   /* flat image: noedge, no tiles, no points */
             std::vector<uint8_t> flat((size_t)500 * 400, 128);

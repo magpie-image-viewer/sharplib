@@ -71,6 +71,14 @@ struct Params {
     float grain_cap = 4.0f;
     int grain_cap_ops = 0x17;
     float hf_n_floor = 0.05f;        /* floor of the noise-subtracted band energies (hf_n, hp_n), grey levels^2 */
+    /* texture measure tx (README, "Texture measure"); constants chosen on the real2 F/O series and the
+     * synthetic ladder, not on the ratings */
+    GKernel gh1_half;                /* half res sigma 1 (b3 = G1(Yb) - G2(Yb), ~ G2 - G4 of Y) */
+    float tx_m = 0.10f;              /* margin on the grain energy (grain-level error) */
+    float tx_v = 0.25f;              /* validity: coarse texture energy >= tx_v x its grain energy */
+    float tx_c = 1.25f;              /* the frame's own grain estimate reads pure grain 10-25 % low (block selection) */
+    float tx_smax = 2.0f;            /* grain self-check: grain scaled by clamp(E_b0 / G_b0, 1, tx_smax) */
+    float tx_t0 = 0.22f, tx_slope = 4.0f;   /* p_tex = sigmoid(tx_slope ln(tx / tx_t0)) */
     Params()
     {
         static const float nlf_sigma[16] = {0.567f, 0.681f, 0.846f, 0.975f, 1.051f, 1.048f, 0.992f, 0.918f,
@@ -87,6 +95,7 @@ struct Params {
         gs_half.init(0.75);
         g05.init(0.5); g1.init(1.0); g2.init(2.0);
         gt_half.init(0.75); gc_half.init(2.0); gct_half.init(1.5);
+        gh1_half.init(1.0);
         /* ||a (x) a - b (x) b||^2 = (a.a)^2 + (b.b)^2 - 2 (a.b)^2 */
         double a2 = g05.energy(), b2 = g1.energy(), ab = g05.dot(g1);
         dog_norm = a2 * a2 + b2 * b2 - 2.0 * ab * ab;
@@ -108,9 +117,21 @@ struct GrainBlocks {
     float measured[NOP_COUNT], limit[NOP_COUNT];   /* grain_estimate: medians before the cap; the cap (NaN: none) */
 };
 
+/* ISO-free intermediate values of the texture measure, filled by the kernel and finished (with the
+ * ISO's grain prior) by texture_finish() in sharp.cpp, so the ISO-dependent part is the same scalar
+ * code on every path */
+struct TexRaw {
+    bool valid = false;
+    double E2 = 0, E3 = 0, E0 = 0;   /* box mean energies of b2 (G1 - G2), b3 (half res G1 - G2 of Yb), b0 (Y - G0.5) */
+    float k2 = NAN, k3 = NAN, k0 = NAN;   /* the frame's grain estimate of each band, NLF-normalised (flat blocks) */
+    uint32_t hist[256];              /* rounded Yb (half res) over the box */
+    uint32_t nhist = 0;
+};
+
 /* per-thread scratch buffers, grown on demand */
 struct Workspace {
     GrainBlocks grain;
+    TexRaw tex;
     std::vector<std::vector<float>> bufs;
     std::vector<std::vector<uint64_t>> raw;
     float *buf(int i, size_t n)

@@ -25,8 +25,10 @@ _FIELDS = [
     ('noise_ref', ctypes.c_float), ('es_n50', ctypes.c_float), ('es_n75', ctypes.c_float), ('tiles_n', ctypes.c_int),
     ('hf_n', ctypes.c_float), ('hp_n', ctypes.c_float),
     ('es_c50', ctypes.c_float), ('es_c75', ctypes.c_float), ('tiles_c', ctypes.c_int),
+    ('tx', ctypes.c_float), ('tx_ok', ctypes.c_int), ('tx_s', ctypes.c_float), ('p_tex', ctypes.c_float),
 ]
 MODEL_LEGACY, MODEL_NOISE_ROBUST, MODEL_CONTRAST = 0, 1, 2
+DEBUG_VERSION = 2   # SHARP_DEBUG_VERSION the Debug structure below matches
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
 ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
 ERRORS = {0: 'ok', -1: 'bad argument', -2: 'out of memory', -3: 'box too small', -4: 'jpeg decode failed',
@@ -78,6 +80,7 @@ class Debug(ctypes.Structure):
         ('x0', ctypes.c_int), ('y0', ctypes.c_int), ('w', ctypes.c_int), ('h', ctypes.c_int), ('box', ctypes.c_int * 4),
         ('crop', _P(ctypes.c_float)),
         ('noise_ref', ctypes.c_float), ('noise_sigma', ctypes.c_float), ('grain_energy', ctypes.c_float * 5),
+        ('grain_measured', ctypes.c_float * 5), ('grain_limit', ctypes.c_float * 5),
         ('block', ctypes.c_int), ('blocks_x', ctypes.c_int), ('blocks_y', ctypes.c_int),
         ('block_sigma', _P(ctypes.c_float)), ('block_range', _P(ctypes.c_float)), ('block_grey', _P(ctypes.c_float)),
         ('block_used', _P(ctypes.c_uint8)), ('block_range_thr', ctypes.c_float),
@@ -87,6 +90,7 @@ class Debug(ctypes.Structure):
         ('tiles_c_off', ctypes.c_int * 8), ('tiles_n_off', ctypes.c_int * 8),
         ('n_tiles', ctypes.c_int), ('tiles', _P(DebugTile)), ('edge_c', _P(ctypes.c_uint8)), ('edge_n', _P(ctypes.c_uint8)),
         ('n_points', ctypes.c_int), ('points', _P(DebugPoint)), ('ob_amin', ctypes.c_float), ('ob_rstep', ctypes.c_float),
+        ('tex_energy', ctypes.c_float * 3), ('tex_grain', ctypes.c_float * 3), ('tex_fallback', ctypes.c_int),
         ('model', Model), ('iso', ctypes.c_float), ('z', ctypes.c_float),
         ('t_b0', ctypes.c_float), ('t_es', ctypes.c_float), ('t_es2', ctypes.c_float), ('t_hf', ctypes.c_float),
         ('t_hp', ctypes.c_float), ('t_ob', ctypes.c_float), ('t_iso', ctypes.c_float),
@@ -125,8 +129,8 @@ def load():
     for p in _candidates():
         try:
             lib = ctypes.CDLL(p)
-            if lib.sharp_version() != 2:
-                raise OSError('%s is libsharp version %d, this binding needs 2' % (p, lib.sharp_version()))
+            if lib.sharp_version() != 3:
+                raise OSError('%s is libsharp version %d, this binding needs 3' % (p, lib.sharp_version()))
             break
         except (OSError, AttributeError) as e:
             err = e
@@ -284,11 +288,14 @@ def _debug_dict(d):
     out = {k: getattr(d, k) for k in ('version', 'isa', 'x0', 'y0', 'w', 'h', 'noise_ref', 'noise_sigma', 'block',
                                       'blocks_x', 'blocks_y', 'block_range_thr', 'grain_w', 'grain_h', 'tile', 'cell',
                                       'n_off', 'ob_amin', 'ob_rstep', 'iso', 'z', 't_b0', 't_es', 't_es2', 't_hf',
-                                      't_hp', 't_ob', 't_iso', 'ob_imputed', 'es', 'es2', 'hf', 'hp')}
+                                      't_hp', 't_ob', 't_iso', 'ob_imputed', 'es', 'es2', 'hf', 'hp',
+                                      'tex_fallback')}
     n = d.n_off
     out['isa_name'] = [k for k, v in ISAS.items() if v == d.isa][0] if d.isa in ISAS.values() else '?'
     out['box'] = tuple(d.box)
     out['grain_energy'] = list(d.grain_energy)
+    out['grain_measured'], out['grain_limit'] = list(d.grain_measured), list(d.grain_limit)
+    out['tex_energy'], out['tex_grain'] = list(d.tex_energy), list(d.tex_grain)
     out['offsets'] = list(d.offsets[:n])
     out['es_c50_off'], out['es_n50_off'] = list(d.es_c50_off[:n]), list(d.es_n50_off[:n])
     out['tiles_c_off'], out['tiles_n_off'] = list(d.tiles_c_off[:n]), list(d.tiles_n_off[:n])
@@ -318,6 +325,8 @@ def _measure_debug(fn, ptr, width, height, stride, box, iso):
     lib = load()
     if not hasattr(lib, 'sharp_debug_version'):
         raise SharpError('this libsharp has no debug API (sharp_debug_version missing)')
+    if lib.sharp_debug_version() != DEBUG_VERSION:
+        raise SharpError('libsharp debug API version %d, this binding needs %d' % (lib.sharp_debug_version(), DEBUG_VERSION))
     f, d = Features(), Debug()
     rc = fn(ptr, width, height, stride, _box(box), float(iso), ctypes.byref(f), ctypes.byref(d))
     try:
