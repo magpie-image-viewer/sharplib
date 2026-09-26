@@ -4,7 +4,7 @@
  *     levels, landscape and portrait, boxes clipped at the image edge and capped at 1200 px) and, when
  *     SHARP_TEST_MANIFEST names a manifest CSV (path, af_box columns, as sharp_cli reads) and the test is
  *     built with turbojpeg, on real frames from it;
- *   - the debug buffers explain the features: es_c50 / es_n50 are the means of the per-offset medians, the
+ *   - the debug buffers explain the features: es_c50 / es_n50 are the means of the per-grid medians, the
  *     medians are those of the listed tiles, the selected-pixel counts in the edge maps equal the top-10 %
  *     counts of the qualifying tiles, noise_sigma is the median sigma of the used blocks / 0.62, ob_n /
  *     ob_cand / ob_q25 / ob_med come from the listed points, and p = 1 / (1 + exp(-z));
@@ -126,12 +126,14 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
         if (verbose && d.iso > 0.0f)
             printf("    %-40s grain HP %.4g measured %.4g limit %.4g\n", what, d.grain_energy[0], d.grain_measured[0], d.grain_limit[0]);
     }
-    /* steepness: per-offset medians of the tiles, their mean, the tile counts, the selected pixels */
+    /* steepness: per-grid medians of the tiles, their mean, the tile counts, the selected pixels; the version-1
+     * per-offset fields repeat the diagonal grids 0 .. n_off - 1 */
     {
         double sc = 0.0, sn = 0.0;
         int kc = 0, kn = 0, tc_max = 0, tn_max = 0;
         long need_c = 0, need_n = 0;
-        for (int o = 0; o < d.n_off && o < 8; o++) {
+        CHECK(d.n_grid >= d.n_off && d.n_grid <= SHARP_DEBUG_MAX_GRIDS, "%s: n_grid %d n_off %d", what, d.n_grid, d.n_off);
+        for (int o = 0; o < d.n_grid && o < SHARP_DEBUG_MAX_GRIDS; o++) {
             std::vector<float> vc, vn;
             for (int i = 0; i < d.n_tiles; i++) {
                 const sharp_debug_tile &t = d.tiles[i];
@@ -141,13 +143,17 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
                 if (std::isfinite(t.es_c)) { vc.push_back(t.es_c); const long c = t.cand_c; need_c += c - (long)(0.9 * (double)(c - 1)); }
                 if (std::isfinite(t.es_n)) { vn.push_back(t.es_n); const long c = t.cand_n; need_n += c - (long)(0.9 * (double)(c - 1)); }
             }
-            CHECK((int)vc.size() == d.tiles_c_off[o] && (int)vn.size() == d.tiles_n_off[o], "%s: offset %d tile counts", what, o);
-            CHECK(same(quantile_sorted(vc, 0.5), d.es_c50_off[o]) && same(quantile_sorted(vn, 0.5), d.es_n50_off[o]),
-                  "%s: offset %d medians %g/%g vs %g/%g", what, o, quantile_sorted(vc, 0.5), quantile_sorted(vn, 0.5), d.es_c50_off[o], d.es_n50_off[o]);
-            if (!vc.empty()) { sc += d.es_c50_off[o]; kc++; }
-            if (!vn.empty()) { sn += d.es_n50_off[o]; kn++; }
-            tc_max = std::max(tc_max, d.tiles_c_off[o]);
-            tn_max = std::max(tn_max, d.tiles_n_off[o]);
+            CHECK((int)vc.size() == d.grid_tiles_c[o] && (int)vn.size() == d.grid_tiles_n[o], "%s: grid %d tile counts", what, o);
+            CHECK(same(quantile_sorted(vc, 0.5), d.grid_es_c50[o]) && same(quantile_sorted(vn, 0.5), d.grid_es_n50[o]),
+                  "%s: grid %d medians %g/%g vs %g/%g", what, o, quantile_sorted(vc, 0.5), quantile_sorted(vn, 0.5), d.grid_es_c50[o], d.grid_es_n50[o]);
+            if (o < d.n_off)
+                CHECK(d.grid_x[o] == d.offsets[o] && d.grid_y[o] == d.offsets[o] && same(d.grid_es_c50[o], d.es_c50_off[o])
+                      && same(d.grid_es_n50[o], d.es_n50_off[o]) && d.grid_tiles_c[o] == d.tiles_c_off[o] && d.grid_tiles_n[o] == d.tiles_n_off[o],
+                      "%s: diagonal grid %d vs the per-offset fields", what, o);
+            if (!vc.empty()) { sc += d.grid_es_c50[o]; kc++; }
+            if (!vn.empty()) { sn += d.grid_es_n50[o]; kn++; }
+            tc_max = std::max(tc_max, d.grid_tiles_c[o]);
+            tn_max = std::max(tn_max, d.grid_tiles_n[o]);
         }
         CHECK(same(kc ? (float)(sc / kc) : NAN, f.es_c50) && same(kn ? (float)(sn / kn) : NAN, f.es_n50),
               "%s: es_c50/es_n50 %g/%g vs offsets %g/%g", what, f.es_c50, f.es_n50, kc ? sc / kc : NAN, kn ? sn / kn : NAN);
@@ -156,9 +162,9 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
         for (size_t i = 0; i < (size_t)d.w * d.h; i++) {
             if (d.edge_c[i]) sel_c += d.edge_c[i] - 1;
             if (d.edge_n[i]) sel_n += d.edge_n[i] - 1;
-            bad += d.edge_c[i] > 1 + d.n_off || d.edge_n[i] > 1 + d.n_off;
+            bad += d.edge_c[i] > 1 + d.n_grid || d.edge_n[i] > 1 + d.n_grid;
         }
-        CHECK(bad == 0, "%s: %ld edge map values above 1 + n_off", what, bad);
+        CHECK(bad == 0, "%s: %ld edge map values above 1 + n_grid", what, bad);
         CHECK(sel_c == need_c && sel_n == need_n, "%s: selected pixels %ld/%ld vs tile top-10 %% %ld/%ld", what, sel_c, sel_n, need_c, need_n);
         if (verbose)
             printf("    %-40s tiles %d (c %d n %d), selected c %ld n %ld, points %d pass %d, blocks used %zu, p %.3f\n", what,

@@ -28,7 +28,7 @@ _FIELDS = [
     ('tx', ctypes.c_float), ('tx_ok', ctypes.c_int), ('tx_s', ctypes.c_float), ('p_tex', ctypes.c_float),
 ]
 MODEL_LEGACY, MODEL_NOISE_ROBUST, MODEL_CONTRAST = 0, 1, 2
-DEBUG_VERSION = 2   # SHARP_DEBUG_VERSION the Debug structure below matches
+DEBUG_VERSION = 3   # SHARP_DEBUG_VERSION the Debug structure below matches
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
 ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
 ERRORS = {0: 'ok', -1: 'bad argument', -2: 'out of memory', -3: 'box too small', -4: 'jpeg decode failed',
@@ -97,6 +97,10 @@ class Debug(ctypes.Structure):
         ('ob_imputed', ctypes.c_int), ('es', ctypes.c_float), ('es2', ctypes.c_float), ('hf', ctypes.c_float),
         ('hp', ctypes.c_float),
         ('features', Features),
+        # debug version 3
+        ('n_grid', ctypes.c_int), ('grid_x', ctypes.c_int * 16), ('grid_y', ctypes.c_int * 16),
+        ('grid_es_c50', ctypes.c_float * 16), ('grid_es_n50', ctypes.c_float * 16),
+        ('grid_tiles_c', ctypes.c_int * 16), ('grid_tiles_n', ctypes.c_int * 16),
     ]
 
 
@@ -299,6 +303,10 @@ def _debug_dict(d):
     out['offsets'] = list(d.offsets[:n])
     out['es_c50_off'], out['es_n50_off'] = list(d.es_c50_off[:n]), list(d.es_n50_off[:n])
     out['tiles_c_off'], out['tiles_n_off'] = list(d.tiles_c_off[:n]), list(d.tiles_n_off[:n])
+    g = d.n_grid
+    out['n_grid'] = g
+    for k in ('grid_x', 'grid_y', 'grid_es_c50', 'grid_es_n50', 'grid_tiles_c', 'grid_tiles_n'):
+        out[k] = list(getattr(d, k)[:g])
     out['model'] = d.model.as_dict()
     out['features'] = d.features.as_dict()
     out['crop'] = arr(d.crop, (d.h, d.w), np.float32)

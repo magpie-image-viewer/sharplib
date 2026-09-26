@@ -811,11 +811,11 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         }
         /* Candidates are collected once, cell by cell (cells of tile/4 px anchored at the box corner), and
          * the 160 px tiles are assembled from 4 x 4 cells. es_n / es_c average their tile medians over the
-         * P.n_off grid offsets (0, 40, 80, 120 px on both axes), so they do not depend on where the tile
-         * grid happens to fall on the subject; the legacy es_* use offset 0 only. */
+         * grids of every pair of x and y offsets (0, 40, 80, 120 px each, 16 grids), so they do not depend
+         * on where the tile grid happens to fall on the subject; the legacy es_* use offset 0 only. */
         const int CS = std::max(P.tile / 4, 1), CPT = P.tile / CS;
         const int ncx = std::max((x1 - x0 + CS - 1) / CS, 1), ncy = std::max((y1 - y0 + CS - 1) / CS, 1);
-        const size_t tcap = (size_t)4 * P.tile * P.tile + 2 * N;   /* a tile up to 2 x 2 tiles (whole-axis spans) */
+        const size_t tcap = (size_t)P.tile * P.tile + 2 * N;
         const size_t rcap = (size_t)(x1 - x0) * (size_t)(y1 - y0) + 2 * N;
         /* candidate tables in the workspace: no per-frame allocation or zero fill of box-sized arrays */
         struct Tab { float *p; float *data() const { return p; } float &operator[](size_t i) const { return p[i]; } };
@@ -1056,15 +1056,6 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
 #if SHARP_KERNEL_DEBUG
         uint8_t *mark_to = nullptr;   /* the edge map that rms_tile marks its selection in */
 #endif
-        /* es_n / es_c tile: P.tile (4 cells), or with P.tile_min about half the box's short side in whole
-         * cells (not below tile_min, not above P.tile); the candidate minimums optionally scale with its area */
-        int CPTe = CPT;
-        if (P.tile_min > 0)
-            CPTe = std::min(std::max(std::min(x1 - x0, y1 - y0) / 2 / CS, std::max(P.tile_min / CS, 1)), CPT);
-        const int Te = CPTe * CS;
-        const double tile_ar = (double)Te * Te / ((double)P.tile * P.tile);
-        const int mc = P.cand_scale ? std::max(1, (int)std::lround(P.min_cand * tile_ar)) : P.min_cand;
-        const int me = P.cand_scale ? std::max(1, (int)std::lround(P.min_edge_px * tile_ar)) : P.min_edge_px;
         auto rms_tile = [&](const SetIdx &si, const std::vector<size_t> &cs, int cx0, int cx1, int cy0, int cy1,
                             std::vector<float> &tvx) {
             size_t cell[64];
@@ -1077,9 +1068,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                 return t;
             };
             const size_t c = C(HBN);
-            if ((int)c < mc) return;
+            if ((int)c < P.min_cand) return;
             const size_t k = (size_t)(0.9 * (double)(c - 1)), need = c - k;
-            if ((int)need < me) return;
+            if ((int)need < P.min_edge_px) return;
             int lo = 0, hi = HBN - 1;                 /* smallest bin bk with C(bk + 1) > k */
             while (lo < hi) {
                 const int mid = (lo + hi) / 2;
@@ -1114,47 +1105,43 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             }
 #endif
         };
-        /* tile spans in cells at grid offset k (in cells): starts at -k, cpt cells wide, clipped to the box;
-         * a clipped tile is kept when it is longer than half a tile or spans the whole box. With anchor, a
-         * shorter edge piece is replaced by a whole tile flush with that box edge (overlapping its
-         * neighbour), so every grid reaches both box edges */
-        auto spans = [&](int nc, int extent, int k, int cpt, bool anchor, bool whole, bool corners, std::vector<std::pair<int, int>> &out) {
+        /* tile spans in cells at grid offset k (in cells): starts at -k, CPT cells wide, clipped to the box;
+         * a clipped tile is kept when it is longer than half a tile or spans the whole box */
+        auto spans = [&](int nc, int extent, int k, std::vector<std::pair<int, int>> &out) {
             out.clear();
-            for (int s = -k; s < nc; s += cpt) {
-                const int a = std::max(s, 0), b = std::min(s + cpt, nc);
+            for (int s = -k; s < nc; s += CPT) {
+                const int a = std::max(s, 0), b = std::min(s + CPT, nc);
                 if (b <= a) continue;
                 const int len = std::min(b * CS, extent) - a * CS;
-                if (len * 2 > cpt * CS || (a == 0 && b == nc)) out.emplace_back(a, b);
-                else if (anchor) out.emplace_back(a == 0 ? 0 : std::max(nc - cpt, 0), a == 0 ? std::min(cpt, nc) : nc);
-            }
-            out.erase(std::unique(out.begin(), out.end()), out.end());
-            if (whole && extent * 2 < 3 * cpt * CS) { out.clear(); out.emplace_back(0, nc); }
-            if (corners && extent < 2 * cpt * CS) {
-                out.clear();
-                out.emplace_back(0, std::min(cpt, nc));
-                if (nc > cpt) out.emplace_back(nc - cpt, nc);
+                if (len * 2 > P.tile || (a == 0 && b == nc)) out.emplace_back(a, b);
             }
         };
-        const bool anchor = P.layout >= 1 && P.layout <= 4, indep = P.layout == 2 || P.layout == 5, whole = P.layout == 3, corners = P.layout == 4;
-        const int n_off = std::max(1, std::min(P.n_off, CPTe));
-        const int n_grid = indep ? n_off * n_off : n_off;
+        /* The grids: every pair (kx, ky) of the n_off offsets 0, 1/4, 1/2, 3/4 tile, the x and y offsets
+         * independent (n_off^2 grids), the diagonal grids kx = ky first. With the legacy grids (kx = ky
+         * only) a box under two tiles wide had one tile per grid, anchored at the top-left or bottom-right
+         * corner; the independent offsets add the top-right and bottom-left placements. */
+        const int n_off = std::max(1, std::min(P.n_off, CPT));
+        const int n_grid = P.tile_indep ? n_off * n_off : n_off;
+        int grid_k[SHARP_MAX_GRIDS][2];
+        {
+            int g = 0;
+            for (int i = 0; i < n_off; i++) { grid_k[g][0] = grid_k[g][1] = i * CPT / n_off; g++; }
+            if (P.tile_indep)
+                for (int j = 0; j < n_off; j++)
+                    for (int i = 0; i < n_off; i++)
+                        if (i != j) { grid_k[g][0] = i * CPT / n_off; grid_k[g][1] = j * CPT / n_off; g++; }
+        }
 #if SHARP_KERNEL_DEBUG
-        { dc->cell = CS; dc->n_off = n_grid; dc->tile = Te; }
+        { dc->cell = CS; dc->n_off = n_off; dc->n_grid = n_grid; }
 #endif
-        auto agg50 = [&](std::vector<float> &v) -> double {
-            if (P.q50 >= 0.0f) return quantile_sorted(v, P.q50);
-            double a = 0.0;
-            for (float x : v) a += x;
-            return a / (double)v.size();
-        };
         double sn50 = 0.0, sn75 = 0.0, sc50 = 0.0, sc75 = 0.0;
         int kn = 0, kc = 0, tn_max = 0, tc_max = 0, tiles_total = 0;
         f.edge_px = 0;
         std::vector<std::pair<int, int>> sx, sy;
         for (int oi = 0; oi < n_grid; oi++) {
-            const int kx = (indep ? oi % n_off : oi) * CPTe / n_off, ky = (indep ? oi / n_off : oi) * CPTe / n_off;
-            spans(ncx, x1 - x0, kx, CPTe, anchor, whole, corners, sx);
-            spans(ncy, y1 - y0, ky, CPTe, anchor, whole, corners, sy);
+            const int kx = grid_k[oi][0], ky = grid_k[oi][1];
+            spans(ncx, x1 - x0, kx, sx);
+            spans(ncy, y1 - y0, ky, sy);
             tvn.clear(); tvc.clear();
             for (const auto &ry : sy)
                 for (const auto &rx : sx) {
@@ -1190,26 +1177,25 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             tn_max = std::max(tn_max, (int)tvn.size());
             tc_max = std::max(tc_max, (int)tvc.size());
 #if SHARP_KERNEL_DEBUG
-            if (oi < SHARP_DBG_MAX_GRIDS) {
+            {
                 dc->offsets[oi] = kx * CS;
                 dc->offsets_y[oi] = ky * CS;
                 dc->tiles_n_off[oi] = (int)tvn.size();
                 dc->tiles_c_off[oi] = (int)tvc.size();
             }
 #endif
-            if (!tvn.empty()) { sn50 += agg50(tvn); sn75 += quantile_sorted(tvn, 0.75); kn++; }
+            if (!tvn.empty()) { sn50 += quantile_sorted(tvn, 0.5); sn75 += quantile_sorted(tvn, 0.75); kn++; }
 #if SHARP_KERNEL_DEBUG
-            if (!tvn.empty() && oi < SHARP_DBG_MAX_GRIDS) dc->es_n50_off[oi] = quantile_sorted(tvn, 0.5);   /* the same median again */
+            if (!tvn.empty()) dc->es_n50_off[oi] = quantile_sorted(tvn, 0.5);   /* the same median again */
 #endif
-            if (!tvc.empty()) { sc50 += agg50(tvc); sc75 += quantile_sorted(tvc, 0.75); kc++; }
+            if (!tvc.empty()) { sc50 += quantile_sorted(tvc, 0.5); sc75 += quantile_sorted(tvc, 0.75); kc++; }
 #if SHARP_KERNEL_DEBUG
-            if (!tvc.empty() && oi < SHARP_DBG_MAX_GRIDS) dc->es_c50_off[oi] = quantile_sorted(tvc, 0.5);   /* the same median again */
+            if (!tvc.empty()) dc->es_c50_off[oi] = quantile_sorted(tvc, 0.5);   /* the same median again */
 #endif
         }
-        /* legacy es_q50 / es_q75 / es_max: the 160 px tiles of grid offset 0 only, layout 0, whatever the
-         * es_n / es_c layout (the fa4 equivalence rests on them) */
-        spans(ncx, x1 - x0, 0, CPT, false, false, false, sx);
-        spans(ncy, y1 - y0, 0, CPT, false, false, false, sy);
+        /* legacy es_q50 / es_q75 / es_max: the tiles of grid offset 0 only (the fa4 equivalence rests on them) */
+        spans(ncx, x1 - x0, 0, sx);
+        spans(ncy, y1 - y0, 0, sy);
         for (const auto &ry : sy)
             for (const auto &rx : sx) {
                 tiles_total++;

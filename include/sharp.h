@@ -198,13 +198,18 @@ SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int
  * The debug API is additive: a caller detects it with sharp_debug_version() (absent in libraries built
  * before it) and must check it equals SHARP_DEBUG_VERSION, since sharp_debug embeds sharp_features.
  * Version 2 (SHARP_VERSION 3): sharp_features with the texture fields; grain_measured, grain_limit,
- * tex_energy, tex_grain, tex_fallback added; z / terms NaN when p_sharp comes from the texture fallback. */
-#define SHARP_DEBUG_VERSION 2
+ * tex_energy, tex_grain, tex_fallback added; z / terms NaN when p_sharp comes from the texture fallback.
+ * Version 3 (independent x / y grid offsets): the fields of version 2 keep their places and meaning for the
+ * diagonal grids; the grid fields (n_grid, grid_*) are appended at the end of sharp_debug, so the struct is
+ * larger. sharp_debug_tile.offset is the grid index. */
+#define SHARP_DEBUG_VERSION 3
+#define SHARP_DEBUG_MAX_GRIDS 16
 
 /* one steepness tile at one grid offset (es_c / es_n tile values; NaN when the tile did not qualify:
  * fewer than 400 gated candidates, or fewer than 40 in the top 10 %) */
 typedef struct sharp_debug_tile {
-    int   offset;            /* index of the grid offset (0 .. n_off - 1) */
+    int   offset;            /* index of the grid (0 .. n_grid - 1): grid_x[offset], grid_y[offset]; grids 0 .. n_off - 1
+                                are the diagonal grids of offsets[] */
     int   x0, y0, x1, y1;    /* tile rectangle in crop pixels (clipped to the box) */
     int   cand_c, cand_n;    /* gated candidate pixels of es_c / es_n in the tile */
     float es_c, es_n;        /* tile values (the per-offset medians are taken over these) */
@@ -246,15 +251,16 @@ typedef struct sharp_debug {
                                 at that grey level, noise_ref * sqrt(nlf(grey)); NaN when noise_ref is not measured */
     /* coherent-edge steepness (es_c50 / es_n50) */
     int   tile, cell;        /* tile size (160 px) and the cell size the tiles are built from (40 px) */
-    int   n_off;             /* grid offsets averaged */
-    int   offsets[8];        /* offset in px of each grid (both axes) relative to the box corner, tiles start at -offset */
-    float es_c50_off[8], es_n50_off[8];   /* median tile value at each offset (NaN when no tile qualified);
-                                             es_c50 / es_n50 are their means over the offsets that had one */
-    int   tiles_c_off[8], tiles_n_off[8]; /* qualifying tiles at each offset */
+    int   n_off;             /* grid offsets per axis (4) */
+    int   offsets[8];        /* the offsets in px (0, 40, 80, 120) relative to the box corner, tiles start at -offset */
+    float es_c50_off[8], es_n50_off[8];   /* median tile value of diagonal grid k (x and y offset offsets[k]; NaN when
+                                             no tile qualified); = grid_es_c50[k], grid_es_n50[k] */
+    int   tiles_c_off[8], tiles_n_off[8]; /* qualifying tiles of diagonal grid k */
     int   n_tiles;
     sharp_debug_tile *tiles; /* every tile of every offset */
     uint8_t *edge_c, *edge_n;   /* w * h: 0 not a candidate, 1 gated candidate, 1 + k selected (top 10 % of its tile)
-                                   at k of the grid offsets; es_c: fine noise-corrected coherence gate, es_n: coarse */
+                                   in k of the n_grid grids (the tiles of one grid do not overlap, so k <= n_grid);
+                                   es_c: fine noise-corrected coherence gate, es_n: coarse */
     /* outline blur (ob_q25 / ob_med are weighted quantiles of sigma over the passing points) */
     int   n_points;
     sharp_debug_point *points;
@@ -274,6 +280,13 @@ typedef struct sharp_debug {
     int   ob_imputed;        /* 1: t_ob is the model's ob_missing (ob_q25 not measured) */
     float es, es2, hf, hp;   /* the feature values the terms use (depend on model.kind) */
     sharp_features features; /* = *out */
+    /* version 3: the grids of es_c50 / es_n50, every pair (x offset, y offset) of offsets[], the diagonal grids first
+       (grid k < n_off has x = y = offsets[k]); es_c50 / es_n50 are the means of grid_es_c50 / grid_es_n50 over the
+       grids that had a qualifying tile. With SHARP_TILES=legacy only the n_off diagonal grids exist. */
+    int   n_grid;
+    int   grid_x[SHARP_DEBUG_MAX_GRIDS], grid_y[SHARP_DEBUG_MAX_GRIDS];   /* offsets of grid g in px; tiles start at -offset */
+    float grid_es_c50[SHARP_DEBUG_MAX_GRIDS], grid_es_n50[SHARP_DEBUG_MAX_GRIDS];   /* median tile value (NaN: none qualified) */
+    int   grid_tiles_c[SHARP_DEBUG_MAX_GRIDS], grid_tiles_n[SHARP_DEBUG_MAX_GRIDS]; /* qualifying tiles */
 } sharp_debug;
 
 SHARP_API int  sharp_debug_version(void);

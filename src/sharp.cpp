@@ -461,10 +461,18 @@ static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], flo
     d->grain_w = W / 2; d->grain_h = H / 2;
     d->grain_sigma = dup_vec(dc.grain, ok);
     d->tile = params().tile; d->cell = dc.cell; d->n_off = dc.n_off;
-    for (int i = 0; i < 8; i++) {
-        d->offsets[i] = dc.offsets[i];
-        d->es_c50_off[i] = dc.es_c50_off[i]; d->es_n50_off[i] = dc.es_n50_off[i];
-        d->tiles_c_off[i] = dc.tiles_c_off[i]; d->tiles_n_off[i] = dc.tiles_n_off[i];
+    for (int i = 0; i < 8; i++) {   /* version 1 fields: the diagonal grids 0 .. n_off - 1 */
+        const bool diag = i < dc.n_off;
+        d->offsets[i] = diag ? dc.offsets[i] : 0;
+        d->es_c50_off[i] = diag ? dc.es_c50_off[i] : NAN; d->es_n50_off[i] = diag ? dc.es_n50_off[i] : NAN;
+        d->tiles_c_off[i] = diag ? dc.tiles_c_off[i] : 0; d->tiles_n_off[i] = diag ? dc.tiles_n_off[i] : 0;
+    }
+    d->n_grid = dc.n_grid;
+    for (int i = 0; i < SHARP_DEBUG_MAX_GRIDS; i++) {
+        const bool used = i < dc.n_grid;
+        d->grid_x[i] = used ? dc.offsets[i] : 0; d->grid_y[i] = used ? dc.offsets_y[i] : 0;
+        d->grid_es_c50[i] = used ? dc.es_c50_off[i] : NAN; d->grid_es_n50[i] = used ? dc.es_n50_off[i] : NAN;
+        d->grid_tiles_c[i] = used ? dc.tiles_c_off[i] : 0; d->grid_tiles_n[i] = used ? dc.tiles_n_off[i] : 0;
     }
     d->n_tiles = (int)dc.tiles.size();
     if (!dc.tiles.empty()) {
