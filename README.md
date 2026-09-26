@@ -135,6 +135,15 @@ void sharp_model_legacy(sharp_model *m);    /* version-1 model: fa4 box logistic
 void sharp_model_get(sharp_model *m);  void sharp_model_set(const sharp_model *m);
 void sharp_classify(sharp_features *f, float iso);  const char *sharp_band_name(int band);
 void sharp_profile_ms(double ms[16], int reset);    /* per-stage timings of the calling thread */
+
+/* Subject mode (section "Subject mode" below) */
+int sharp_measure_mask_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask, float iso,
+                          sharp_subject_features *out);
+int sharp_measure_mask_debug_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask, float iso,
+                                sharp_subject_features *out, sharp_debug *dbg);
+int sharp_subject_rgb(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], sharp_subject *out, uint8_t *mask);
+int sharp_subject_rgb_seeded(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
+                             sharp_subject *out, uint8_t *mask);
 ```
 
 Return codes: `0` ok, `SHARP_E_ARG -1`, `SHARP_E_NOMEM -2`, `SHARP_E_SMALL -3` (box under 32 px a
@@ -262,6 +271,10 @@ sharplib.set_isa('avx2'); sharplib.get_isa(); sharplib.available_isas()
 m = sharplib.get_model(); sharplib.set_model(sharplib.legacy_model())
 f, d = sharplib.measure_debug_u8(gray_uint8_array, box, iso)   # debug API: d['crop'], d['edge_c'], d['tiles'], ...
 sharplib.debug_version()                          # 0 when the library has no debug API
+sf = sharplib.measure_mask_u8(gray_uint8_array, mask, iso)       # SubjectFeatures (mask: same shape, > 0 = subject)
+sf, d = sharplib.measure_mask_debug_u8(gray_uint8_array, mask, iso)
+s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, box)                 # subject finder -> (Subject, 0/255 mask)
+s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, seed_box, seed=mask) # seeded finder (hybrid source)
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires
@@ -984,6 +997,78 @@ python3 tools/subject/eval.py OUT                                               
 
 The CMake option `SHARP_SUBJ_TUNE` (off by default) adds tuning hooks: `SHARP_SUBJ` environment
 overrides and `sharp_subject_rgb_feat`.
+
+## Subject mode (`sharp_measure_mask_u8`, `sharp_subject_rgb_seeded`)
+
+The box features rate the AF box. When the box lags a moving subject, or sits on a part of the subject
+outside the depth of field, the subject can be sharp while the box is not. Subject mode rates the
+sharpest zone of the subject instead, wherever the box sits. r52 computes it from three subject
+sources: the finder above seeded from the AF box ("Camera"), YOLO's mask, and YOLO's mask cleaned by
+the seeded finder ("Hybrid").
+
+### Mask-aware features (`sharp_measure_mask_u8`)
+
+```c
+typedef struct sharp_subject_features {
+    float es_c50_best, es_n50_best, ob_q25_best;   /* the sharpest zone of the subject */
+    float es_c50_all,  es_n50_all,  ob_q25_all;    /* all qualifying subject tiles */
+    int   tiles_q, tiles_total, zone[4];           /* zone: the sharpest zone, image px */
+    float ms;
+} sharp_subject_features;
+```
+
+- The mask (width x height, > 0 = subject) is dilated by 8 px (square) into the band, so the outline
+  counts. The region is the band's bounding box plus the usual 32 px margin; its long side is capped at
+  2048 px around the mask's centroid.
+- The same v3 kernel runs on the region, compiled a third time under `SHARP_KERNEL_MASK`
+  (`kernels_<isa>_mask.cpp`, `_mask_dbg.cpp`; the normal and debug kernels keep their machine code).
+  After the coarse coherence, every half-res sample outside the band gets coherence -1, so it feeds no
+  edge candidate (es_*, es_n, es_c) and no outline point.
+- A 160 px tile of any of the 16 grids is measured only when at least half of its half-res samples lie
+  in the band (`SHARP_MASK_COVER`, default 0.5). Each measured tile is recorded with its grid and
+  lattice position, and each outline candidate with its blur, weight and pass flag.
+- `*_all`: es_c50 / es_n50 as `sharp_features` (mean over the grids of the per-grid median of the
+  qualifying tiles) and ob_q25 over the band's outline points.
+- `*_best`: per grid, every block of Z x Z lattice-adjacent tiles (Z = `SHARP_MASK_ZONE`, default 2)
+  with at least half its tiles qualifying for es_c; the block value is their median es_c, and the grid's
+  best block wins. `es_c50_best` averages the best blocks over the grids, `es_n50_best` the medians of
+  es_n over the same blocks. `zone` is the best block over all grids. `ob_q25_best` is the weighted q25
+  outline blur of the points inside the zone (at least 20 accepted and 50 candidate points, as the box
+  rule).
+- `tiles_q` is the most es_c-qualifying tiles at any grid, `tiles_total` the most tiles that met the
+  coverage at any grid.
+- `SHARP_E_SMALL` when the band's bounding box is under 32 px a side (an empty mask included); the
+  features are NaN and `zone` is -1 where nothing qualified.
+- `sharp_measure_mask_debug_u8` fills `sharp_debug` for the mask call's region (`box` = the band's
+  bounding box in crop pixels, `tiles` = the tiles that met the coverage, `features` = the kernel's box
+  features on the band). Its subject features are bit-identical to `sharp_measure_mask_u8`.
+
+### Seeded subject finder (`sharp_subject_rgb_seeded`)
+
+`sharp_subject_rgb_seeded(rgb, w, h, stride, box, seed, out, mask)` is `sharp_subject_rgb` with an
+optional prior mask. `seed == NULL` gives exactly `sharp_subject_rgb` (checked bit for bit on all 836
+crops of the test set, `tools/subject/seed_equiv.py`). With a seed (for example YOLO's mask; `box` = the
+seed's bounding box):
+
+- The foreground colour model comes from the seed's core: seed cells whose chamfer depth is at least
+  0.4 of the deepest, weighted by (depth / max depth)^2. The background model comes from outside the
+  seed dilated by 0.15 sqrt(seed cells).
+- Occluders: per colour cluster, the cells within Mahalanobis distance 3 of the cluster colour form
+  8-connected components. A component that reaches outside the dilated seed and is thin inside it
+  (inner depth up to 0.35 of the seed's deepest) is an occluder when it covers at least half of the
+  cluster inside the seed. Occluder cells join the background sample with the ring's weight, so a branch
+  across a bird is cut out while subject colours that also occur outside the seed stay.
+- The salient-blob fallback competes by objectness times the share of the seed core it covers, so a
+  sharp leaf beside the seed does not replace the subject.
+- The returned mask is the seed AND the finder's mask, plus finder pixels inside the seed's bounding
+  box and near the seed (within 3 x 0.08 of the long side) that connect to that intersection.
+- `conf 0`: the finder separated nothing; r52 then keeps the seed.
+
+On the 743 frames of the test set with a YOLO mask: conf 0 on 27; the hybrid/YOLO area ratio has
+median 0.963 (p5 0.596, p95 1.073), 9.1 % of the frames lose more than 30 % of the YOLO area, and the
+median share of the hybrid mask outside YOLO's is 0.008. Known limit: camouflaged subjects (a dark
+bird on a dark trunk, a close-up of plumage matching the background) keep only part of the YOLO mask,
+because colour cannot separate them.
 
 ## High-ISO experiments not merged
 

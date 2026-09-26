@@ -7,6 +7,8 @@ library; numpy arrays are accepted where an image is expected but numpy is not r
     sharplib.set_isa('avx2'); sharplib.get_isa()               # force / read the SIMD path
     sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)  # thread pool inside the library
     f, d = sharplib.measure_debug_u8(gray, box, iso)           # what the library saw (needs numpy)
+    sf = sharplib.measure_mask_u8(gray, mask, iso)             # Subject mode: features on a subject mask
+    s, m = sharplib.subject_rgb(rgb, box, seed=None)           # CPU subject finder (seeded with a mask)
 
 The library is looked up in SHARP_LIB (a full path), then next to this file, in ../build,
 ../build/Release, and on the system path.
@@ -104,6 +106,27 @@ class Debug(ctypes.Structure):
     ]
 
 
+class SubjectFeatures(ctypes.Structure):
+    """sharp_subject_features (include/sharp.h): mask-aware features of sharp_measure_mask_u8"""
+    _fields_ = [('es_c50_best', ctypes.c_float), ('es_n50_best', ctypes.c_float), ('ob_q25_best', ctypes.c_float),
+                ('es_c50_all', ctypes.c_float), ('es_n50_all', ctypes.c_float), ('ob_q25_all', ctypes.c_float),
+                ('tiles_q', ctypes.c_int), ('tiles_total', ctypes.c_int), ('zone', ctypes.c_int * 4), ('ms', ctypes.c_float)]
+
+    def as_dict(self):
+        return {n: (tuple(getattr(self, n)) if n == 'zone' else getattr(self, n)) for n, _ in self._fields_}
+
+    def __repr__(self):
+        return 'SubjectFeatures(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
+class Subject(ctypes.Structure):
+    """sharp_subject (include/sharp.h): result of the subject finder"""
+    _fields_ = [('box', ctypes.c_int * 4), ('conf', ctypes.c_float), ('area', ctypes.c_int), ('ms', ctypes.c_float)]
+
+    def as_dict(self):
+        return {'box': tuple(self.box), 'conf': self.conf, 'area': self.area, 'ms': self.ms}
+
+
 class SharpError(RuntimeError):
     pass
 
@@ -170,6 +193,17 @@ def load():
                                                ctypes.c_int * 4, ctypes.c_float, P(Features), P(Debug)]
         lib.sharp_measure_debug_f32.argtypes = lib.sharp_measure_debug_u8.argtypes
         lib.sharp_debug_free.argtypes = [P(Debug)]
+    if hasattr(lib, 'sharp_subject_rgb'):
+        lib.sharp_subject_rgb.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int * 4,
+                                          P(Subject), ctypes.c_void_p]
+    if hasattr(lib, 'sharp_subject_rgb_seeded'):   # Subject-mode calls (absent in libraries built before them)
+        lib.sharp_subject_rgb_seeded.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
+                                                 ctypes.c_int * 4, ctypes.c_void_p, P(Subject), ctypes.c_void_p]
+    if hasattr(lib, 'sharp_measure_mask_u8'):
+        lib.sharp_measure_mask_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
+                                              ctypes.c_void_p, ctypes.c_float, P(SubjectFeatures)]
+        lib.sharp_measure_mask_debug_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
+                                                    ctypes.c_void_p, ctypes.c_float, P(SubjectFeatures), P(Debug)]
     _lib = lib
     return lib
 
@@ -356,6 +390,85 @@ def measure_debug_u8(img, box, iso=0.0):
         raise SharpError('measure_debug_u8 needs unit column stride')
     stride = width if strides is None else strides[0]
     return _measure_debug(load().sharp_measure_debug_u8, ai['data'][0], width, height, stride, box, iso)
+
+
+def _gray_ptr(img, what):
+    ai = img.__array_interface__
+    if ai['typestr'] != '|u1' or len(ai['shape']) != 2:
+        raise SharpError('%s needs a 2-D uint8 array' % what)
+    height, width = ai['shape']
+    strides = ai.get('strides')
+    if strides is not None and strides[1] != 1:
+        raise SharpError('%s needs unit column stride' % what)
+    return ai['data'][0], width, height, (width if strides is None else strides[0])
+
+
+def _mask_ptr(mask, width, height, what):
+    """a C-contiguous width x height uint8 view of mask (bool or uint8; > 0 = subject) and the object holding it"""
+    import numpy as np
+    m = np.asarray(mask)
+    if m.shape != (height, width):
+        raise SharpError('%s: mask shape %r, image %r' % (what, m.shape, (height, width)))
+    m = np.ascontiguousarray(m, dtype=np.uint8) if m.dtype != np.uint8 else np.ascontiguousarray(m)
+    return m.__array_interface__['data'][0], m
+
+
+def measure_mask_u8(img, mask, iso=0.0):
+    """mask-aware features of the subject (sharp_measure_mask_u8): img a 2-D uint8 array, mask the same shape
+    (> 0 = subject) -> SubjectFeatures. Raises SharpError when the mask is empty or under 32 px a side."""
+    lib = load()
+    if not hasattr(lib, 'sharp_measure_mask_u8'):
+        raise SharpError('this libsharp has no mask features (sharp_measure_mask_u8 missing)')
+    ptr, width, height, stride = _gray_ptr(img, 'measure_mask_u8')
+    mp, keep = _mask_ptr(mask, width, height, 'measure_mask_u8')
+    f = SubjectFeatures()
+    rc = lib.sharp_measure_mask_u8(ptr, width, height, stride, mp, float(iso), ctypes.byref(f))
+    return _check(rc, f)
+
+
+def measure_mask_debug_u8(img, mask, iso=0.0):
+    """measure_mask_u8 with the debug kernel -> (SubjectFeatures, debug dict as measure_debug_u8: the mask
+    call's region, only the tiles that met the band coverage)"""
+    lib = load()
+    if not hasattr(lib, 'sharp_measure_mask_debug_u8'):
+        raise SharpError('this libsharp has no mask features (sharp_measure_mask_debug_u8 missing)')
+    ptr, width, height, stride = _gray_ptr(img, 'measure_mask_debug_u8')
+    mp, keep = _mask_ptr(mask, width, height, 'measure_mask_debug_u8')
+    f, d = SubjectFeatures(), Debug()
+    rc = lib.sharp_measure_mask_debug_u8(ptr, width, height, stride, mp, float(iso), ctypes.byref(f), ctypes.byref(d))
+    try:
+        _check(rc, f)
+        return f, _debug_dict(d)
+    finally:
+        lib.sharp_debug_free(ctypes.byref(d))
+
+
+def subject_rgb(rgb, box, seed=None):
+    """the subject finder (sharp_subject_rgb, or sharp_subject_rgb_seeded with a seed mask): rgb an H x W x 3
+    uint8 array, box (x0, y0, x1, y1) in its pixels, seed None or an H x W mask (> 0 = likely subject)
+    -> (Subject, H x W uint8 mask: 255 subject, 0 elsewhere)"""
+    import numpy as np
+    lib = load()
+    a = np.asarray(rgb)
+    if a.dtype != np.uint8 or a.ndim != 3 or a.shape[2] != 3:
+        raise SharpError('subject_rgb needs an H x W x 3 uint8 array')
+    if a.strides[2] != 1 or a.strides[1] != 3:
+        a = np.ascontiguousarray(a)
+    height, width = a.shape[:2]
+    out = Subject()
+    m = np.zeros((height, width), np.uint8)
+    mp = m.__array_interface__['data'][0]
+    if seed is None:
+        rc = lib.sharp_subject_rgb(a.__array_interface__['data'][0], width, height, a.strides[0], _box(box),
+                                   ctypes.byref(out), mp)
+    else:
+        if not hasattr(lib, 'sharp_subject_rgb_seeded'):
+            raise SharpError('this libsharp has no seeded subject finder (sharp_subject_rgb_seeded missing)')
+        sp, keep = _mask_ptr(seed, width, height, 'subject_rgb')
+        rc = lib.sharp_subject_rgb_seeded(a.__array_interface__['data'][0], width, height, a.strides[0], _box(box),
+                                          sp, ctypes.byref(out), mp)
+    _check(rc, out)
+    return out, m
 
 
 def measure_debug_f32(img, box, iso=0.0):
