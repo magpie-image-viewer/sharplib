@@ -53,6 +53,14 @@ struct Params {
     float floor = 40.0f;       /* local-range floor (grey levels) */
     int min_cand = 400;        /* candidate pixels a tile needs */
     int min_edge_px = 40;      /* top-10 % pixels a tile needs */
+    /* es_n / es_c tile layout (evaluation switch SHARP_TILES="layout,tile_min,q50,cand_scale"):
+     * layout 0: legacy (edge pieces up to half a tile dropped, x and y offsets equal);
+     *        1: anchored (a dropped edge piece is replaced by a whole tile flush with that box edge);
+     *        2: anchored, x and y offsets independent (n_off^2 grids);
+     * tile_min > 0: the tile shrinks to about half the box's short side, in whole cells, not below tile_min;
+     * q50: tile quantile reported as es_n50 / es_c50 (0.5, the median); cand_scale: min_cand / min_edge_px scale with tile area */
+    int layout = 0, tile_min = 0, cand_scale = 0;
+    float q50 = 0.5f;
     float ob_sf = 2.0f, ob_sc = 4.0f, ob_coh = 0.5f, ob_amin = 50.0f, ob_rstep = 2.1f;
     int ob_min_cand = 50, ob_min_n = 20;
     GKernel g05, g1, g2;             /* full res: hf band (G0.5 - G1), noise residual (Y - G1), fine scale (G2) */
@@ -102,6 +110,19 @@ struct Params {
         /* ||delta - a (x) a||^2 = 1 - 2 a[0]^2 + (a.a)^2 */
         double a0 = g1.k[g1.r];
         hp_norm = 1.0 - 2.0 * a0 * a0 + b2 * b2;
+        if (const char *e = getenv("SHARP_TILES")) {
+            float v[4] = {(float)layout, (float)tile_min, q50, (float)cand_scale};
+            int i = 0;
+            for (const char *s = e; *s && i < 4; i++) {
+                char *end = nullptr;
+                const double x = strtod(s, &end);
+                if (end != s) v[i] = (float)x;
+                s = end;
+                while (*s && *s != ',') s++;
+                if (*s == ',') s++;
+            }
+            layout = (int)v[0]; tile_min = (int)v[1]; q50 = v[2]; cand_scale = (int)v[3];
+        }
     }
 };
 
@@ -173,6 +194,7 @@ struct Stopwatch {
  * kernel (measure_dbg), which runs the same arithmetic as measure and additionally records the
  * intermediate values; the normal instantiation does not contain the recording code. Coordinates are in
  * crop pixels (the W x H analysed region). */
+#define SHARP_DBG_MAX_GRIDS 16
 struct DebugTile { int off, x0, y0, x1, y1, cand_c, cand_n; float es_c, es_n; };
 struct DebugPoint { float x, y, sigma, weight, ratio, amp; int pass; };
 struct DebugCapture {
@@ -186,16 +208,16 @@ struct DebugCapture {
     float nop_limit[5] = {NAN, NAN, NAN, NAN, NAN};      /* the cap per operator (NaN: not capped) */
     std::vector<float> grain;                     /* (W/2) x (H/2): expected high-pass grain sigma */
     /* steepness: every tile at every grid offset; per-offset medians; per-pixel candidate / selection maps */
-    int cell = 0, n_off = 0;
-    int offsets[8] = {0};
-    float es_c50_off[8], es_n50_off[8];
-    int tiles_c_off[8] = {0}, tiles_n_off[8] = {0};
+    int cell = 0, n_off = 0, tile = 0;             /* n_off: grids (offset pairs) averaged; tile: es_n / es_c tile px */
+    int offsets[SHARP_DBG_MAX_GRIDS] = {0}, offsets_y[SHARP_DBG_MAX_GRIDS] = {0};   /* x / y offset of each grid, px */
+    float es_c50_off[SHARP_DBG_MAX_GRIDS], es_n50_off[SHARP_DBG_MAX_GRIDS];
+    int tiles_c_off[SHARP_DBG_MAX_GRIDS] = {0}, tiles_n_off[SHARP_DBG_MAX_GRIDS] = {0};
     std::vector<DebugTile> tiles;
     std::vector<uint8_t> edge_c, edge_n;          /* W x H: 0, 1 candidate, 1 + k selected at k offsets */
     /* outline blur: every NMS candidate point with its blur estimate */
     std::vector<DebugPoint> points;
     float ob_amin = NAN, ob_rstep = NAN;
-    DebugCapture() { for (int i = 0; i < 8; i++) es_c50_off[i] = es_n50_off[i] = NAN; }
+    DebugCapture() { for (int i = 0; i < SHARP_DBG_MAX_GRIDS; i++) es_c50_off[i] = es_n50_off[i] = NAN; }
 };
 
 /* grain.cpp: the per-frame grain energies Nop from the block statistics: median over the blocks with
