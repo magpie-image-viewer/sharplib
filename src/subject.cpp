@@ -84,6 +84,18 @@ struct Prm {
                                   background is at least this (nats; 0 = off) ... */
     float join_bs = 0.15f;     /* ... their border share at most this ... */
     float join_w = 0.1f;       /* ... and their core share at least this */
+    /* seeded calls (sharp_subject_rgb_seeded with a seed mask) */
+    float sd_core = 0.4f;      /* seed core: seed cells at least this share of the seed's largest inner distance deep */
+    float sd_dil = 0.15f;      /* background model: cells farther than sd_dil sqrt(seed cells) (at least 2) from the seed */
+    float sd_join_u = 2.0f;    /* join rule of the seeded call (join_u; join_bs and join_w as above) */
+    float sd_occ = 0.5f;       /* occluder colour: a core cluster whose seed cells are at least this share connected,
+                                  through cells of its colour, to cells outside the dilated seed (a branch across the
+                                  subject runs on out of it) is no seed colour; those cells join the background */
+    float sd_cwp = 2.0f;       /* seed core weight: (inner distance / largest inner distance)^sd_cwp (0 = flat) */
+    float sd_thin = 0.35f;
+    float sd_fbcov = 2.0f;     /* seeded fallback: objectness x min(1, sd_fbcov x covered share of the seed core weight) */     /* ... counting only crossing parts at most this share of the seed's inner radius thick */
+    float sd_near = 0.08f;     /* hybrid mask: finder pixels outside the seed are added within this share of the seed
+                                  box's long side (at least 2 px) of the seed */
 };
 enum { TBINS = 16 };
 
@@ -100,6 +112,7 @@ static void tune(Prm &P)
         I(grid), I(kfg), I(kbg), I(iters), F(gamma), F(ring), F(core), F(seed_core), I(kseed), F(prior), F(prior_r0),
         F(var_min), F(hole), F(lscale), F(conf_min), F(ring_excl), F(gamma_r), F(uw_r), I(fb), F(fb_obj), F(fb_zone),
         F(fb_sal), F(nov_t), F(nov_g), F(tex_w), F(tex_a), F(app), F(app_min), F(app_big), F(app_len), F(app_gap), I(app_bord), F(stuff_abox), F(stuff_sep), F(stuff_uniq), F(bs_disc), F(bs_sat), F(join_u), F(join_bs), F(join_w),
+        F(sd_core), F(sd_dil), F(sd_join_u), F(sd_near), F(sd_occ), F(sd_thin), F(sd_cwp), F(sd_fbcov),
 #undef F
 #undef I
     };
@@ -465,7 +478,7 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
     for (int i = 0; i < n; i++) {
         if (C.ringw[i] <= 0) continue;
         float m2 = seed_m2(lab + 3 * (size_t)i);
-        wt[i] = P.ring_excl > 0 ? std::min(1.0f, m2 / P.ring_excl) : 1.0f;
+        wt[i] = (P.ring_excl > 0 ? std::min(1.0f, m2 / P.ring_excl) : 1.0f) * C.ringw[i];
         nr += m2 > 9.0f;
     }
     S.ring_seed = 1.0f - (float)nr / C.nring;
@@ -837,10 +850,42 @@ static void shape_feats(const Ctx &C, Seg &S)
     S.abox = nbox ? (float)area / nbox : 0.0f;
 }
 
+/* hybrid mask on the region grid: M = (seed AND M) plus the pixels of M inside the seed's bounding box and
+ * within `near` x its long side of the seed that are 8-connected to (seed AND M) */
+static void hybrid_mask(const uint8_t *seed, int width, int height, const int box[4], float near,
+                        std::vector<uint8_t> &M)
+{
+    const int n = width * height;
+    int sx0 = width, sy0 = height, sx1 = 0, sy1 = 0;
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+            if (seed[(size_t)y * width + x]) {
+                sx0 = std::min(sx0, x); sy0 = std::min(sy0, y);
+                sx1 = std::max(sx1, x + 1); sy1 = std::max(sy1, y + 1);
+            }
+    (void)box;
+    if (sx1 <= sx0) { std::fill(M.begin(), M.end(), 0); return; }
+    const int rad = std::max(2, (int)std::lround(near * std::max(sx1 - sx0, sy1 - sy0)));
+    std::vector<uint8_t> notseed(n);
+    for (int i = 0; i < n; i++) notseed[i] = seed[i] == 0;
+    std::vector<int> d;
+    chamfer(notseed.data(), width, height, false, d);   /* distance (x3) to the seed */
+    std::vector<uint8_t> src(n), pass(n);
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            int i = y * width + x;
+            src[i] = M[i] && seed[i];
+            pass[i] = M[i] && x >= sx0 && x < sx1 && y >= sy0 && y < sy1 && d[i] <= 3 * rad;
+        }
+    std::vector<int> gd;
+    geo_steps(src, pass, width, height, gd);
+    for (int i = 0; i < n; i++) M[i] = (uint8_t)(src[i] || (pass[i] && gd[i] >= 0));
+}
+
 /* feat (tuning builds only, may be NULL): NFEAT diagnostic values of the chosen segmentation */
 enum { NFEAT = 32 };
-static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4], sharp_subject *out,
-                       uint8_t *mask, float *feat)
+static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
+                       const uint8_t *seed, sharp_subject *out, uint8_t *mask, float *feat)
 {
     if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width)
         return SHARP_E_ARG;
@@ -949,7 +994,47 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     C.seedzone.assign(n, 0);
     C.cw.assign(n, 0.0f);
     C.ringw.assign(n, 0.0f);
-    {
+    /* seeded call: sD = the dilated seed on the low-res grid (fallback zone, hybrid mask) */
+    std::vector<uint8_t> sD;
+    int seed_dmax = 0;   /* the seed's largest inner distance (chamfer units, 3 per cell) */
+    if (seed) {
+        /* seed cells: at least half of the cell's pixels are seed pixels; core: the deep part of the seed;
+         * background: every cell farther than the dilation from the seed */
+        std::vector<int> cnt(n, 0), tot(n, 0);
+        for (int y = 0; y < height; y++) {
+            const uint8_t *r = seed + (ptrdiff_t)y * width;
+            int *c = &cnt[(size_t)(y / f) * w], *t = &tot[(size_t)(y / f) * w];
+            for (int x = 0; x < width; x++) { c[x / f] += r[x] != 0; t[x / f]++; }
+        }
+        std::vector<uint8_t> S(n), notS(n);
+        int ns = 0;
+        for (int i = 0; i < n; i++) {
+            S[i] = 2 * cnt[i] >= tot[i] && cnt[i] > 0;
+            notS[i] = !S[i];
+            ns += S[i];
+        }
+        if (ns < 4) return finish(SHARP_OK);
+        std::vector<int> din, dout;
+        chamfer(S.data(), w, h, false, din);
+        chamfer(notS.data(), w, h, false, dout);
+        int dmax = 0;
+        for (int i = 0; i < n; i++) dmax = std::max(dmax, din[i]);
+        seed_dmax = dmax;
+        const int dcore = std::max(3, (int)std::lround(P.sd_core * dmax));
+        int ncore = 0;
+        for (int i = 0; i < n; i++) ncore += S[i] && din[i] >= dcore;
+        const bool core_all = ncore < 4;
+        const int ddil = 3 * std::max(2, (int)std::lround(P.sd_dil * std::sqrt((double)ns)));
+        sD.assign(n, 0);
+        for (int i = 0; i < n; i++) {
+            bool core = S[i] && (core_all || din[i] >= dcore);
+            C.inbox[i] = S[i];
+            C.seedzone[i] = core;
+            C.cw[i] = core ? (P.sd_cwp > 0 ? std::pow((float)din[i] / (float)dmax, P.sd_cwp) : 1.0f) : 0.0f;
+            sD[i] = S[i] || dout[i] <= ddil;
+            if (!sD[i]) { C.ringw[i] = 1.0f; C.nring++; }
+        }
+    } else {
         const float chw = std::max(0.5f, bhw * P.core), chh = std::max(0.5f, bhh * P.core);
         const float shw = std::max(0.5f, bhw * P.seed_core), shh = std::max(0.5f, bhh * P.seed_core);
         const int rw = std::max(2, (int)std::lround(P.ring * std::min(w, h)));
@@ -1036,11 +1121,16 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
      * ring background (so an occluder crossing the box edge or sky around a small bird is not the seed) ---- */
     /* border share of each core cluster: ring pixels within Mahalanobis^2 9 of its colour */
     double BS[8] = {0};
+    bool occ[8] = {false};
+    std::vector<uint8_t> occpix;   /* seeded call: seed cells of an occluder (a colour region crossing the seed edge) */
     {
         Acc a[8];
         for (int c = 0; c < C.nc; c++) a[c].clear();
         for (int i = 0; i < n; i++)
             if (C.cl[i] >= 0) a[C.cl[i]].add(&lab[3 * (size_t)i], C.cw[i]);
+        std::vector<uint8_t> mc, cross;
+        std::vector<int> comp, stk;
+        if (seed) occpix.assign(n, 0);
         for (int c = 0; c < C.nc; c++) {
             if (a[c].w <= 0) continue;
             GMM g1;
@@ -1051,12 +1141,90 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
             for (int i = 0; i < n; i++)
                 if (C.ringw[i] > 0 && -2.0f * g1.lcomp(0, &lab[3 * (size_t)i]) <= 9.0f) k++;
             BS[c] = (double)k / C.nring;
+            if (!seed) continue;
+            /* occluder: the seed cells of this colour that are 8-connected, through cells of the same colour,
+             * to cells of it outside the dilated seed (a branch running on out of the subject). The colour is
+             * an occluder colour when such cells are at least sd_occ of its seed cells. */
+            mc.assign(n, 0);
+            for (int i = 0; i < n; i++) mc[i] = -2.0f * g1.lcomp(0, &lab[3 * (size_t)i]) <= 9.0f;
+            comp.assign(n, -1);
+            cross.clear();
+            int nin = 0, nocc = 0;
+            for (int s0 = 0; s0 < n; s0++) {
+                if (!mc[s0] || comp[s0] >= 0) continue;
+                const int L = (int)cross.size();
+                bool out = false;
+                comp[s0] = L;
+                stk.push_back(s0);
+                while (!stk.empty()) {
+                    int q = stk.back();
+                    stk.pop_back();
+                    if (C.ringw[q] > 0) out = true;
+                    int qx = q % w, qy = q / w;
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++) {
+                            int xx = qx + dx, yy = qy + dy;
+                            if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                            int r = yy * w + xx;
+                            if (mc[r] && comp[r] < 0) { comp[r] = L; stk.push_back(r); }
+                        }
+                }
+                cross.push_back(out ? 1 : 0);
+            }
+            /* only thin crossing parts are occluders: the component's largest inner distance inside the seed is
+             * at most sd_thin of the seed's (a subject part that runs on out of the seed is thick) */
+            {
+                std::vector<uint8_t> in(n);
+                for (int i = 0; i < n; i++) in[i] = C.inbox[i] && mc[i];
+                std::vector<int> din;
+                chamfer(in.data(), w, h, false, din);
+                std::vector<int> thick(cross.size(), 0);
+                for (int i = 0; i < n; i++)
+                    if (in[i]) thick[comp[i]] = std::max(thick[comp[i]], din[i]);
+                for (size_t L = 0; L < cross.size(); L++)
+                    if (cross[L] && thick[L] > P.sd_thin * seed_dmax) cross[L] = 0;
+            }
+            for (int i = 0; i < n; i++)
+                if (C.inbox[i] && mc[i]) {
+                    nin++;
+                    if (cross[comp[i]]) nocc++;
+                }
+            occ[c] = nin > 0 && nocc >= P.sd_occ * nin;
+            if (occ[c])
+                for (int i = 0; i < n; i++)
+                    if (C.inbox[i] && mc[i] && cross[comp[i]]) occpix[i] = 1;
+        }
+    }
+    /* seeded call: occluder cells join the background sample (with a weight that gives them at least 1 / kbg
+     * of it, so the background model has a component for them) and the ring background model is refitted,
+     * so the cut removes the occluder from the seed */
+    if (seed) {
+        int added = 0;
+        for (int i = 0; i < n; i++) added += occpix[i] && C.ringw[i] <= 0;
+        if (added > 0) {
+            const float wo = std::max(1.0f, (float)C.nring / ((float)P.kbg * added));
+            for (int i = 0; i < n; i++)
+                if (occpix[i] && C.ringw[i] <= 0) C.ringw[i] = wo;
+            C.nring += added;
+            GMM b0;
+            init_gmm(b0, lab.data(), C.ringw.data(), n, P.kbg, P.var_min, lbl);
+            if (b0.k > 0) {
+                C.bg0 = b0;
+                for (int i = 0; i < n; i++) C.lbg0[i] = C.bg0.logp(&lab[3 * (size_t)i]);
+                std::vector<float> v;
+                for (int i = 0; i < n; i++)
+                    if (C.ringw[i] > 0) v.push_back(-C.lbg0[i]);
+                std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+                C.ring_med = v[v.size() / 2];
+            }
         }
     }
     int cbest = -1;
     double pbest = 0.0;
+    bool any_ok = false;
+    for (int c = 0; c < C.nc; c++) any_ok |= W[c] > 0 && !occ[c];
     for (int c = 0; c < C.nc; c++)
-        if (W[c] > 0) {
+        if (W[c] > 0 && (!any_ok || !occ[c])) {
             double unlike = std::min(1.0, std::max(0.1, U[c] / W[c] / 4.0));
             double pre = W[c] / Wt * unlike * (1.0 - P.bs_disc * std::min(1.0, BS[c] / P.bs_sat));
             if (cbest < 0 || pre > pbest) { cbest = c; pbest = pre; }
@@ -1064,8 +1232,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
 #ifdef SHARP_SUBJ_TUNE
     if (std::getenv("SHARP_SUBJ_V"))
         for (int c = 0; c < C.nc; c++)
-            std::fprintf(stderr, "cl %d W %.3f U %.2f BS %.3f%s\n", c, W[c] / Wt, W[c] > 0 ? U[c] / W[c] : 0.0, BS[c],
-                         c == cbest ? " best" : "");
+            std::fprintf(stderr, "cl %d W %.3f U %.2f BS %.3f%s%s\n", c, W[c] / Wt, W[c] > 0 ? U[c] / W[c] : 0.0, BS[c],
+                         c == cbest ? " best" : "", occ[c] ? " occluder" : "");
     {
         std::vector<float> v(n);
         for (int i = 0; i < n; i++) v[i] = C.cl[i] < 0 ? 0.f : 60.f + 60.f * C.cl[i];
@@ -1078,9 +1246,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     if (cbest >= 0) {
         bool join[8] = {false};
         join[cbest] = true;
-        if (P.join_u > 0)
+        const float ju = seed ? P.sd_join_u : P.join_u;
+        if (ju > 0)
             for (int c = 0; c < C.nc; c++)
-                if (W[c] > 0 && U[c] / W[c] >= P.join_u && BS[c] <= P.join_bs && W[c] / Wt >= P.join_w) join[c] = true;
+                if (W[c] > 0 && !occ[c] && U[c] / W[c] >= ju && BS[c] <= P.join_bs && W[c] / Wt >= P.join_w) join[c] = true;
         std::vector<uint8_t> hard(n);
         std::vector<float> sw(n);
         std::vector<int> sl(n, 0);
@@ -1102,8 +1271,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
                 size_t i = (size_t)y * w + x;
-                cand[i] = std::fabs(x + 0.5f - bcx) <= zx && std::fabs(y + 0.5f - bcy) <= zy && C.ringw[i] <= 0 &&
-                          -C.lbg0[i] - C.ring_med > P.fb_sal;
+                bool zone = seed ? sD[i] != 0 : std::fabs(x + 0.5f - bcx) <= zx && std::fabs(y + 0.5f - bcy) <= zy;
+                cand[i] = zone && C.ringw[i] <= 0 && -C.lbg0[i] - C.ring_med > P.fb_sal;
             }
         int ncomp = 0, bestc = -1;
         double bests = 0.0;
@@ -1140,7 +1309,21 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
             }
             Seg S;
             std::vector<int> sl(n, 0);
-            if (segment(C, hard, sw, sl, S) && (!found || S.obj > best.obj)) {
+            /* seeded call: the fallback competes by objectness x how much of the seed core it covers (a
+             * salient occluder at the seed's edge does not replace a weak but central subject) */
+            auto score = [&](const Seg &g) {
+                if (!seed) return (double)g.obj;
+                double a = 0.0, t = 0.0;
+                for (int i = 0; i < n; i++) { t += C.cw[i]; if (g.keep[i]) a += C.cw[i]; }
+                return g.obj * std::min(1.0, t > 0 ? P.sd_fbcov * a / t : 0.0);
+            };
+            bool ok = segment(C, hard, sw, sl, S);
+#ifdef SHARP_SUBJ_TUNE
+            if (std::getenv("SHARP_SUBJ_V"))
+                std::fprintf(stderr, "fallback obj %.3f score %.3f vs first obj %.3f score %.3f\n", ok ? S.obj : -1.f,
+                             ok ? score(S) : -1.0, found ? best.obj : -1.f, found ? score(best) : -1.0);
+#endif
+            if (ok && (!found || score(S) > score(best))) {
                 best = std::move(S);
                 found = true;
                 used_fb = 1;
@@ -1250,6 +1433,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         g.run();
         for (int b = 0; b < nb; b++) M[(size_t)by[b] * width + bx[b]] = (uint8_t)g.is_source(b);
     }
+    if (seed) hybrid_mask(seed, width, height, box, P.sd_near, M);
     int ax0 = width, ay0 = height, ax1 = 0, ay1 = 0, area = 0;
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
@@ -1277,7 +1461,14 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
 extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                            const int box[4], sharp_subject *out, uint8_t *mask)
 {
-    return subject_run(rgb, width, height, stride, box, out, mask, nullptr);
+    return subject_run(rgb, width, height, stride, box, nullptr, out, mask, nullptr);
+}
+
+extern "C" SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                                  const int box[4], const uint8_t *seed, sharp_subject *out,
+                                                  uint8_t *mask)
+{
+    return subject_run(rgb, width, height, stride, box, seed, out, mask, nullptr);
 }
 
 #ifdef SHARP_SUBJ_TUNE
@@ -1286,6 +1477,6 @@ extern "C" SHARP_API int sharp_subject_rgb_feat(const uint8_t *rgb, int width, i
 {
     if (feat)
         for (int i = 0; i < NFEAT; i++) feat[i] = NAN;
-    return subject_run(rgb, width, height, stride, box, out, mask, feat);
+    return subject_run(rgb, width, height, stride, box, nullptr, out, mask, feat);
 }
 #endif
