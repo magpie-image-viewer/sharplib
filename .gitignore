@@ -1,4 +1,25 @@
+# Build directories
 build/
+build_*/
+build-*/
+cmake-build-*/
+out/
+compile_commands.json
+
+# Editors and tools
+.vs/
+.vscode/
+.idea/
+.cache/
+
+# Python
 __pycache__/
 *.pyc
-build_tune/
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Libraries copied next to the sources
+/*.so
+/*.dll

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """ctypes binding to libsharp (see ../include/sharp.h). No dependencies beyond the standard
 library; numpy arrays are accepted where an image is expected but numpy is not required.
 

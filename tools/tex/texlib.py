@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Texture-sharpness measure (hiso-tex), Python reference of the library's `tx_*` fields.
 
 Operators (as the C++ kernel computes them):

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Paired LOBO OOF AUC / accuracy of the default spec (es_c50, es_n50, ob_q25) against the default spec
 plus a texture term, on the 249 rated frames, with burst-cluster bootstrap CIs.
 
@@ -10,7 +11,8 @@ import numpy as np, pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import evaluate as ev  # noqa: E402
-W = '$R52_DATA/sharplib_work'
+import _paths  # noqa: E402
+W = _paths.data('sharplib_work')
 BASE = ['es_c50', 'es_n50', 'ob_q25']
 
 

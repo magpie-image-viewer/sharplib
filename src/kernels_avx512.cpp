@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* avx512 instantiation of the kernels (see kernels_impl.inl, simd.h). */
 #if SHARP_AVX512_YMM
 #define SHARP_ISA_LEVEL 1     /* experiment: 256-bit vectors on the AVX-512 unit */

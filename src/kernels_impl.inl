@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Sharpness kernels, compiled once per ISA (see simd.h). Included by kernels_*.cpp inside a
  * namespace with SHARP_ISA_LEVEL and SHARP_ISA_NS set. Everything element-wise goes through the
  * VF vector type; the per-tile / per-point stages (quantiles, edge points) are scalar.

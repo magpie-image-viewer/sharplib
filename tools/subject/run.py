@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Run the library's subject finder (sharp_subject_rgb) over the test set of tools/subject/prep.py.
 
     python3 tools/subject/run.py OUTDIR [--lib build/libsharp.so] [--set DIR] [-j 8] [--only ID ...] [--seed yolo]
@@ -16,7 +17,9 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
-SSD = '$R52_DATA'
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
+SSD = _paths.data()
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 

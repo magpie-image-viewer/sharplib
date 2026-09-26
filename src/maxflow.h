@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Boykov-Kolmogorov max-flow / min-cut (Y. Boykov, V. Kolmogorov, "An experimental comparison of
  * min-cut/max-flow algorithms for energy minimization in vision", PAMI 2004), written for the subject
  * finder's grid graphs. Integer capacities, index-based storage, no globals: one instance per call.
@@ -6,6 +7,11 @@
  *   g.add_tweights(i, cap_source, cap_sink);   // cost of cutting i from the source / from the sink
  *   g.add_edge(i, j, cap, rev_cap);
  *   g.run();  g.is_source(i)                   // source side = label 1
+ *
+ * The augment, orphan-adoption and terminal-weight code follows Vladimir Kolmogorov and Yuri Boykov's
+ * reference implementation MAXFLOW version 3.0x (maxflow.cpp, graph.h; Copyright 2001-2006 Vladimir
+ * Kolmogorov and Yuri Boykov, distributed under the GNU GPL), translated to index-based storage; the search
+ * trees are rebuilt on every run(). See CREDITS.md.
  *
  * is_source() is the set of nodes reachable from the source in the residual graph of the maximum flow.
  * That set is the same for every maximum flow (the smallest source side of a minimum cut), so the result

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Fast luma-only crop decoder for baseline JPEGs (the embedded full-size JPEG of Canon CR3 files).
  *
  * Why: libjpeg-turbo's cropped decode of the R5 II embedded JPEG (8192 x 5464, 4:2:2, no restart
@@ -587,7 +588,13 @@ static SJ_INLINE int decode_ac(Reader &r, const Huff &h, const int32_t *qz, int3
 /* Inverse DCT: the libjpeg "islow" integer algorithm (jidctint.c, CONST_BITS 13, PASS1_BITS 2), which
  * turbojpeg uses by default and whose SIMD versions are bit-exact with it, so the pixels match the
  * turbojpeg path exactly. blk: dequantised coefficients in natural order. Writes the block pixels
- * [xa, xb) x [ya, yb) to out (row stride os, origin at pixel (xa, ya)). */
+ * [xa, xb) x [ya, yb) to out (row stride os, origin at pixel (xa, ya)).
+ *
+ * This function is adapted from jidctint.c of the Independent JPEG Group's libjpeg
+ * (Copyright (C) 1991-1998, Thomas G. Lane), which implements the Loeffler-Ligtenberg-Moschytz
+ * algorithm; the variable names, fixed-point constants and pass structure follow that file. The changes
+ * are the coefficient input format, the partial-block output window and float output. This software is
+ * based in part on the work of the Independent JPEG Group; see CREDITS.md for the IJG license terms. */
 static void idct_put(const int32_t *blk, int last, int xa, int xb, int ya, int yb, float *out, ptrdiff_t os)
 {
     enum { CB = 13, P1 = 2 };

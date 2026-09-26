@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Occluder rejection for the mask-aware features (Subject mode, sharp_measure_mask_ex_u8).
  *
  * A foreground object that crosses the subject in focus (a leaf, a twig, a grass blade, a fence wire)

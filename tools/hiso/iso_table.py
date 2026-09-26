@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Per-ISO table over the full manifest: label-free band shares on every frame, and accuracy, AUC and
 balanced accuracy per ISO bin on the user-rated frames (out of fold, plus the shipped model in sample).
 
     iso_table.py --box feat.csv [--frames frames.csv] [--spec 'name:col1,col2,...' ...]
 
-feat.csv: build/sharp_cli --out feat.csv $W/frames.csv (the library's own decode, box and default model).
+feat.csv: build/sharp_cli --out feat.csv $R52_DATA/sharplib_work/frames.csv (the library's own decode, box and default model).
 Rows:
   all frames      number of frames per bin and the share the library passes (band sharp or likely);
                   no labels involved

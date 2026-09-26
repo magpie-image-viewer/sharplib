@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* scalar instantiation of the kernels (see kernels_impl.inl, simd.h). */
 #define SHARP_ISA_LEVEL 0
 #define SHARP_ISA_NS isa_scalar

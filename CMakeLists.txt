@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 # sharp: CPU-only sharpness / focus features with runtime ISA dispatch (scalar, AVX2, AVX-512).
 #
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

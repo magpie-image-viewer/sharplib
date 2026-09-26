@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Fit a logistic model's coefficients for src/sharp.cpp and report its out-of-fold accuracy.
 
 Ridge 1e-2 on standardised features (tools/evaluate.py) of the user's ratings (sharp = pass) over
@@ -8,7 +9,7 @@ are printed in the raw feature units that model_default() uses; the accuracy pri
 out of fold for the same specification (LOBO, 10-fold x 20 grouped by burst, cluster-bootstrap CI).
 
     SHARP_LIB=build/libsharp.so fit_model.py --box feat.csv --cols es_c50,es_n50,ob_q25
-feat.csv: build/sharp_cli --out feat.csv $W/frames.csv (the library's own decode and box).
+feat.csv: build/sharp_cli --out feat.csv $R52_DATA/sharplib_work/frames.csv (the library's own decode and box).
 """
 import argparse, os, sys
 import numpy as np

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tile-coverage evaluation (hiso-cover): measure and report es_n / es_c tile layouts selected by SHARP_TILES.
 
     cover_eval.py measure base legacy              # the version-2 layout (SHARP_TILES=legacy); the paired baseline
@@ -8,7 +9,7 @@
 The rejected layouts of README "Tried and rejected" were measured at commit 332d2fd, whose SHARP_TILES took
 "layout,tile_min,q50,cand_scale" (src/internal.h there): e.g. 'measure anc 1', 'measure t80s 1,80,0.5,1',
 'measure ind5 5' (the layout that became the default).
-Outputs in $W/hiso/cover/: full_TAG.csv (837 frames), shift_TAG.csv (rated frames, box moved by dx, dy in
+Outputs in $R52_DATA/sharplib_work/hiso/cover/: full_TAG.csv (837 frames), shift_TAG.csv (rated frames, box moved by dx, dy in
 {-32,-16,0,16,32}), r2s_TAG_{192,384}.csv (real2, the same shifts), r2_/r1_TAG_{192,384}.csv, lad_TAG.csv,
 pair_TAG.csv (R52_6489 / 6490, shifted), place_TAG.csv (synthetic feature placement).
 
@@ -31,8 +32,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import evaluate as ev  # noqa: E402
+import _paths  # noqa: E402
 
-W = '$R52_DATA/sharplib_work'
+W = _paths.data('sharplib_work')
 OUT = f'{W}/hiso/cover'
 R2 = f'{W}/hiso/real2/real2_manifest.csv'
 R1 = f'{W}/hiso/real/real_manifest.csv'
@@ -41,7 +43,7 @@ FULL = f'{W}/frames.csv'
 CLI = os.path.join(ROOT, 'build', 'sharp_cli')
 SPEC = ['es_c50', 'es_n50', 'ob_q25']
 SHIFTS = [(dx, dy) for dy in (-32, -16, 0, 16, 32) for dx in (-32, -16, 0, 16, 32)]
-PAIR = $R52_RAWS/park1/100EOSR5/R52_6489.CR3', $R52_RAWS/park1/100EOSR5/R52_6490.CR3']
+PAIR = ['park1/100EOSR5/R52_6489.CR3', 'park1/100EOSR5/R52_6490.CR3']  # under R52_RAWS
 PAIR_BOX = (3900, 2514, 4092, 2706)
 auc2 = lambda a, b: float((np.asarray(a)[:, None] > np.asarray(b)[None, :]).mean()
                           + 0.5 * (np.asarray(a)[:, None] == np.asarray(b)[None, :]).mean())
@@ -86,7 +88,7 @@ def manifests():
         r2 = r2[r2.exclude == '']
         for col, n in (('af_box', '192'), ('box384', '384')):
             shifted(r2, col).to_csv(f'{OUT}/man_r2s_{n}.csv', index=False)
-        pd.DataFrame([dict(path=p, iso=8000, af_box=','.join(map(str, PAIR_BOX))) for p in PAIR]).pipe(
+        pd.DataFrame([dict(path=_paths.raws(p), iso=8000, af_box=','.join(map(str, PAIR_BOX))) for p in PAIR]).pipe(
             lambda d: shifted(d, 'af_box')).to_csv(f'{OUT}/man_pair.csv', index=False)
 
 
@@ -99,8 +101,9 @@ ladder_eval.measure(lad, '').to_csv(sys.argv[2], index=False)
 '''
 
 PLACE_CODE = r'''
-import sys, io, numpy as np, pandas as pd
+import os, sys, io, numpy as np, pandas as pd
 sys.path.insert(0, sys.argv[2])
+RAWS = os.environ.get('R52_RAWS') or sys.exit('R52_RAWS is not set: point it at the root directory of the CR3 raws')
 import sharplib
 from PIL import Image
 rows = []
@@ -110,8 +113,8 @@ def gblur(a, s):
     a = np.apply_along_axis(lambda v: np.convolve(np.pad(v, r, mode='edge'), k, 'valid'), 0, a)
     return np.apply_along_axis(lambda v: np.convolve(np.pad(v, r, mode='edge'), k, 'valid'), 1, a)
 # (source CR3, 192 px box, patch centre in box pixels): the eye of R52_6490, and a 40 px feather/edge detail of 6489
-SRC = $R52_RAWS/park1/100EOSR5/R52_6490.CR3', (3900, 2514, 4092, 2706), (173, 130)),
-       $R52_RAWS/park1/100EOSR5/R52_6489.CR3', (3900, 2514, 4092, 2706), (100, 60))]
+SRC = [(os.path.join(RAWS, 'park1', '100EOSR5', 'R52_6490.CR3'), (3900, 2514, 4092, 2706), (173, 130)),
+       (os.path.join(RAWS, 'park1', '100EOSR5', 'R52_6489.CR3'), (3900, 2514, 4092, 2706), (100, 60))]
 PS, M = 40, 48
 for si, (path, box, (pcx, pcy)) in enumerate(SRC):
     jpg = sharplib.cr3_jpeg(path)[2]

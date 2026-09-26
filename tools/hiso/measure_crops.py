@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Measure extracted crops (extract_crops.py) with the library; optional per-crop transform.
 
     measure_crops.py CROP_DIR OUT.csv

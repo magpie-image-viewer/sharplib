@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Subject finder (sharp_subject_rgb): GrabCut-lite around the AF box.
  *
  * 1. The region is area-averaged to a low-res grid (long side ~Prm::grid px) and converted to CIE Lab.

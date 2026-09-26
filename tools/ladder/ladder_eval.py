@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Measure every rung of the ISO ladder with the library and report invariance against the clean rung.
 
-    SHARP_LIB=build/libsharp.so python3 tools/ladder/ladder_eval.py --ladder $W/hiso/A/ladder/ladder.csv \
-        --out $W/hiso/A/r1_ladder_feats.csv [--isa avx512] [--r52 <repo>]
+    SHARP_LIB=build/libsharp.so python3 tools/ladder/ladder_eval.py --ladder $R52_DATA/sharplib_work/hiso/A/ladder/ladder.csv \
+        --out $R52_DATA/sharplib_work/hiso/A/r1_ladder_feats.csv [--isa avx512] [--r52 <r52 checkout>]
 
 Per rung it prints, for each feature, the median difference to the clean rung of the same frame
 (bias) and the half inter-quartile range of that difference (spread, robust), plus the share of frames
@@ -19,10 +20,12 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'python'))
 import sharplib  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
 
 FEATS = ['noise_sigma', 'es_q75', 'es_n50', 'es_c50', 'hf_snr', 'hf_n', 'ob_q25', 'p_sharp']
 PASS = ('sharp', 'likely')
-SSD = '$R52_DATA'
+SSD = _paths.data()
 
 
 def measure(lad, isa):

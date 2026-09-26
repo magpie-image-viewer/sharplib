@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Extract the grey box crops (box + 64 px margin, clipped) of a manifest from the CR3s' embedded
 JPEGs into PNG files, plus an index CSV with the box in crop coordinates. Read-only on the CR3s.
 

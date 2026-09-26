@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build the subject-finder test set: for every single-box frame of the r52 test selection, the
 detector's search region in colour plus the YOLO reference subject (box, confidence, mask).
 
@@ -15,7 +16,7 @@ A CPU subject finder reads <id>.png and the AF box in region pixels ((box - R[:2
 mask on the same grid; tools/subject/eval.py scores it.
 
 The frame list, the burst geometry (previous box, frozen flag) and the detector come from the r52
-checkout (R52_REPO, default <repo>): the same frames as
+checkout (R52_REPO, default: the sibling checkout ../r52): the same frames as
 analysis-scripts/focus_abs/cpp_model.py rates. The raws are only read. For a small extra set of hand-picked
 frames from another shoot, pass its --cache, --raw, --out and --only STEM ...
 """
@@ -24,14 +25,16 @@ from concurrent.futures import ProcessPoolExecutor
 for _v in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(_v, '1')
 
-R52 = os.environ.get('R52_REPO', '<repo>')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
+R52 = _paths.repo()
 sys.path.insert(0, R52)
 sys.path.insert(0, os.path.join(R52, 'analysis-scripts', 'park1-work', 'focus_abs'))
 import numpy as np                              # noqa: E402
 from PIL import Image                           # noqa: E402
 from field import cr3, subject, tjdec           # noqa: E402
 
-SSD = '$R52_DATA'
+SSD = _paths.data()
 LONG_MIN = 512
 
 

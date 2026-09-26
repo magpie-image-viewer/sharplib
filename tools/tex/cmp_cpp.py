@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Compare the library's texture fields (tx, tx_ok, tx_s) with the Python reference (texlib via
 run_tex.py) on the real2 crops.  cmp_cpp.py CROPDIR REF_CSV [--isa scalar|avx2|avx512]"""
 import argparse, os, sys

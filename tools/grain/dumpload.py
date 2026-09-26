@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Load SHARP_GRAIN_DUMP block files into per-frame estimator tables (hiso-grain experiments)."""
 import numpy as np, pandas as pd
 

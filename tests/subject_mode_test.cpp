@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Tests of the Subject-mode calls: the seeded subject finder (sharp_subject_rgb_seeded) and the
  * mask-aware sharpness features (sharp_measure_mask_u8, sharp_measure_mask_debug_u8, and
  * sharp_measure_mask_ex_u8 with occluder rejection). */

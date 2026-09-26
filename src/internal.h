@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Internal types shared by the dispatcher and the per-ISA kernels. */
 #pragma once
 #include <cstddef>

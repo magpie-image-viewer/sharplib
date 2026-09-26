@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Prototype texture measures on the real2 crops. Writes a CSV of per-frame values for both boxes."""
 import argparse, os, sys
 import numpy as np, pandas as pd, cv2

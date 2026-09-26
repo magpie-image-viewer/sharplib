@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Band invariance of candidate logistic models on the ISO ladder.
 
 Each model (a list of feature columns) is fitted, as tools/evaluate.py does (ridge 1e-2 on
@@ -21,8 +22,9 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import evaluate as ev  # noqa: E402
+import _paths  # noqa: E402
 
-W = '$R52_DATA/sharplib_work'
+W = _paths.data('sharplib_work')
 
 
 def fit(r, cols):

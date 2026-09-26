@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Public C ABI: ISA dispatch, region logic, decision model, JPEG / CR3 front ends. */
 #define SHARP_BUILD 1
 #include "sharp.h"

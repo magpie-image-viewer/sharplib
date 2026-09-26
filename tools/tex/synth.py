@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """False-sharpness check on the synthetic ISO ladder: take ISO 100 crops of the real2 scenes, add grain
 with the camera's measured noise spectrum and sigma(brightness) (tools/ladder noise model, calibrated
 through the JPEG re-encode like make_ladder.py), re-encode with the camera's luma table, and compute
 the texture measure (texlib, all grain variants) at the rung's ISO.
 
-    synth.py --tex $W/hiso/tex --prior prior_real1.npz --model $W/hiso/A/ladder/noise_model.npz --out synth.csv
+    synth.py --tex $R52_DATA/sharplib_work/hiso/tex --prior prior_real1.npz --model $R52_DATA/sharplib_work/hiso/A/ladder/noise_model.npz --out synth.csv
 """
 import argparse, os, sys
 import numpy as np, pandas as pd, cv2
