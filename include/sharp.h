@@ -296,6 +296,22 @@ SHARP_API int  sharp_measure_debug_f32(const float *img, int width, int height, 
                                        const int box[4], float iso, sharp_features *out, sharp_debug *dbg);
 SHARP_API void sharp_debug_free(sharp_debug *dbg);
 
+/* Subject finder (CPU, experimental): the extent of the subject the AF box sits on, from colour.
+ * rgb: interleaved 8-bit RGB (3 bytes per pixel, rows `stride` bytes apart), for example the region
+ * around the AF box that a subject detector would search; box: the AF box in that image's pixels
+ * (x0, y0, x1, y1, exclusive end). mask: width x height bytes (row stride = width) that receive
+ * 255 on subject pixels and 0 elsewhere; it may be NULL. Returns SHARP_OK and fills out (out->conf 0
+ * when no subject could be separated from the background), or a negative SHARP_E_* code. */
+typedef struct sharp_subject {
+    int   box[4];     /* bounding box of the mask (x0, y0, x1, y1), all 0 when none */
+    float conf;       /* 0..1: how clearly the subject separates from its surroundings; 0 = none */
+    int   area;       /* subject pixels */
+    float ms;         /* time taken */
+} sharp_subject;
+
+SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                const int box[4], sharp_subject *out, uint8_t *mask);
+
 #ifdef __cplusplus
 }
 #endif

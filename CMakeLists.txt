@@ -30,7 +30,8 @@ endif()
 
 # kernels_<isa>_dbg.cpp: the debug kernel (sharp_measure_debug_*) in units of its own, so the normal kernel compiles
 # exactly as without it
-set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp)
+set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
+    src/subject.cpp)
 if(SHARP_X86)
   list(APPEND SHARP_SOURCES src/kernels_avx2.cpp src/kernels_avx512.cpp src/kernels_avx2_dbg.cpp src/kernels_avx512_dbg.cpp)
 endif()

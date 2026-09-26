@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Run the library's subject finder (sharp_subject_rgb) over the test set of tools/subject/prep.py.
+
+    python3 tools/subject/run.py OUTDIR [--lib build/libsharp.so] [--set DIR] [-j 8] [--only ID ...]
+
+Writes OUTDIR/<id>.png (the mask, 0 / 255, on the region grid; no file when conf is 0) and
+OUTDIR/<id>.json ({"conf", "area", "ms"}), then prints the median and 95th percentile time per frame.
+Score the result with tools/subject/eval.py OUTDIR.
+"""
+import argparse, ctypes, json, os, sys, time
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np
+from PIL import Image
+
+SSD = '$R52_DATA'
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class Subject(ctypes.Structure):
+    _fields_ = [('box', ctypes.c_int * 4), ('conf', ctypes.c_float), ('area', ctypes.c_int), ('ms', ctypes.c_float)]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('out')
+    ap.add_argument('--lib', default=os.path.join(HERE, '..', '..', 'build', 'libsharp.so'))
+    ap.add_argument('--set', default=f'{SSD}/subject_cpu/set')
+    ap.add_argument('-j', type=int, default=8)
+    ap.add_argument('--only', nargs='*')
+    a = ap.parse_args()
+    lib = ctypes.CDLL(os.path.abspath(a.lib))
+    f = lib.sharp_subject_rgb
+    f.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.POINTER(ctypes.c_int),
+                  ctypes.POINTER(Subject), ctypes.c_void_p]
+    f.restype = ctypes.c_int
+    meta = [json.loads(l) for l in open(f'{a.set}/meta.jsonl')]
+    if a.only:
+        meta = [m for m in meta if m['id'] in a.only or m['file'].split('.')[0] in a.only]
+    os.makedirs(a.out, exist_ok=True)
+
+    def one(m):
+        rgb = np.ascontiguousarray(np.asarray(Image.open(f"{a.set}/{m['id']}.png").convert('RGB')))
+        h, w = rgb.shape[:2]
+        R, sc = m['R'], m['sc']
+        b = m['box']
+        box = (ctypes.c_int * 4)(int(round((b[0] - R[0]) / sc)), int(round((b[1] - R[1]) / sc)),
+                                 int(round((b[2] - R[0]) / sc)), int(round((b[3] - R[1]) / sc)))
+        mask = np.zeros((h, w), np.uint8)
+        s = Subject()
+        t = time.perf_counter()
+        rc = f(rgb.ctypes.data, w, h, w * 3, box, ctypes.byref(s), mask.ctypes.data)
+        ms = (time.perf_counter() - t) * 1e3
+        conf = float(s.conf) if rc == 0 else 0.0
+        if os.path.exists(f"{a.out}/{m['id']}.png"):
+            os.remove(f"{a.out}/{m['id']}.png")
+        if conf > 0 and mask.any():
+            Image.fromarray(mask).save(f"{a.out}/{m['id']}.png")
+        json.dump(dict(rc=rc, conf=conf, area=int(s.area), ms=ms), open(f"{a.out}/{m['id']}.json", 'w'))
+        return ms, rc
+
+    if not meta:
+        sys.exit('no frames selected')
+    with ThreadPoolExecutor(a.j) as ex:
+        r = list(ex.map(one, meta))
+    ms = np.array([x for x, _ in r])
+    bad = sum(rc != 0 for _, rc in r)
+    print(f'{len(r)} frames, {bad} errors, ms/frame median {np.median(ms):.1f}, p95 {np.percentile(ms, 95):.1f} '
+          f'(wall per frame with -j {a.j}; single-thread cost = these with -j 1)')
+
+
+if __name__ == '__main__':
+    main()
