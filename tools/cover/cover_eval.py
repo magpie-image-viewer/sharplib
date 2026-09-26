@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Tile-coverage evaluation (hiso-cover): measure and report es_n / es_c tile layouts selected by SHARP_TILES.
 
-    cover_eval.py measure base legacy              # the version-2 layout (SHARP_TILES=0); required for the paired figures
-    cover_eval.py measure anc 1                    # anchored edge tiles
-    cover_eval.py measure t80 1,80,0.5,1           # anchored, tile about half the box (>= 80 px), scaled minimums
-    cover_eval.py report TAG [TAG ...] [--parts shift,pair,place,full,burst,ladder,real,speed]
+    cover_eval.py measure base legacy              # the version-2 layout (SHARP_TILES=legacy); the paired baseline
+    cover_eval.py measure def default              # the library default (SHARP_TILES unset)
+    cover_eval.py report TAG [TAG ...] [--base base] [--parts full,shift,pair,place,burst,ladder,real]
 
-SHARP_TILES="layout,tile_min,q50,cand_scale" (src/internal.h); the tag 'default' measures with SHARP_TILES unset.
+The rejected layouts of README "Tried and rejected" were measured at commit 332d2fd, whose SHARP_TILES took
+"layout,tile_min,q50,cand_scale" (src/internal.h there): e.g. 'measure anc 1', 'measure t80s 1,80,0.5,1',
+'measure ind5 5' (the layout that became the default).
 Outputs in $W/hiso/cover/: full_TAG.csv (837 frames), shift_TAG.csv (rated frames, box moved by dx, dy in
 {-32,-16,0,16,32}), r2s_TAG_{192,384}.csv (real2, the same shifts), r2_/r1_TAG_{192,384}.csv, lad_TAG.csv,
 pair_TAG.csv (R52_6489 / 6490, shifted), place_TAG.csv (synthetic feature placement).
@@ -271,8 +272,8 @@ def place_report(tag, c):
     return out
 
 
-def full_report(tag, cb, cv, boot=2000):
-    rb = rated(f'{OUT}/full_base.csv')
+def full_report(tag, cb, cv, boot=2000, base='base'):
+    rb = rated(f'{OUT}/full_{base}.csv')
     rv = rated(f'{OUT}/full_{tag}.csv')
     assert (rb.path.to_numpy() == rv.path.to_numpy()).all()
     y = (rb.rating == 'sharp').to_numpy(int)
@@ -310,8 +311,8 @@ def burst_pairs(r):
     return pd.DataFrame(out, columns=['hi', 'lo', 'grp'])
 
 
-def burst_report(tag, cb, cv, boot=2000):
-    rb = rated(f'{OUT}/full_base.csv')
+def burst_report(tag, cb, cv, boot=2000, base='base'):
+    rb = rated(f'{OUT}/full_{base}.csv')
     rv = rated(f'{OUT}/full_{tag}.csv')
     P = burst_pairs(rb)
     ug = P.grp.unique(); by = {k: np.nonzero(P.grp.to_numpy() == k)[0] for k in ug}
@@ -382,12 +383,13 @@ def main():
     ap.add_argument('cmd', choices=['measure', 'report'])
     ap.add_argument('args', nargs='+')
     ap.add_argument('--parts', default='full,shift,pair,place,burst,ladder,real')
+    ap.add_argument('--base', default='base')
     a = ap.parse_args()
     parts = a.parts.split(',')
     if a.cmd == 'measure':
         measure(a.args[0], a.args[1] if len(a.args) > 1 else 'default', parts)
         return
-    cb = refit('base')
+    cb = refit(a.base)
     for tag in a.args:
         c = refit(tag)
         print(f'== {tag}: refit b0 {c["b0"]:.5f} es_c50 {c["b"][0]:.5f} es_n50 {c["b"][1]:.5f} ob_q25 {c["b"][2]:.5f} '
@@ -403,9 +405,9 @@ def main():
             for s in place_report(tag, c):
                 print(' place ' + s)
         if 'full' in parts:
-            print(' full ' + full_report(tag, cb, c))
+            print(' full ' + full_report(tag, cb, c, base=a.base))
         if 'burst' in parts:
-            print(' ' + burst_report(tag, cb, c))
+            print(' ' + burst_report(tag, cb, c, base=a.base))
         if 'ladder' in parts and ex(f'{OUT}/lad_{tag}.csv'):
             print(' ladder ' + ladder_report(tag, c))
         if 'real' in parts and ex(f'{OUT}/r2_{tag}_192.csv'):
