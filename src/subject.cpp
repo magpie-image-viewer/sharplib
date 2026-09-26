@@ -1,12 +1,804 @@
-/* Subject finder (sharp_subject_rgb): placeholder. The experiment branches (subj-*) replace this file
- * with a CPU subject finder; tools/subject/ holds the test set, the driver and the evaluation. */
+/* Subject finder (sharp_subject_rgb): GrabCut-lite around the AF box.
+ *
+ * 1. The region is area-averaged to a low-res grid (long side ~Prm::grid px) and converted to CIE Lab.
+ * 2. Background colour model: a GMM fitted to the region's border ring. Seeding: the pixels of the AF box
+ *    core are split into a few colour clusters; the cluster with the best product of core share and
+ *    unlikeness to the ring background is the seed colour, its pixels in the inner box are hard seeds.
+ *    Ring pixels of the seed colour leave the background model (the subject may reach the border).
+ *    The foreground GMM starts from the seed colour and the box pixels unlike the background.
+ * 3. GrabCut rounds: unary costs from the two GMMs (plus a weak distance prior), 8-way contrast-sensitive
+ *    pairwise costs (gamma exp(-beta |dz|^2) / dist, beta from the mean contrast), min-cut by
+ *    Boykov-Kolmogorov max-flow (maxflow.h), then hard-EM refits of the GMMs from the labels.
+ * 4. The foreground is reduced to the 8-connected parts holding the seeds and small enclosed holes are
+ *    filled. objectness = separation of the two models along the cut x no leak (a mask that fills the
+ *    region or runs along its border) x (1 - share of the ring that has the seed colour).
+ * 5. Fallback when the box seed gives no clear object (objectness < fb_obj; the box on sky beside a
+ *    flying bird, or next to the subject): the most salient blob near the box (pixels far above the
+ *    ring median of -log p under the background model, weighted by closeness to the box) seeds a second
+ *    GrabCut; the more object-like of the two wins.
+ * 6. conf = objectness; below conf_min the result is "no subject" (conf 0, empty mask).
+ * 7. Back to the region grid: labels are copied, and the band of low-res cells around the boundary is
+ *    cut again at the region grid (final GMMs as unaries, 8-way contrast pairwise terms, the fixed
+ *    pixels outside the band as terminal costs), so the outline follows the region's own edges. */
 #include "internal.h"
+#include "maxflow.h"
+#include <algorithm>
+#include <cfloat>
+
+namespace {
+
+using sharp::MaxFlow;
+
+struct Prm {
+    int grid = 160;            /* low-res long side (px) */
+    int kfg = 5, kbg = 6;      /* GMM components */
+    int iters = 3;             /* GrabCut rounds */
+    float gamma = 20.0f;       /* pairwise weight */
+    float ring = 0.08f;        /* border ring width (share of the short side) for the first background model */
+    float core = 0.6f;         /* box core (share of the box side) whose colour clusters are the seed candidates */
+    float seed_core = 0.5f;    /* hard seeds: inner share of the box side */
+    int kseed = 3;             /* colour clusters of the box core */
+    float prior = 1.0f;        /* foreground cost at the region's far corner (nats) */
+    float prior_r0 = 1.0f;     /* no prior within this many box half-diagonals of the box centre */
+    float var_min = 4.0f;      /* covariance floor (Lab units^2) */
+    float hole = 0.15f;        /* fill holes smaller than this share of the mask */
+    float lscale = 1.0f;       /* weight of L against a, b */
+    float conf_min = 0.15f;    /* below this conf the result is "no subject" (conf 0) */
+    float ring_excl = 9.0f;    /* ring pixels within this squared Mahalanobis distance of the seed colour leave the
+                                  background model (0 = off) */
+    float gamma_r = 20.0f;     /* pairwise weight of the region-grid cut */
+    float uw_r = 1.0f;         /* unary weight of the region-grid cut */
+    int fb = 1;                /* 1: salient-blob fallback when the box seed gives no clear object */
+    float fb_obj = 0.5f;       /* the fallback runs when the box seed's objectness is below this */
+    float fb_zone = 3.0f;      /* fallback search zone: box half-sizes around the box centre */
+    float fb_sal = 12.0f;      /* salient pixel: -log p under the ring background above the ring median by this (nats) */
+};
+
+static inline float srgb_lin(float v)
+{
+    v *= 1.0f / 255.0f;
+    return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+}
+static inline float lab_f(float t)
+{
+    return t > 0.008856f ? std::cbrt(t) : 7.787f * t + 16.0f / 116.0f;
+}
+/* linear RGB -> Lab (D65) */
+static inline void lin_lab(float r, float g, float b, float lscale, float *o)
+{
+    float x = (0.4124f * r + 0.3576f * g + 0.1805f * b) / 0.95047f;
+    float y = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+    float z = (0.0193f * r + 0.1192f * g + 0.9505f * b) / 1.08883f;
+    float fx = lab_f(x), fy = lab_f(y), fz = lab_f(z);
+    o[0] = (116.0f * fy - 16.0f) * lscale;
+    o[1] = 500.0f * (fx - fy);
+    o[2] = 200.0f * (fy - fz);
+}
+
+/* ---- Gaussian mixture on 3-D colour ---- */
+struct Comp {
+    float m[3];
+    float ic[6];   /* inverse covariance: xx xy xz yy yz zz */
+    float c;       /* log(weight) - 0.5 log det - 1.5 log(2 pi) */
+    double w;
+};
+struct GMM {
+    int k = 0;
+    Comp g[8];
+    inline float lcomp(int j, const float *z) const
+    {
+        const Comp &q = g[j];
+        float dx = z[0] - q.m[0], dy = z[1] - q.m[1], dz = z[2] - q.m[2];
+        float d = q.ic[0] * dx * dx + q.ic[3] * dy * dy + q.ic[5] * dz * dz +
+                  2.0f * (q.ic[1] * dx * dy + q.ic[2] * dx * dz + q.ic[4] * dy * dz);
+        return q.c - 0.5f * d;
+    }
+    inline float logp(const float *z) const
+    {
+        float l[8], mx = -FLT_MAX;
+        for (int j = 0; j < k; j++) {
+            l[j] = lcomp(j, z);
+            if (l[j] > mx) mx = l[j];
+        }
+        float s = 0.0f;
+        for (int j = 0; j < k; j++) s += std::exp(l[j] - mx);
+        return mx + std::log(s);
+    }
+    inline int best(const float *z) const
+    {
+        int b = 0;
+        float bl = -FLT_MAX;
+        for (int j = 0; j < k; j++) {
+            float l = lcomp(j, z);
+            if (l > bl) { bl = l; b = j; }
+        }
+        return b;
+    }
+};
+
+/* one segmentation from one seed candidate */
+struct Seg {
+    std::vector<uint8_t> keep;
+    int area = 0, nh = 0;
+    float ring_seed = 0, fill = 0, fbord = 0, sep = 0, obj = 0;
+    GMM fg, bg;                /* colour models of the final cut */
+};
+
+struct Acc {
+    double w, s[3], ss[6];
+    void clear() { std::memset(this, 0, sizeof(*this)); }
+    void add(const float *z, double wt)
+    {
+        w += wt;
+        for (int c = 0; c < 3; c++) s[c] += wt * z[c];
+        ss[0] += wt * z[0] * z[0]; ss[1] += wt * z[0] * z[1]; ss[2] += wt * z[0] * z[2];
+        ss[3] += wt * z[1] * z[1]; ss[4] += wt * z[1] * z[2]; ss[5] += wt * z[2] * z[2];
+    }
+    void stats(double *m, double *cv, double var_min) const
+    {
+        double iw = w > 0 ? 1.0 / w : 0.0;
+        for (int c = 0; c < 3; c++) m[c] = s[c] * iw;
+        cv[0] = ss[0] * iw - m[0] * m[0]; cv[1] = ss[1] * iw - m[0] * m[1]; cv[2] = ss[2] * iw - m[0] * m[2];
+        cv[3] = ss[3] * iw - m[1] * m[1]; cv[4] = ss[4] * iw - m[1] * m[2]; cv[5] = ss[5] * iw - m[2] * m[2];
+        cv[0] += var_min; cv[3] += var_min; cv[5] += var_min;
+    }
+};
+
+/* principal eigenvector of a symmetric 3x3 (power iteration) */
+static void principal(const double *cv, double *v)
+{
+    v[0] = 1.0; v[1] = 0.7; v[2] = 0.4;
+    for (int it = 0; it < 30; it++) {
+        double x = cv[0] * v[0] + cv[1] * v[1] + cv[2] * v[2];
+        double y = cv[1] * v[0] + cv[3] * v[1] + cv[4] * v[2];
+        double z = cv[2] * v[0] + cv[4] * v[1] + cv[5] * v[2];
+        double n = std::sqrt(x * x + y * y + z * z);
+        if (n < 1e-12) break;
+        v[0] = x / n; v[1] = y / n; v[2] = z / n;
+    }
+}
+
+static void set_comp(Comp &q, const Acc &a, double wsum, double var_min)
+{
+    double m[3], c[6];
+    a.stats(m, c, var_min);
+    double det = c[0] * (c[3] * c[5] - c[4] * c[4]) - c[1] * (c[1] * c[5] - c[4] * c[2]) + c[2] * (c[1] * c[4] - c[3] * c[2]);
+    if (det < 1e-9) det = 1e-9;
+    double id = 1.0 / det;
+    q.ic[0] = (float)((c[3] * c[5] - c[4] * c[4]) * id);
+    q.ic[1] = (float)((c[2] * c[4] - c[1] * c[5]) * id);
+    q.ic[2] = (float)((c[1] * c[4] - c[2] * c[3]) * id);
+    q.ic[3] = (float)((c[0] * c[5] - c[2] * c[2]) * id);
+    q.ic[4] = (float)((c[1] * c[2] - c[0] * c[4]) * id);
+    q.ic[5] = (float)((c[0] * c[3] - c[1] * c[1]) * id);
+    for (int i = 0; i < 3; i++) q.m[i] = (float)m[i];
+    q.w = a.w;
+    double pw = a.w / (wsum > 0 ? wsum : 1.0);
+    if (pw < 1e-6) pw = 1e-6;
+    q.c = (float)(std::log(pw) - 0.5 * std::log(det) - 1.5 * std::log(2.0 * 3.14159265358979));
+}
+
+/* Orchard-Bouman style initial clustering: split the cluster with the largest weighted spread along its
+ * principal axis until k clusters. lab: n x 3, wt: weights (<= 0 = unused), lbl: out cluster per sample
+ * (-1 unused). Returns the number of clusters made. */
+static int split_clusters(const float *lab, const float *wt, int n, int k, int *lbl, double var_min)
+{
+    for (int i = 0; i < n; i++) lbl[i] = wt[i] > 0 ? 0 : -1;
+    int nc = 1;
+    while (nc < k) {
+        Acc a[8];
+        for (int c = 0; c < nc; c++) a[c].clear();
+        for (int i = 0; i < n; i++)
+            if (lbl[i] >= 0) a[lbl[i]].add(lab + 3 * i, wt[i]);
+        int bc = -1;
+        double be = 0.0, bv[3] = {0, 0, 0}, bm[3] = {0, 0, 0};
+        for (int c = 0; c < nc; c++) {
+            if (a[c].w <= 0) continue;
+            double m[3], cv[6], v[3];
+            a[c].stats(m, cv, 0.0);
+            principal(cv, v);
+            double lam = cv[0] * v[0] * v[0] + cv[3] * v[1] * v[1] + cv[5] * v[2] * v[2] +
+                         2 * (cv[1] * v[0] * v[1] + cv[2] * v[0] * v[2] + cv[4] * v[1] * v[2]);
+            double e = lam * a[c].w;
+            if (lam > var_min && e > be) {
+                be = e; bc = c;
+                for (int t = 0; t < 3; t++) { bv[t] = v[t]; bm[t] = m[t]; }
+            }
+        }
+        if (bc < 0) break;
+        for (int i = 0; i < n; i++) {
+            if (lbl[i] != bc) continue;
+            const float *z = lab + 3 * i;
+            double p = (z[0] - bm[0]) * bv[0] + (z[1] - bm[1]) * bv[1] + (z[2] - bm[2]) * bv[2];
+            if (p > 0) lbl[i] = nc;
+        }
+        nc++;
+    }
+    return nc;
+}
+
+/* fit a GMM from samples with component labels */
+static void fit_gmm(GMM &g, const float *lab, const float *wt, const int *lbl, int n, int k, double var_min)
+{
+    Acc a[8];
+    for (int c = 0; c < k; c++) a[c].clear();
+    double ws = 0.0;
+    for (int i = 0; i < n; i++)
+        if (lbl[i] >= 0 && wt[i] > 0) {
+            a[lbl[i]].add(lab + 3 * i, wt[i]);
+            ws += wt[i];
+        }
+    g.k = 0;
+    for (int c = 0; c < k; c++) {
+        if (a[c].w <= 0 || a[c].w < 1e-3 * ws) continue;
+        set_comp(g.g[g.k++], a[c], ws, var_min);
+    }
+}
+
+/* initial GMM from weighted samples: split clustering, then two hard-EM refinements */
+static void init_gmm(GMM &g, const float *lab, const float *wt, int n, int k, double var_min, std::vector<int> &lbl)
+{
+    lbl.assign(n, -1);
+    int nc = split_clusters(lab, wt, n, k, lbl.data(), var_min);
+    fit_gmm(g, lab, wt, lbl.data(), n, nc, var_min);
+    for (int it = 0; it < 2 && g.k > 0; it++) {
+        for (int i = 0; i < n; i++) lbl[i] = wt[i] > 0 ? g.best(lab + 3 * i) : -1;
+        fit_gmm(g, lab, wt, lbl.data(), n, g.k, var_min);
+    }
+}
+
+/* shared state of one call on the low-res grid */
+struct Ctx {
+    const Prm *P = nullptr;
+    int w = 0, h = 0, n = 0, nring = 0, nc = 0;
+    std::vector<float> lab;        /* 3 n, Lab */
+    std::vector<float> ringw;      /* 1 on border-ring pixels outside the box */
+    std::vector<float> lbg0;       /* log density under the ring background model */
+    float ring_med = 0;            /* median of -lbg0 over the ring */
+    std::vector<float> cw;         /* box-core weights (centre-weighted) */
+    std::vector<int> cl;           /* colour cluster of each box-core pixel (-1 outside the core) */
+    std::vector<uint8_t> seedzone; /* inner box part where seeds may sit */
+    std::vector<uint8_t> inbox;
+    std::vector<float> pw;         /* 4 n pairwise weights (right, down, down-right, down-left) */
+    std::vector<float> prior;      /* foreground cost from the distance to the box */
+    GMM bg0;
+};
+static const int DX[4] = {1, 0, 1, -1}, DY[4] = {0, 1, 1, 1};
+
+/* GrabCut from hard seed pixels `hard` whose colour, weighted by `seedw` (> 0 on the seed colour's pixels),
+ * is the seed colour; false when there are no seed pixels */
+static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::vector<float> &seedw, Seg &S)
+{
+    const Prm &P = *C.P;
+    const int w = C.w, h = C.h, n = C.n;
+    const float *lab = C.lab.data();
+    int nh = 0;
+    for (int i = 0; i < n; i++) nh += hard[i];
+    if (nh == 0) return false;
+    S.nh = nh;
+
+    /* background model without the ring pixels of the seed colour (the subject may leave the region) */
+    Acc sa;
+    sa.clear();
+    for (int i = 0; i < n; i++)
+        if (seedw[i] > 0) sa.add(lab + 3 * (size_t)i, seedw[i]);
+    GMM s1;
+    s1.k = 1;
+    set_comp(s1.g[0], sa, sa.w, P.var_min);
+    s1.g[0].c = 0.0f;
+    GMM bg = C.bg0, fg;
+    std::vector<float> lbg = C.lbg0;
+    std::vector<float> wt(n, 0.0f);
+    std::vector<int> lbl;
+    int nr = 0;
+    for (int i = 0; i < n; i++) {
+        if (C.ringw[i] <= 0) continue;
+        float m2 = -2.0f * s1.lcomp(0, lab + 3 * (size_t)i);
+        wt[i] = P.ring_excl > 0 ? std::min(1.0f, m2 / P.ring_excl) : 1.0f;
+        nr += m2 > 9.0f;
+    }
+    S.ring_seed = 1.0f - (float)nr / C.nring;
+    if (P.ring_excl > 0) {
+        int nk = 0;
+        for (int i = 0; i < n; i++) nk += wt[i] > 0.5f;
+        if (nk >= 16) {
+            GMM b2;
+            init_gmm(b2, lab, wt.data(), n, P.kbg, P.var_min, lbl);
+            if (b2.k > 0) {
+                bg = b2;
+                for (int i = 0; i < n; i++) lbg[i] = bg.logp(lab + 3 * (size_t)i);
+            }
+        }
+    }
+    /* first foreground model: the seed cluster at full weight, other box pixels by how unlike the
+     * background they are */
+    for (int i = 0; i < n; i++) {
+        float u = (-lbg[i] - C.ring_med) / 4.0f;
+        wt[i] = hard[i] || seedw[i] > 0 ? 1.0f : (C.inbox[i] ? std::min(1.0f, std::max(0.0f, u)) : 0.0f);
+    }
+    init_gmm(fg, lab, wt.data(), n, P.kfg, P.var_min, lbl);
+    if (fg.k == 0) return false;
+
+    /* GrabCut rounds */
+    const float SCALE = 64.0f;
+    const MaxFlow::cap_t HARD = 1 << 24;
+    std::vector<uint8_t> lab1(n, 0);
+    std::vector<float> lfg(n);
+    std::vector<int> lf(n), lb(n);
+    for (int i = 0; i < n; i++) wt[i] = 1.0f;
+    for (int it = 0; it < P.iters; it++) {
+        for (int i = 0; i < n; i++) lfg[i] = fg.logp(lab + 3 * (size_t)i);
+        if (it > 0)
+            for (int i = 0; i < n; i++) lbg[i] = bg.logp(lab + 3 * (size_t)i);
+        MaxFlow g(n, 4 * n);
+        for (int i = 0; i < n; i++) {
+            if (hard[i]) {
+                g.add_tweights(i, HARD, 0);
+                continue;
+            }
+            float dfg = -lfg[i] + C.prior[i], dbg = -lbg[i];
+            float m = std::min(dfg, dbg);
+            g.add_tweights(i, (MaxFlow::cap_t)std::lround(std::min(1e5f, dbg - m) * SCALE),
+                           (MaxFlow::cap_t)std::lround(std::min(1e5f, dfg - m) * SCALE));
+        }
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                for (int d = 0; d < 4; d++) {
+                    int xx = x + DX[d], yy = y + DY[d];
+                    if (xx < 0 || xx >= w || yy >= h) continue;
+                    size_t i = (size_t)y * w + x;
+                    MaxFlow::cap_t c = (MaxFlow::cap_t)std::lround(C.pw[4 * i + d] * SCALE);
+                    if (c > 0) g.add_edge((int)i, yy * w + xx, c, c);
+                }
+        g.run();
+        for (int i = 0; i < n; i++) lab1[i] = (uint8_t)g.is_source(i);
+        if (it + 1 == P.iters) break;   /* the features below use the models of the final cut */
+        /* refit: each pixel to its model's best component */
+        for (int i = 0; i < n; i++) {
+            const float *z = lab + 3 * (size_t)i;
+            lf[i] = lab1[i] ? fg.best(z) : -1;
+            lb[i] = lab1[i] ? -1 : bg.best(z);
+        }
+        GMM nfg, nbg;
+        fit_gmm(nfg, lab, wt.data(), lf.data(), n, fg.k, P.var_min);
+        fit_gmm(nbg, lab, wt.data(), lb.data(), n, bg.k, P.var_min);
+        if (nfg.k > 0) fg = nfg;
+        if (nbg.k > 0) bg = nbg;
+    }
+
+    /* connected parts holding the seeds (8-way), then small enclosed holes (4-way) */
+    std::vector<int> stk;
+    std::vector<uint8_t> &keep = S.keep;
+    keep.assign(n, 0);
+    for (int i = 0; i < n; i++)
+        if (hard[i] && lab1[i] && !keep[i]) {
+            keep[i] = 1;
+            stk.push_back(i);
+            while (!stk.empty()) {
+                int p = stk.back();
+                stk.pop_back();
+                int px = p % w, py = p / w;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int xx = px + dx, yy = py + dy;
+                        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                        int q = yy * w + xx;
+                        if (lab1[q] && !keep[q]) { keep[q] = 1; stk.push_back(q); }
+                    }
+            }
+        }
+    int area = 0;
+    for (int i = 0; i < n; i++) area += keep[i];
+    if (area == 0) return false;
+    {
+        std::vector<uint8_t> seen(n, 0);
+        std::vector<int> members;
+        const int NX[4] = {1, -1, 0, 0}, NY[4] = {0, 0, 1, -1};
+        for (int s = 0; s < n; s++) {
+            if (keep[s] || seen[s]) continue;
+            members.clear();
+            bool border = false;
+            seen[s] = 1;
+            stk.push_back(s);
+            while (!stk.empty()) {
+                int p = stk.back();
+                stk.pop_back();
+                members.push_back(p);
+                int px = p % w, py = p / w;
+                if (px == 0 || py == 0 || px == w - 1 || py == h - 1) border = true;
+                for (int d = 0; d < 4; d++) {
+                    int xx = px + NX[d], yy = py + NY[d];
+                    if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                    int q = yy * w + xx;
+                    if (!keep[q] && !seen[q]) { seen[q] = 1; stk.push_back(q); }
+                }
+            }
+            if (!border && (float)members.size() < P.hole * area)
+                for (int p : members) keep[p] = 1;
+        }
+    }
+
+    /* features: separation of the final colour models near the cut, leaks */
+    area = 0;
+    int bord = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            size_t i = (size_t)y * w + x;
+            area += keep[i];
+            if ((x == 0 || y == 0 || x == w - 1 || y == h - 1) && keep[i]) bord++;
+        }
+    S.area = area;
+    /* pixels within 3 px of the cut: separable 7x7 box count of mask pixels, neither 0 nor 49 */
+    std::vector<uint8_t> rs(n);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int s = 0, c = 0;
+            for (int dx = -3; dx <= 3; dx++) {
+                int xx = x + dx;
+                if (xx < 0 || xx >= w) continue;
+                s += keep[(size_t)y * w + xx];
+                c++;
+            }
+            rs[(size_t)y * w + x] = (uint8_t)(s == 0 ? 0 : (s == c ? 2 : 1));
+        }
+    double sep = 0.0;
+    int nsep = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            bool any0 = false, any1 = false;
+            for (int dy = -3; dy <= 3; dy++) {
+                int yy = y + dy;
+                if (yy < 0 || yy >= h) continue;
+                uint8_t v = rs[(size_t)yy * w + x];
+                if (v != 2) any0 = true;
+                if (v != 0) any1 = true;
+            }
+            if (!(any0 && any1)) continue;
+            size_t i = (size_t)y * w + x;
+            const float *z = lab + 3 * i;
+            float r = fg.logp(z) - bg.logp(z);
+            if (!keep[i]) r = -r;
+            sep += std::max(-5.0f, std::min(5.0f, r));
+            nsep++;
+        }
+    S.sep = nsep ? (float)(sep / nsep) : 0.0f;
+    S.fill = (float)area / n;
+    S.fbord = (float)bord / (2 * (w + h) - 4);
+    float c_sep = std::min(1.0f, std::max(0.0f, S.sep / 3.0f));
+    float c_leak = std::min(1.0f, std::max(0.0f, (0.85f - S.fill) / 0.35f)) *
+                   std::min(1.0f, std::max(0.0f, (0.6f - S.fbord) / 0.4f));
+    S.obj = c_sep * c_leak * (1.0f - S.ring_seed);
+    S.fg = fg;
+    S.bg = bg;
+    return true;
+}
+
+}  // namespace
 
 extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                           const int box[4], sharp_subject *out, uint8_t *mask) {
+                                           const int box[4], sharp_subject *out, uint8_t *mask)
+{
     if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width)
         return SHARP_E_ARG;
+    auto t0 = std::chrono::steady_clock::now();
     *out = sharp_subject{};
-    (void)mask;
-    return SHARP_E_ARG;
+    if (mask) std::memset(mask, 0, (size_t)width * height);
+    Prm P;
+    int bx0 = sharp::clampi(std::min(box[0], box[2]), 0, width), bx1 = sharp::clampi(std::max(box[0], box[2]), 0, width);
+    int by0 = sharp::clampi(std::min(box[1], box[3]), 0, height), by1 = sharp::clampi(std::max(box[1], box[3]), 0, height);
+    auto finish = [&](int rc) {
+        out->ms = (float)(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        return rc;
+    };
+    if (bx1 - bx0 < 2 || by1 - by0 < 2 || width < 8 || height < 8) return finish(SHARP_OK);
+
+    Ctx C;
+    C.P = &P;
+    /* ---- 1. low-res Lab grid ---- */
+    const int f = std::max(1, (int)std::lround((double)std::max(width, height) / P.grid));
+    const int w = (width + f - 1) / f, h = (height + f - 1) / f, n = w * h;
+    C.w = w; C.h = h; C.n = n;
+    float lin[256];
+    for (int v = 0; v < 256; v++) lin[v] = srgb_lin((float)v);
+    std::vector<float> &lab = C.lab;
+    lab.resize(3 * (size_t)n);
+    {
+        std::vector<float> acc(3 * (size_t)w);
+        std::vector<int> cnt(w);
+        for (int gy = 0; gy < h; gy++) {
+            std::fill(acc.begin(), acc.end(), 0.0f);
+            std::fill(cnt.begin(), cnt.end(), 0);
+            int y1 = std::min(height, (gy + 1) * f);
+            for (int y = gy * f; y < y1; y++) {
+                const uint8_t *r = rgb + (ptrdiff_t)y * stride;
+                for (int x = 0; x < width; x++) {
+                    int gx = x / f;
+                    acc[3 * gx] += lin[r[3 * x]];
+                    acc[3 * gx + 1] += lin[r[3 * x + 1]];
+                    acc[3 * gx + 2] += lin[r[3 * x + 2]];
+                    cnt[gx]++;
+                }
+            }
+            for (int gx = 0; gx < w; gx++) {
+                float ic = 1.0f / (float)cnt[gx];
+                lin_lab(acc[3 * gx] * ic, acc[3 * gx + 1] * ic, acc[3 * gx + 2] * ic, P.lscale, &lab[3 * ((size_t)gy * w + gx)]);
+            }
+        }
+    }
+    /* box on the low-res grid */
+    const float fb0 = (float)bx0 / f, fb1 = (float)bx1 / f, fc0 = (float)by0 / f, fc1 = (float)by1 / f;
+    const float bcx = 0.5f * (fb0 + fb1), bcy = 0.5f * (fc0 + fc1);
+    const float bhw = std::max(0.5f, 0.5f * (fb1 - fb0)), bhh = std::max(0.5f, 0.5f * (fc1 - fc0));
+    C.inbox.assign(n, 0);
+    C.seedzone.assign(n, 0);
+    C.cw.assign(n, 0.0f);
+    C.ringw.assign(n, 0.0f);
+    {
+        const float chw = std::max(0.5f, bhw * P.core), chh = std::max(0.5f, bhh * P.core);
+        const float shw = std::max(0.5f, bhw * P.seed_core), shh = std::max(0.5f, bhh * P.seed_core);
+        const int rw = std::max(2, (int)std::lround(P.ring * std::min(w, h)));
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                size_t i = (size_t)y * w + x;
+                float px = x + 0.5f, py = y + 0.5f;
+                C.inbox[i] = px >= fb0 && px < fb1 && py >= fc0 && py < fc1;
+                float dx = (px - bcx) / chw, dy = (py - bcy) / chh;
+                if (std::fabs(dx) <= 1.0f && std::fabs(dy) <= 1.0f) C.cw[i] = std::exp(-(dx * dx + dy * dy));
+                C.seedzone[i] = std::fabs(px - bcx) <= shw && std::fabs(py - bcy) <= shh;
+                bool ring = x < rw || y < rw || x >= w - rw || y >= h - rw;
+                if (ring && !C.inbox[i]) { C.ringw[i] = 1.0f; C.nring++; }
+            }
+    }
+    if (C.nring < 16) return finish(SHARP_OK);
+
+    /* ---- 2. ring background model, box-core colour clusters ---- */
+    std::vector<int> lbl;
+    init_gmm(C.bg0, lab.data(), C.ringw.data(), n, P.kbg, P.var_min, lbl);
+    if (C.bg0.k == 0) return finish(SHARP_OK);
+    C.lbg0.resize(n);
+    for (int i = 0; i < n; i++) C.lbg0[i] = C.bg0.logp(&lab[3 * (size_t)i]);
+    {
+        std::vector<float> v;
+        for (int i = 0; i < n; i++)
+            if (C.ringw[i] > 0) v.push_back(-C.lbg0[i]);
+        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+        C.ring_med = v[v.size() / 2];
+    }
+    C.cl.assign(n, -1);
+    C.nc = split_clusters(lab.data(), C.cw.data(), n, P.kseed, C.cl.data(), P.var_min);
+    double W[8] = {0}, U[8] = {0}, Wt = 0.0;
+    for (int i = 0; i < n; i++)
+        if (C.cl[i] >= 0) {
+            W[C.cl[i]] += C.cw[i];
+            U[C.cl[i]] += C.cw[i] * (-C.lbg0[i] - C.ring_med);
+            Wt += C.cw[i];
+        }
+
+    /* ---- 3. pairwise weights (8-way, contrast-sensitive) and the distance prior ---- */
+    C.pw.assign(4 * (size_t)n, 0.0f);
+    {
+        double sd = 0.0;
+        long cnt = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                for (int d = 0; d < 4; d++) {
+                    int xx = x + DX[d], yy = y + DY[d];
+                    if (xx < 0 || xx >= w || yy >= h) continue;
+                    const float *a = &lab[3 * ((size_t)y * w + x)], *b = &lab[3 * ((size_t)yy * w + xx)];
+                    float e = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+                    C.pw[4 * ((size_t)y * w + x) + d] = e;
+                    sd += e;
+                    cnt++;
+                }
+        double beta = cnt && sd > 0 ? 0.5 / (sd / cnt) : 0.0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                for (int d = 0; d < 4; d++) {
+                    int xx = x + DX[d], yy = y + DY[d];
+                    size_t k = 4 * ((size_t)y * w + x) + d;
+                    if (xx < 0 || xx >= w || yy >= h) { C.pw[k] = 0.0f; continue; }
+                    C.pw[k] = P.gamma * (float)std::exp(-beta * C.pw[k]) * (d >= 2 ? 0.70710678f : 1.0f);
+                }
+    }
+    C.prior.resize(n);
+    {
+        float r0 = P.prior_r0 * std::sqrt(bhw * bhw + bhh * bhh);
+        float far = 0.0f;
+        for (int c = 0; c < 4; c++) {
+            float cx = (c & 1) ? (float)w : 0.0f, cy = (c & 2) ? (float)h : 0.0f;
+            far = std::max(far, std::hypot(cx - bcx, cy - bcy));
+        }
+        float den = std::max(1.0f, far - r0);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float d = std::hypot(x + 0.5f - bcx, y + 0.5f - bcy) - r0;
+                C.prior[(size_t)y * w + x] = d > 0 ? P.prior * d / den : 0.0f;
+            }
+    }
+
+    /* ---- 4. GrabCut from the seed colour: the box-core cluster with the best core share x unlikeness to the
+     * ring background (so an occluder crossing the box edge or sky around a small bird is not the seed) ---- */
+    int cbest = -1;
+    double pbest = 0.0;
+    for (int c = 0; c < C.nc; c++)
+        if (W[c] > 0) {
+            double unlike = std::min(1.0, std::max(0.1, U[c] / W[c] / 4.0));
+            double pre = W[c] / Wt * unlike;
+            if (cbest < 0 || pre > pbest) { cbest = c; pbest = pre; }
+        }
+    Seg best;
+    bool found = false;
+    if (cbest >= 0) {
+        std::vector<uint8_t> hard(n);
+        std::vector<float> sw(n);
+        for (int i = 0; i < n; i++) {
+            hard[i] = C.cl[i] == cbest && C.seedzone[i];
+            sw[i] = C.cl[i] == cbest ? C.cw[i] : 0.0f;
+        }
+        found = segment(C, hard, sw, best);
+    }
+    /* ---- fallback: the box sits on background (sky beside a flying bird, the box next to the subject):
+     * seed from the most salient blob near the box, salient = badly explained by the ring background ---- */
+    if (P.fb && (!found || best.obj < P.fb_obj)) {
+        const float zx = bhw * P.fb_zone + 1.0f, zy = bhh * P.fb_zone + 1.0f;
+        const float diag = std::sqrt(bhw * bhw + bhh * bhh);
+        std::vector<uint8_t> cand(n, 0);
+        std::vector<int> comp(n, -1), stk;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                size_t i = (size_t)y * w + x;
+                cand[i] = std::fabs(x + 0.5f - bcx) <= zx && std::fabs(y + 0.5f - bcy) <= zy && C.ringw[i] <= 0 &&
+                          -C.lbg0[i] - C.ring_med > P.fb_sal;
+            }
+        int ncomp = 0, bestc = -1;
+        double bests = 0.0;
+        for (int s0 = 0; s0 < n; s0++) {
+            if (!cand[s0] || comp[s0] >= 0) continue;
+            double sc = 0.0;
+            int cnt = 0;
+            comp[s0] = ncomp;
+            stk.push_back(s0);
+            while (!stk.empty()) {
+                int p = stk.back();
+                stk.pop_back();
+                int px = p % w, py = p / w;
+                float ddx = std::max(0.0f, std::fabs(px + 0.5f - bcx) - bhw), ddy = std::max(0.0f, std::fabs(py + 0.5f - bcy) - bhh);
+                sc += std::min(20.0f, -C.lbg0[p] - C.ring_med) * std::exp(-std::hypot(ddx, ddy) / diag);
+                cnt++;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int xx = px + dx, yy = py + dy;
+                        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+                        int q = yy * w + xx;
+                        if (cand[q] && comp[q] < 0) { comp[q] = ncomp; stk.push_back(q); }
+                    }
+            }
+            if (cnt >= 3 && sc > bests) { bests = sc; bestc = ncomp; }
+            ncomp++;
+        }
+        if (bestc >= 0) {
+            std::vector<uint8_t> hard(n);
+            std::vector<float> sw(n);
+            for (int i = 0; i < n; i++) {
+                hard[i] = comp[i] == bestc;
+                sw[i] = hard[i] ? 1.0f : 0.0f;
+            }
+            Seg S;
+            if (segment(C, hard, sw, S) && (!found || S.obj > best.obj)) {
+                best = std::move(S);
+                found = true;
+            }
+        }
+    }
+    if (!found) return finish(SHARP_OK);
+    float conf = best.obj;
+    if (conf < P.conf_min) return finish(SHARP_OK);
+    const std::vector<uint8_t> &keep = best.keep;
+
+    /* ---- 5. back to the region grid ---- */
+    /* low-res cells whose 3x3 neighbourhood is mixed hold the boundary; elsewhere the label is copied */
+    std::vector<uint8_t> mixc(n, 0);
+    for (int gy = 0; gy < h; gy++)
+        for (int gx = 0; gx < w; gx++) {
+            int v0 = keep[(size_t)gy * w + gx];
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int xx = sharp::clampi(gx + dx, 0, w - 1), yy = sharp::clampi(gy + dy, 0, h - 1);
+                    if (keep[(size_t)yy * w + xx] != v0) mixc[(size_t)gy * w + gx] = 1;
+                }
+        }
+    const size_t N = (size_t)width * height;
+    std::vector<uint8_t> M(N);
+    std::vector<int> bid(N, -1);
+    int nb = 0;
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            size_t c = (size_t)(y / f) * w + x / f;
+            M[(size_t)y * width + x] = keep[c];
+            if (mixc[c]) bid[(size_t)y * width + x] = nb++;
+        }
+    auto pix_lab = [&](int x, int y, float *z) {
+        const uint8_t *r = rgb + (ptrdiff_t)y * stride + 3 * x;
+        lin_lab(lin[r[0]], lin[r[1]], lin[r[2]], P.lscale, z);
+    };
+    if (nb > 0) {
+        /* second cut on the band pixels at the region grid: the final colour models as unaries, 8-way
+         * contrast pairwise terms; pixels outside the band are fixed and enter as terminal costs */
+        std::vector<float> zb(3 * (size_t)nb);
+        std::vector<int> bx(nb), by(nb);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++) {
+                int b = bid[(size_t)y * width + x];
+                if (b < 0) continue;
+                bx[b] = x; by[b] = y;
+                pix_lab(x, y, &zb[3 * (size_t)b]);
+            }
+        static const int NX8[8] = {1, 0, 1, -1, -1, 0, -1, 1}, NY8[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+        auto dist2 = [](const float *a, const float *b) {
+            return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+        };
+        double sd = 0.0;
+        long cnt = 0;
+        for (int b = 0; b < nb; b++)
+            for (int d = 0; d < 4; d++) {
+                int xx = bx[b] + NX8[d], yy = by[b] + NY8[d];
+                if (xx < 0 || xx >= width || yy >= height) continue;
+                int q = bid[(size_t)yy * width + xx];
+                if (q < 0) continue;
+                sd += dist2(&zb[3 * (size_t)b], &zb[3 * (size_t)q]);
+                cnt++;
+            }
+        const double beta = cnt && sd > 0 ? 0.5 / (sd / cnt) : 0.0;
+        const float SCALE = 64.0f;
+        MaxFlow g(nb, 4 * nb);
+        for (int b = 0; b < nb; b++) {
+            const float *z = &zb[3 * (size_t)b];
+            float dfg = -best.fg.logp(z) * P.uw_r, dbg = -best.bg.logp(z) * P.uw_r;
+            float m = std::min(dfg, dbg);
+            float cs = std::min(1e5f, dbg - m), ck = std::min(1e5f, dfg - m);
+            for (int d = 0; d < 8; d++) {
+                int xx = bx[b] + NX8[d], yy = by[b] + NY8[d];
+                if (xx < 0 || yy < 0 || xx >= width || yy >= height) continue;
+                size_t pq = (size_t)yy * width + xx;
+                int q = bid[pq];
+                if (q >= 0 && d >= 4) continue;   /* band pairs: once, from the forward side */
+                float zq[3];
+                const float *zp = zq;
+                if (q >= 0) zp = &zb[3 * (size_t)q];
+                else pix_lab(xx, yy, zq);
+                float wgt = P.gamma_r * (float)std::exp(-beta * dist2(z, zp)) * ((NX8[d] && NY8[d]) ? 0.70710678f : 1.0f);
+                if (q >= 0) {
+                    MaxFlow::cap_t c = (MaxFlow::cap_t)std::lround(wgt * SCALE);
+                    if (c > 0) g.add_edge(b, q, c, c);
+                } else if (M[pq]) {
+                    cs += wgt;
+                } else {
+                    ck += wgt;
+                }
+            }
+            g.add_tweights(b, (MaxFlow::cap_t)std::lround(cs * SCALE), (MaxFlow::cap_t)std::lround(ck * SCALE));
+        }
+        g.run();
+        for (int b = 0; b < nb; b++) M[(size_t)by[b] * width + bx[b]] = (uint8_t)g.is_source(b);
+    }
+    int ax0 = width, ay0 = height, ax1 = 0, ay1 = 0, area = 0;
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            uint8_t v = M[(size_t)y * width + x];
+            if (mask) mask[(size_t)y * width + x] = v ? 255 : 0;
+            if (!v) continue;
+            area++;
+            if (x < ax0) ax0 = x;
+            if (x + 1 > ax1) ax1 = x + 1;
+            if (y < ay0) ay0 = y;
+            if (y + 1 > ay1) ay1 = y + 1;
+        }
+    if (area == 0) {
+        if (mask) std::memset(mask, 0, (size_t)width * height);
+        return finish(SHARP_OK);
+    }
+    out->box[0] = ax0; out->box[1] = ay0; out->box[2] = ax1; out->box[3] = ay1;
+    out->area = area;
+    out->conf = conf;
+    return finish(SHARP_OK);
 }
