@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Out-of-fold accuracy per ISO bin for chosen feature sets (reuses tools/evaluate.py).
 
     eval_b.py --box feat.csv [--frames frames.csv] --spec 'name:col1,col2,...' ...

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Check that sharp_subject_rgb_seeded with seed NULL reproduces sharp_subject_rgb bit for bit, on every
 frame of the subject test set, against a reference build of the library (the build before the change).
 

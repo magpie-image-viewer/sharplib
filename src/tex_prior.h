@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Grain prior of the texture measure (tx_*): per ISO, the median 16 px block variance of the
  * operators b2 = G1 - G2 (full res), b3 = G1 - G2 of the 2x2-binned image (half res) and b0 = Y - G0.5
  * (full res), in grey levels^2, by grey bin (16 levels a bin, centres 8, 24, ... 248).

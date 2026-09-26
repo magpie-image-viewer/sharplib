@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build the per-ISO grain prior for the texture operators (texlib.ops: b2 full, b3 half) from strongly
 defocused whole frames (read-only on the CR3s), bands b2, b3, b0: per ISO and 16-level grey bin, the median block variance.
 

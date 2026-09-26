@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """fa4-swap with the noise-robust features: r52's fa4 classifier (field.focus_abs.classify, read-only
 import) with the library's box features in place of fa4's own, detector features unchanged.
 

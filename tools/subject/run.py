@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Run the library's subject finder (sharp_subject_rgb) over the test set of tools/subject/prep.py.
 
     python3 tools/subject/run.py OUTDIR [--lib build/libsharp.so] [--set DIR] [-j 8] [--only ID ...] [--seed yolo]

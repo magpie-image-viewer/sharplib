@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Tests of the debug API (sharp_measure_debug_u8 / _f32, "what the library sees"):
  *   - on every available ISA path, the debug call's features equal the normal call's bit for bit
  *     (all fields except the wall time `ms`), for u8 and f32 input, on synthetic scenes (several noise

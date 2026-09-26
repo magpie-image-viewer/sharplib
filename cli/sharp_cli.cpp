@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* sharp_cli: measure CR3 / JPEG frames from a manifest CSV, print features and timing.
  *
  *   sharp_cli [--isa scalar|avx2|avx512] [--threads N] [--repeat K] [--out features.csv] manifest.csv

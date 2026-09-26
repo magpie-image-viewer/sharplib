@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Per-ISO table over the full manifest: label-free band shares on every frame, and accuracy, AUC and
 balanced accuracy per ISO bin on the user-rated frames (out of fold, plus the shipped model in sample).
 

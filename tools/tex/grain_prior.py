@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Per-ISO grain prior from strongly defocused frames: for each ISO and 16-level grey bin, the median
 16 px block energy of each band (b0 Y-G0.5, b1 G0.5-G1, b2 G1-G2, b3 G2-G4, hp Y-G1), pooled over the
 frames of that ISO. Input: the blocks/ written by extract_real2.py.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Measure every rung of the ISO ladder with the library and report invariance against the clean rung.
 
     SHARP_LIB=build/libsharp.so python3 tools/ladder/ladder_eval.py --ladder $R52_DATA/sharplib_work/hiso/A/ladder/ladder.csv \

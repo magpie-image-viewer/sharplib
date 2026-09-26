@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Grain-cap evaluation (hiso-grain): measure and report library variants selected by SHARP_GRAIN_CAP.
 
     grain_eval.py measure base 0                   # no cap (the version-2 estimate); required for the paired figures

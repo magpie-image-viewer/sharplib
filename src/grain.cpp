@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Per-frame grain energies of the noise-robust features' operators (see kernels_impl.inl).
  *
  * Measurement: each operator's energy in the flattest quarter of the 16 px blocks (by mean local

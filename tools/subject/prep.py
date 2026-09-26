@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build the subject-finder test set: for every single-box frame of the r52 test selection, the
 detector's search region in colour plus the YOLO reference subject (box, confidence, mask).
 

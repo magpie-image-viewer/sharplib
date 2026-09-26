@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Boykov-Kolmogorov max-flow / min-cut (Y. Boykov, V. Kolmogorov, "An experimental comparison of
  * min-cut/max-flow algorithms for energy minimization in vision", PAMI 2004), written for the subject
  * finder's grid graphs. Integer capacities, index-based storage, no globals: one instance per call.

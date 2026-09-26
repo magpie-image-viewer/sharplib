@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Paired cluster-bootstrap (over bursts) of the univariate AUC difference between two feature
 columns on the rated frames, overall and per ISO bin, plus the ISO-stratified AUC (only
 sharp/fail pairs shot at the same ISO are compared), which removes the between-ISO confound

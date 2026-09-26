@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Compute the texture measure (texlib) on crop sets, on the library's region (box + 32 px margin).
 
     run_tex.py real2  --tex $R52_DATA/sharplib_work/hiso/tex --prior prior2_real1.npz --out real2_tx.csv

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Tile-coverage evaluation (hiso-cover): measure and report es_n / es_c tile layouts selected by SHARP_TILES.
 
     cover_eval.py measure base legacy              # the version-2 layout (SHARP_TILES=legacy); the paired baseline

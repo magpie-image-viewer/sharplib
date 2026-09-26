@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Measure the noise of the R5 II embedded JPEG (luma) from flat regions of real frames.
 
 For every ISO group, whole-frame luma planes are decoded from the CR3s' embedded JPEGs and cut into

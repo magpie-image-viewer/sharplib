@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Benchmark every ISA path on a manifest: single thread, then all cores on the best path.
 #   tools/bench.sh MANIFEST.csv OUT_DIR [BOX_COL] [REPEAT]
 # Writes OUT_DIR/feat_<isa>.csv and prints ms/frame lines.

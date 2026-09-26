@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Measurement timing on pre-decoded box crops (no JPEG decode), robust to a busy machine: every
 frame is measured K times per ISA and the per-frame minimum of the library's own wall time
 (sharp_features.ms) is kept; stage times (sharp_profile_ms) are the minimum over the K passes.

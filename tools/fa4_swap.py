@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Integration check: run the r52 focus model (field.focus_abs.classify, fa4b) with the library's
 box features in place of fa_tile75 / fa_hf / fa_ob, keeping the detector's subject features.
 This is what the viewer would compute once frame.py calls the library instead of focus_abs.measure.

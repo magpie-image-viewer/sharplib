@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Build the realistic-noise ISO ladder from clean low-ISO frames.
 
 For every frame of the clean manifest, the box crop (box capped like the library, plus a 64 px margin,

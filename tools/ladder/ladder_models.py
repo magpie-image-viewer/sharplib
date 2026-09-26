@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Band invariance of candidate logistic models on the ISO ladder.
 
 Each model (a list of feature columns) is fitted, as tools/evaluate.py does (ridge 1e-2 on

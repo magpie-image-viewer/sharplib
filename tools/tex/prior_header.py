@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Write src/tex_prior.h from a prior2.py table (bands b2, b3, b0; empty grey bins filled from the
 nearest valid bin).   prior_header.py PRIOR.npz src/tex_prior.h"""
 import sys

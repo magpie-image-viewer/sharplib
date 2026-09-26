@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Tests: SIMD paths against the scalar path (agreement within a tolerance), noise robustness of the
  * version-2 features and the default model under added low-pass grain, blur-series monotonicity on a
  * synthetic textured image, model kinds, small-box and API checks. */

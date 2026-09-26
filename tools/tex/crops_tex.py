@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Band energies (E_*) and prior grain energies (G_*) over the box of each crop of an extract_crops.py
 directory (index.csv with crop, bx0..by1, iso). Same definitions as proto.py.
 

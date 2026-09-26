@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Fast luma-only crop decoder for baseline JPEGs (the embedded full-size JPEG of Canon CR3 files).
  *
  * Why: libjpeg-turbo's cropped decode of the R5 II embedded JPEG (8192 x 5464, 4:2:2, no restart

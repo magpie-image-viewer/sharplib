@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Univariate AUC (rated sharp vs not) of feature columns, by ISO bin. auc_table.py FEAT.csv col ..."""
 import sys, os
 import numpy as np

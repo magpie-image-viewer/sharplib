@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Score a subject finder's masks on the test set made by tools/subject/prep.py.
 
     python3 tools/subject/eval.py MASKDIR [--set DIR] [--name NAME] [-j 14] [--boot 1000]

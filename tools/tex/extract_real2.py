@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Decode the embedded JPEG luma of the real2 ISO-ladder frames (read-only on the CR3s) and write
   OUT/crops/<file>.png   the box384 crop plus a 128 px margin (grey uint8), and OUT/crops/index.csv
   OUT/blocks/<file>.npz  per 16 px block of the whole frame: mean grey and the energy of a set of

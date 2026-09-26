@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Fit a logistic model's coefficients for src/sharp.cpp and report its out-of-fold accuracy.
 
 Ridge 1e-2 on standardised features (tools/evaluate.py) of the user's ratings (sharp = pass) over

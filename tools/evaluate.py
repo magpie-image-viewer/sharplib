@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Score the library's features against the user's ratings and the fa4 baseline.
 
     python3 tools/evaluate.py --frames $R52_DATA/sharplib_work/frames.csv \

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Per-ISO grain prior of the R5 II embedded JPEG (NR off, Fine Detail 4) from flat real-ladder series.
 
 Sources: second real ladder (cat F, cat O, wall O: boxes with flat areas or no texture in focus) and

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* avx512 instantiation of the debug kernel (sharp_measure_debug_*; see kernels_impl.inl). A translation
  * unit of its own, so the normal kernel in kernels_avx512.cpp compiles (and inlines) exactly as it would
  * without the debug API. */

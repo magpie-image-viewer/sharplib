@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
 """False-sharpness check on the synthetic ISO ladder: take ISO 100 crops of the real2 scenes, add grain
 with the camera's measured noise spectrum and sigma(brightness) (tools/ladder noise model, calibrated
 through the JPEG re-encode like make_ladder.py), re-encode with the camera's luma table, and compute
