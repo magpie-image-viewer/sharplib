@@ -92,8 +92,9 @@ struct Prm {
                                   through cells of its colour, to cells outside the dilated seed (a branch across the
                                   subject runs on out of it) is no seed colour; those cells join the background */
     float sd_cwp = 2.0f;       /* seed core weight: (inner distance / largest inner distance)^sd_cwp (0 = flat) */
-    float sd_thin = 0.35f;
-    float sd_fbcov = 2.0f;     /* seeded fallback: objectness x min(1, sd_fbcov x covered share of the seed core weight) */     /* ... counting only crossing parts at most this share of the seed's inner radius thick */
+    float sd_thin = 0.35f;     /* occluder colour (sd_occ): only crossing parts at most this share of the seed's inner
+                                  radius thick count */
+    float sd_fbcov = 2.0f;     /* seeded fallback: objectness x min(1, sd_fbcov x covered share of the seed core weight) */
     float sd_near = 0.08f;     /* hybrid mask: finder pixels outside the seed are added within this share of the seed
                                   box's long side (at least 2 px) of the seed */
     /* hybrid calls (sharp_subject_rgb_hybrid: the seed plus the AF-box finder's "camera" mask) */
