@@ -326,6 +326,21 @@ SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height
                                        const int box[4], const uint8_t *seed, sharp_subject *out,
                                        uint8_t *mask);
 
+/* Hybrid subject finder: sharp_subject_rgb_seeded with the AF-box finder's mask as a second opinion.
+ * cam: width x height bytes (row stride = width), > 0 on the mask sharp_subject_rgb returned for the AF box
+ * on the same image (conf > 0), or NULL or empty, which gives exactly sharp_subject_rgb_seeded (bit for bit).
+ * When the camera finder found the seed's subject (on the finder's low-res grid at least half of the camera
+ * mask lies in the seed and it covers at least 30 % of the seed core's weight), the parts of (seed AND finder
+ * mask) outside the camera mask that are thin (largest inner distance at most 0.15 x that of seed AND finder
+ * mask) are removed from the returned mask: a blade or leaf strip across the subject that the camera finder
+ * separated. Thicker parts outside the camera mask stay (a subject part of another colour the camera finder
+ * missed), and the colour models are the seeded call's. *how (may be NULL) = 1 when the camera mask was
+ * used, 0 when the result is the seeded call's (camera mask absent, mostly outside the seed, or covering
+ * little of it). */
+SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                       const int box[4], const uint8_t *seed, const uint8_t *cam,
+                                       sharp_subject *out, uint8_t *mask, int *how);
+
 /* Mask-aware sharpness features (Subject mode): the sharpness of the subject wherever the AF box sits.
  * gray: 8-bit luma, rows `stride` bytes apart; mask: width x height bytes (row stride = width), > 0 on
  * the subject (a detector's or the subject finder's mask). The same kernels as sharp_measure_u8 run on

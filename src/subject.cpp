@@ -96,6 +96,12 @@ struct Prm {
     float sd_fbcov = 2.0f;     /* seeded fallback: objectness x min(1, sd_fbcov x covered share of the seed core weight) */     /* ... counting only crossing parts at most this share of the seed's inner radius thick */
     float sd_near = 0.08f;     /* hybrid mask: finder pixels outside the seed are added within this share of the seed
                                   box's long side (at least 2 px) of the seed */
+    /* hybrid calls (sharp_subject_rgb_hybrid: the seed plus the AF-box finder's "camera" mask) */
+    float hx_in = 0.5f;        /* the camera rule applies when at least this share of the camera mask's cells lie in
+                                  the seed ... */
+    float hx_cov = 0.3f;       /* ... and the camera mask covers at least this share of the seed core's weight */
+    float hx_thin = 0.15f;     /* it removes the parts of (seed AND finder mask) outside the camera mask whose
+                                  largest inner distance is at most this share of (seed AND finder mask)'s */
 };
 enum { TBINS = 16 };
 
@@ -113,6 +119,7 @@ static void tune(Prm &P)
         F(var_min), F(hole), F(lscale), F(conf_min), F(ring_excl), F(gamma_r), F(uw_r), I(fb), F(fb_obj), F(fb_zone),
         F(fb_sal), F(nov_t), F(nov_g), F(tex_w), F(tex_a), F(app), F(app_min), F(app_big), F(app_len), F(app_gap), I(app_bord), F(stuff_abox), F(stuff_sep), F(stuff_uniq), F(bs_disc), F(bs_sat), F(join_u), F(join_bs), F(join_w),
         F(sd_core), F(sd_dil), F(sd_join_u), F(sd_near), F(sd_occ), F(sd_thin), F(sd_cwp), F(sd_fbcov),
+        F(hx_in), F(hx_cov), F(hx_thin),
 #undef F
 #undef I
     };
@@ -851,8 +858,13 @@ static void shape_feats(const Ctx &C, Seg &S)
 }
 
 /* hybrid mask on the region grid: M = (seed AND M) plus the pixels of M inside the seed's bounding box and
- * within `near` x its long side of the seed that are 8-connected to (seed AND M) */
-static void hybrid_mask(const uint8_t *seed, int width, int height, const int box[4], float near,
+ * within `near` x its long side of the seed that are 8-connected to (seed AND M) (thin parts a detector
+ * trimmed). With a camera mask (the AF-box finder's mask on the same grid; subject_run passes it only when
+ * the camera rule applies), the 8-connected parts of (seed AND M AND NOT camera) whose largest inner distance
+ * is at most `thin` x that of (seed AND M) are removed first: a blade or leaf strip across the subject that
+ * the camera finder cut off. A thicker part is a subject part the camera finder missed (a pale belly under a
+ * dark back) and stays. Removed pixels are not added back as thin parts either. */
+static void hybrid_mask(const uint8_t *seed, const uint8_t *cam, float thin, int width, int height, float near,
                         std::vector<uint8_t> &M)
 {
     const int n = width * height;
@@ -863,8 +875,54 @@ static void hybrid_mask(const uint8_t *seed, int width, int height, const int bo
                 sx0 = std::min(sx0, x); sy0 = std::min(sy0, y);
                 sx1 = std::max(sx1, x + 1); sy1 = std::max(sy1, y + 1);
             }
-    (void)box;
     if (sx1 <= sx0) { std::fill(M.begin(), M.end(), 0); return; }
+    std::vector<uint8_t> drop;   /* pixels that may not be in the result */
+    if (cam) {
+        /* on the seed's bounding box (seed AND M lies inside it; outside counts as 0) */
+        const int bw = sx1 - sx0, bh = sy1 - sy0, bn = bw * bh;
+        std::vector<uint8_t> r(bn), sm(bn);
+        int nr = 0;
+        for (int y = 0; y < bh; y++)
+            for (int x = 0; x < bw; x++) {
+                const size_t i = (size_t)(y + sy0) * width + x + sx0;
+                const int j = y * bw + x;
+                sm[j] = seed[i] && M[i];
+                r[j] = sm[j] && !cam[i];
+                nr += r[j];
+            }
+        if (nr > 0) {
+            std::vector<int> ds, dr, comp(bn, -1), stk, part;
+            chamfer(sm.data(), bw, bh, true, ds);
+            chamfer(r.data(), bw, bh, true, dr);
+            int smax = 0;
+            for (int j = 0; j < bn; j++) smax = std::max(smax, ds[j]);
+            const float lim = thin * (float)smax;
+            drop.assign(n, 0);
+            for (int s0 = 0; s0 < bn; s0++) {
+                if (!r[s0] || comp[s0] >= 0) continue;
+                int dmax = 0;
+                part.clear();
+                comp[s0] = s0;
+                stk.push_back(s0);
+                while (!stk.empty()) {
+                    int q = stk.back();
+                    stk.pop_back();
+                    part.push_back(q);
+                    dmax = std::max(dmax, dr[q]);
+                    int qx = q % bw, qy = q / bw;
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++) {
+                            int xx = qx + dx, yy = qy + dy;
+                            if (xx < 0 || yy < 0 || xx >= bw || yy >= bh) continue;
+                            int q2 = yy * bw + xx;
+                            if (r[q2] && comp[q2] < 0) { comp[q2] = s0; stk.push_back(q2); }
+                        }
+                }
+                if ((float)dmax <= lim)
+                    for (int q : part) drop[(size_t)(q / bw + sy0) * width + q % bw + sx0] = 1;
+            }
+        }
+    }
     const int rad = std::max(2, (int)std::lround(near * std::max(sx1 - sx0, sy1 - sy0)));
     std::vector<uint8_t> notseed(n);
     for (int i = 0; i < n; i++) notseed[i] = seed[i] == 0;
@@ -874,8 +932,9 @@ static void hybrid_mask(const uint8_t *seed, int width, int height, const int bo
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
             int i = y * width + x;
-            src[i] = M[i] && seed[i];
-            pass[i] = M[i] && x >= sx0 && x < sx1 && y >= sy0 && y < sy1 && d[i] <= 3 * rad;
+            const bool ok = M[i] && (drop.empty() || !drop[i]);
+            src[i] = ok && seed[i];
+            pass[i] = ok && x >= sx0 && x < sx1 && y >= sy0 && y < sy1 && d[i] <= 3 * rad;
         }
     std::vector<int> gd;
     geo_steps(src, pass, width, height, gd);
@@ -885,8 +944,10 @@ static void hybrid_mask(const uint8_t *seed, int width, int height, const int bo
 /* feat (tuning builds only, may be NULL): NFEAT diagnostic values of the chosen segmentation */
 enum { NFEAT = 32 };
 static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
-                       const uint8_t *seed, sharp_subject *out, uint8_t *mask, float *feat)
+                       const uint8_t *seed, const uint8_t *cam, sharp_subject *out, uint8_t *mask, float *feat,
+                       int *how)
 {
+    if (how) *how = 0;
     if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width)
         return SHARP_E_ARG;
     auto t0 = std::chrono::steady_clock::now();
@@ -997,6 +1058,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     /* seeded call: sD = the dilated seed on the low-res grid (fallback zone, hybrid mask) */
     std::vector<uint8_t> sD;
     int seed_dmax = 0;   /* the seed's largest inner distance (chamfer units, 3 per cell) */
+    if (!seed) cam = nullptr;
     if (seed) {
         /* seed cells: at least half of the cell's pixels are seed pixels; core: the deep part of the seed;
          * background: every cell farther than the dilation from the seed */
@@ -1025,6 +1087,43 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         for (int i = 0; i < n; i++) ncore += S[i] && din[i] >= dcore;
         const bool core_all = ncore < 4;
         const int ddil = 3 * std::max(2, (int)std::lround(P.sd_dil * std::sqrt((double)ns)));
+        /* hybrid call: the camera rule applies when the camera finder found the seed's subject (at least
+         * hx_in of the camera mask's cells in the seed, at least hx_cov of the seed core's weight covered, on
+         * this grid with a cell = camera when at least half its pixels are). Otherwise (the camera mask empty,
+         * mostly outside the seed, or a small part of it) the call is exactly the seeded call. Measured and
+         * rejected (r52 subject_mode/hybrid_x, 520 unrated set frames): the seed core AND the camera mask as the
+         * colour seed (the literal seed intersection) loses subject parts of other colours that the camera
+         * finder missed (7 of 53 frames with a clean detector mask and an under-segmented camera mask lose over
+         * 10 % of the mask; 17 of 53 when those parts also give no first-model weight) and, on R52_6465, lets the
+         * leaves inside the detector's mask into the result; subtracting a camera mask that lies mostly outside
+         * the seed changed 1 unrated frame, wrongly (a sky mask spilling into the bird). */
+        if (cam) {
+            std::vector<int> cc(n, 0);
+            for (int y = 0; y < height; y++) {
+                const uint8_t *r = cam + (ptrdiff_t)y * width;
+                int *c = &cc[(size_t)(y / f) * w];
+                for (int x = 0; x < width; x++) c[x / f] += r[x] != 0;
+            }
+            int nc = 0, ncs = 0;
+            double wk = 0.0, wkc = 0.0;
+            for (int i = 0; i < n; i++) {
+                const bool ci = 2 * cc[i] >= tot[i] && cc[i] > 0;
+                nc += ci;
+                ncs += ci && S[i];
+                if (S[i] && (core_all || din[i] >= dcore)) {
+                    double cw = P.sd_cwp > 0 ? std::pow((double)din[i] / dmax, (double)P.sd_cwp) : 1.0;
+                    wk += cw;
+                    if (ci) wkc += cw;
+                }
+            }
+            const double in = nc ? (double)ncs / nc : 0.0, cov = wk > 0 ? wkc / wk : 0.0;
+            if (!(nc >= 4 && in >= P.hx_in && cov >= P.hx_cov)) cam = nullptr;
+#ifdef SHARP_SUBJ_TUNE
+            if (std::getenv("SHARP_SUBJ_V"))
+                std::fprintf(stderr, "hybrid: camera cells %d, in seed %.3f, core covered %.3f -> %s\n", nc, in, cov,
+                             cam ? "camera rule" : "seed as is");
+#endif
+        }
         sD.assign(n, 0);
         for (int i = 0; i < n; i++) {
             bool core = S[i] && (core_all || din[i] >= dcore);
@@ -1433,7 +1532,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         g.run();
         for (int b = 0; b < nb; b++) M[(size_t)by[b] * width + bx[b]] = (uint8_t)g.is_source(b);
     }
-    if (seed) hybrid_mask(seed, width, height, box, P.sd_near, M);
+    if (seed) hybrid_mask(seed, cam, P.hx_thin, width, height, P.sd_near, M);
     int ax0 = width, ay0 = height, ax1 = 0, ay1 = 0, area = 0;
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
@@ -1453,6 +1552,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     out->box[0] = ax0; out->box[1] = ay0; out->box[2] = ax1; out->box[3] = ay1;
     out->area = area;
     out->conf = conf;
+    if (how) *how = cam ? 1 : 0;
     return finish(SHARP_OK);
 }
 
@@ -1461,14 +1561,21 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
 extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                            const int box[4], sharp_subject *out, uint8_t *mask)
 {
-    return subject_run(rgb, width, height, stride, box, nullptr, out, mask, nullptr);
+    return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, nullptr, nullptr);
 }
 
 extern "C" SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                                   const int box[4], const uint8_t *seed, sharp_subject *out,
                                                   uint8_t *mask)
 {
-    return subject_run(rgb, width, height, stride, box, seed, out, mask, nullptr);
+    return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr);
+}
+
+extern "C" SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                                  const int box[4], const uint8_t *seed, const uint8_t *cam,
+                                                  sharp_subject *out, uint8_t *mask, int *how)
+{
+    return subject_run(rgb, width, height, stride, box, seed, cam, out, mask, nullptr, how);
 }
 
 #ifdef SHARP_SUBJ_TUNE
@@ -1477,6 +1584,6 @@ extern "C" SHARP_API int sharp_subject_rgb_feat(const uint8_t *rgb, int width, i
 {
     if (feat)
         for (int i = 0; i < NFEAT; i++) feat[i] = NAN;
-    return subject_run(rgb, width, height, stride, box, nullptr, out, mask, feat);
+    return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, feat, nullptr);
 }
 #endif

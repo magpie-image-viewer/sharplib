@@ -135,6 +135,83 @@ static void test_seed_occluder()
     printf("seeded foliage: conf %.2f area %d\n", o.conf, o.area);
 }
 
+/* hybrid call (sharp_subject_rgb_hybrid): a pale blade lying inside the subject (the colour of the belly, so
+ * the colour models cannot separate it and it does not run out of the seed, so the occluder rule does not
+ * see it). The camera mask without the blade removes it; a camera mask that misses the thick belly (an
+ * under-segmented two-colour subject) keeps the belly; no camera mask, an empty one or one elsewhere gives
+ * the seeded call bit for bit. */
+static bool in_blade(int x, int y) { return y >= 99 && y < 103 && x >= 128 && x < 196; }
+
+static void test_hybrid_camera()
+{
+    Scene s = colour_scene(false);
+    const int W = s.W, H = s.H;
+    const size_t N = (size_t)W * H;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if (in_blade(x, y) && s.body[(size_t)y * W + x]) {
+                uint8_t *p = &s.rgb[3 * ((size_t)y * W + x)];
+                p[0] = 225; p[1] = 210; p[2] = 180;
+            }
+    std::vector<uint8_t> seed(N, 0), blade(N, 0), body(N, 0), belly(N, 0), cam(N, 0), back(N, 0), none(N, 0),
+        far(N, 0);
+    int box[4] = {W, H, 0, 0};
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            size_t i = (size_t)y * W + x;
+            if (!s.body[i]) {
+                if (x < 60 && y < 60) far[i] = 255;
+                continue;
+            }
+            seed[i] = 255;
+            box[0] = std::min(box[0], x); box[1] = std::min(box[1], y);
+            box[2] = std::max(box[2], x + 1); box[3] = std::max(box[3], y + 1);
+            blade[i] = in_blade(x, y);
+            body[i] = !blade[i];
+            belly[i] = y >= ECY + 10;
+            cam[i] = blade[i] ? 0 : 255;
+            back[i] = y < ECY + 6 && !blade[i] ? 255 : 0;
+        }
+    sharp_subject a{}, b{};
+    std::vector<uint8_t> ms(N), mh(N);
+    int how = -1;
+    CHECK(sharp_subject_rgb_seeded(s.rgb.data(), W, H, 3 * W, box, seed.data(), &a, ms.data()) == SHARP_OK, "rc");
+    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cam.data(), &b, mh.data(), &how) ==
+          SHARP_OK, "rc");
+    double sb = share(ms, blade), hb = share(mh, blade), hk = share(mh, body);
+    printf("hybrid blade: seeded keeps blade %.3f; hybrid keeps blade %.3f, body %.3f, how %d, conf %.2f\n", sb, hb, hk,
+           how, b.conf);
+    CHECK(sb > 0.8, "seeded call should keep the blade (test premise), kept %.3f", sb);
+    CHECK(how == 1, "hybrid: camera rule not applied (how %d)", how);
+    CHECK(hb < 0.05, "hybrid: blade kept %.3f", hb);
+    CHECK(hk > 0.9, "hybrid: body kept %.3f", hk);
+    CHECK(b.conf == a.conf, "hybrid conf %.3f != seeded %.3f", b.conf, a.conf);
+
+    /* under-segmented camera mask (the brown back only): the pale belly is thick and stays */
+    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), back.data(), &b, mh.data(), &how) ==
+          SHARP_OK, "rc");
+    double kb = share(mh, belly), ks = share(ms, belly);
+    printf("hybrid under-segmented camera: belly kept %.3f (seeded %.3f), how %d\n", kb, ks, how);
+    CHECK(how == 1 && kb > ks - 0.02, "hybrid: belly kept %.3f vs seeded %.3f (how %d)", kb, ks, how);
+
+    /* no camera mask, an empty one, one outside the seed: the seeded call bit for bit */
+    const uint8_t *cams[3] = {nullptr, none.data(), far.data()};
+    for (int k = 0; k < 3; k++) {
+        std::vector<uint8_t> m2(N, 7);
+        how = -1;
+        CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cams[k], &b, m2.data(), &how) ==
+              SHARP_OK, "rc");
+        CHECK(m2 == ms && b.conf == a.conf && b.area == a.area && how == 0,
+              "hybrid with camera mask %d differs from the seeded call (how %d)", k, how);
+    }
+    /* no seed: the plain finder */
+    sharp_subject p{};
+    std::vector<uint8_t> mp(N), m3(N);
+    CHECK(sharp_subject_rgb(s.rgb.data(), W, H, 3 * W, box, &p, mp.data()) == SHARP_OK, "rc");
+    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, nullptr, cam.data(), &b, m3.data(), nullptr) ==
+          SHARP_OK && m3 == mp && b.conf == p.conf, "hybrid without a seed differs from sharp_subject_rgb");
+}
+
 /* ------------------------------------------------------------------------------------------------------
  * mask-aware features
  * ---------------------------------------------------------------------------------------------------- */
@@ -331,6 +408,7 @@ int main()
 {
     test_seed_null_identical();
     test_seed_occluder();
+    test_hybrid_camera();
     test_mask_box_equivalence();
     test_mask_blur_monotone();
     test_mask_outside_ignored();
