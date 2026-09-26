@@ -1180,7 +1180,6 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     for (int i = 0; i < n; i++)
         if (C.cl[i] >= 0) {
             W[C.cl[i]] += C.cw[i];
-            U[C.cl[i]] += C.cw[i] * (-C.lbg0[i] - C.ring_med);
             Wt += C.cw[i];
         }
 
@@ -1230,6 +1229,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
      * ring background (so an occluder crossing the box edge or sky around a small bird is not the seed) ---- */
     /* border share of each core cluster: ring pixels within Mahalanobis^2 9 of its colour */
     double BS[8] = {0};
+    GMM g1s[8];   /* each core cluster's colour as a one-component model */
     bool occ[8] = {false};
     std::vector<uint8_t> occpix;   /* seeded call: seed cells of an occluder (a colour region crossing the seed edge) */
     {
@@ -1242,7 +1242,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         if (seed) occpix.assign(n, 0);
         for (int c = 0; c < C.nc; c++) {
             if (a[c].w <= 0) continue;
-            GMM g1;
+            GMM &g1 = g1s[c];
             g1.k = 1;
             set_comp(g1.g[0], a[c], a[c].w, P.var_min);
             g1.g[0].c = 0.0f;
@@ -1326,8 +1326,20 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                 std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
                 C.ring_med = v[v.size() / 2];
             }
+            /* the border shares count the background sample, which now holds the occluder cells */
+            for (int c = 0; c < C.nc; c++) {
+                if (g1s[c].k == 0) continue;
+                int k = 0;
+                for (int i = 0; i < n; i++)
+                    if (C.ringw[i] > 0 && -2.0f * g1s[c].lcomp(0, &lab[3 * (size_t)i]) <= 9.0f) k++;
+                BS[c] = (double)k / C.nring;
+            }
         }
     }
+    /* unlikeness of each core cluster to the ring background, under the final background model (after the
+     * seeded call's occluder refit, which the seed choice and the segmentation both use) */
+    for (int i = 0; i < n; i++)
+        if (C.cl[i] >= 0) U[C.cl[i]] += C.cw[i] * (-C.lbg0[i] - C.ring_med);
     int cbest = -1;
     double pbest = 0.0;
     bool any_ok = false;
