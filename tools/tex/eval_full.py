@@ -10,7 +10,8 @@ import numpy as np, pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import evaluate as ev  # noqa: E402
-W = '$R52_DATA/sharplib_work'
+import _paths  # noqa: E402
+W = _paths.data('sharplib_work')
 BASE = ['es_c50', 'es_n50', 'ob_q25']
 
 

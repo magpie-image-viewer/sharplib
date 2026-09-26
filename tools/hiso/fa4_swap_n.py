@@ -13,7 +13,7 @@ Configurations:
            no ISO term); the detector stage (p_bird, wrong-part and no-bird rules) is fa4's, unchanged.
            fa4's p_bird weights were fitted on fa4's box p, so this is a drop-in check, not a refit.
 
-    fa4_swap_n.py --box feat.csv [--repo <repo>]
+    fa4_swap_n.py --box feat.csv [--repo <r52 checkout>]
 Accuracy is reported per ISO bin with a cluster-bootstrap CI over bursts. fa4's coefficients were
 fitted in r52 on these ratings, so these figures are in-sample for fa4 (not out of fold).
 """
@@ -23,8 +23,9 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from eval_b import load, BINS, W
 import evaluate as ev
+import _paths  # noqa: E402
 
-SSD = '$R52_DATA'
+SSD = _paths.data()
 PASS = ('sharp', 'likely')
 
 
@@ -44,11 +45,11 @@ def affine(x, y):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--repo', default='<repo>')
+    ap.add_argument('--repo', default=_paths.repo_default())
     ap.add_argument('--box', required=True)
     ap.add_argument('--det', default=f'{SSD}/testsel_work/det_ncnn32.csv')
     a = ap.parse_args()
-    sys.path.insert(0, a.repo)
+    sys.path.insert(0, _paths.repo(a.repo))
     from field import focus_abs
     d, _ = load(f'{W}/frames.csv', a.box)
     lo = (d.iso < 1600) & (d.rc == 0)

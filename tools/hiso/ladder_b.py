@@ -3,12 +3,14 @@
 JPEG crop per frame and rung) with this library and report invariance against the clean rung for any
 feature columns (tools/ladder/ladder_eval.py is the main ladder report).
 
-    SHARP_LIB=build/libsharp.so ladder_b.py --ladder $W/hiso/A/ladder/ladder.csv --out feats.csv [--feats a,b,...]
+    SHARP_LIB=build/libsharp.so ladder_b.py --ladder $R52_DATA/sharplib_work/hiso/A/ladder/ladder.csv --out feats.csv [--feats a,b,...]
 """
 import argparse, os, sys
 import numpy as np, pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'python'))
 import sharplib
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
 
 PASS = ('sharp', 'likely')
 DEF = 'noise_sigma,es_q50,es_q75,tiles,hf_snr,hp_snr,ob_med,ob_q25,ob_n,p_sharp'
@@ -65,7 +67,7 @@ def report(m, feats, pcol='p_sharp', bcol='band_name'):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('--ladder', default='$R52_DATA/sharplib_work/hiso/A/ladder/ladder.csv')
+    ap.add_argument('--ladder', default=_paths.data('sharplib_work', 'hiso', 'A', 'ladder', 'ladder.csv'))
     ap.add_argument('--out', required=True)
     ap.add_argument('--feats', default=DEF)
     ap.add_argument('--iso', default='rung', help="'rung' (the rung's equivalent ISO, as in production) or a fixed ISO")

@@ -8,10 +8,13 @@ ISO and operator, the median over sources of the per-frame flattest-quarter grai
 
     build_prior.py --est1 est_real1.csv --est2 est_real2.csv --out grain_prior.csv
 """
-import argparse
+import argparse, os, sys
 import numpy as np, pandas as pd
 
-W = '$R52_DATA/sharplib_work'
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
+
+W = _paths.data('sharplib_work')
 OPS = ['hp', 'dog', 'gy', 'g2', 'g05']
 FLAT = ['cat_F', 'cat_O', 'wall_O', 'r1B', 'r1D']
 

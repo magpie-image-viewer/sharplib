@@ -12,7 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 
-SSD = '$R52_DATA'
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
+SSD = _paths.data()
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 

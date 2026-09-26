@@ -7,8 +7,9 @@ import argparse, os, sys
 import numpy as np, pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 import evaluate as ev
+import _paths  # noqa: E402
 
-W = '$R52_DATA/sharplib_work'
+W = _paths.data('sharplib_work')
 BINS = ((0, 1600), (1600, 6400), (6400, 12800), (12800, 1e9))
 
 

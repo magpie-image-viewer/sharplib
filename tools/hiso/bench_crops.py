@@ -4,15 +4,17 @@ frame is measured K times per ISA and the per-frame minimum of the library's own
 (sharp_features.ms) is kept; stage times (sharp_profile_ms) are the minimum over the K passes.
 Run single-threaded under the shared lock, pinned:
 
-    flock $W/hiso/bench.lock taskset -c 2 python3 tools/hiso/bench_crops.py [--isa avx512,avx2,scalar] [-k 7]
+    flock $R52_DATA/sharplib_work/hiso/bench.lock taskset -c 2 python3 tools/hiso/bench_crops.py [--isa avx512,avx2,scalar] [-k 7]
 """
 import argparse, ctypes, os, sys
 import numpy as np, pandas as pd
 from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'python'))
 import sharplib
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
 
-W = '$R52_DATA/sharplib_work'
+W = _paths.data('sharplib_work')
 # sharp_profile_ms slot -> stage name, in execution order (version 2; version 1 has slots 0-5 only,
 # with slot 0 covering binning, blurs and noise)
 STAGES = {6: 'bin+range', 7: 'range_s', 8: 'blurs', 0: 'noise', 1: 'tensor', 4: 'coarse',

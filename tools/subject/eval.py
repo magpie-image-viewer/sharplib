@@ -27,14 +27,16 @@ from concurrent.futures import ProcessPoolExecutor
 for _v in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(_v, '1')
 
-R52 = os.environ.get('R52_REPO', '<repo>')
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
+import _paths  # noqa: E402
+R52 = _paths.repo()
 sys.path.insert(0, R52)
 import numpy as np                              # noqa: E402
 import pandas as pd                             # noqa: E402
 from PIL import Image                           # noqa: E402
 from field import cr3, focus_abs, frame, tjdec  # noqa: E402
 
-SSD = '$R52_DATA'
+SSD = _paths.data()
 SET = f'{SSD}/subject_cpu/set'
 BOX = f'{SSD}/subject_cpu/box_v3.csv'
 ROW = 'fa4 + legacy p, contrast band'

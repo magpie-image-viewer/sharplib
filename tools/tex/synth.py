@@ -4,7 +4,7 @@ with the camera's measured noise spectrum and sigma(brightness) (tools/ladder no
 through the JPEG re-encode like make_ladder.py), re-encode with the camera's luma table, and compute
 the texture measure (texlib, all grain variants) at the rung's ISO.
 
-    synth.py --tex $W/hiso/tex --prior prior_real1.npz --model $W/hiso/A/ladder/noise_model.npz --out synth.csv
+    synth.py --tex $R52_DATA/sharplib_work/hiso/tex --prior prior_real1.npz --model $R52_DATA/sharplib_work/hiso/A/ladder/noise_model.npz --out synth.csv
 """
 import argparse, os, sys
 import numpy as np, pandas as pd, cv2

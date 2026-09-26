@@ -21,8 +21,9 @@ import pandas as pd
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import evaluate as ev  # noqa: E402
+import _paths  # noqa: E402
 
-W = '$R52_DATA/sharplib_work'
+W = _paths.data('sharplib_work')
 
 
 def fit(r, cols):

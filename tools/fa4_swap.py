@@ -8,8 +8,9 @@ This is what the viewer would compute once frame.py calls the library instead of
 import argparse, math, os, sys
 import numpy as np
 import pandas as pd
+import _paths
 
-SSD = '$R52_DATA'
+SSD = _paths.data()
 PASS = ('sharp', 'likely')
 
 
@@ -23,14 +24,14 @@ def num(v, d=float('nan')):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--repo', default=os.environ.get('R52_REPO', '<repo>'))
+    ap.add_argument('--repo', default=_paths.repo_default())
     ap.add_argument('--frames', default=f'{SSD}/sharplib_work/frames.csv')
     ap.add_argument('--box', required=True)
     ap.add_argument('--det', default=f'{SSD}/testsel_work/det_ncnn32.csv')
     ap.add_argument('--hf-scale', type=float, default=1.0, help='multiply the library hf_snr before the fa2 logistic')
     ap.add_argument('--hf-shift', type=float, default=0.0)
     a = ap.parse_args()
-    sys.path.insert(0, a.repo)
+    sys.path.insert(0, _paths.repo(a.repo))
     from field import focus_abs
     m = pd.read_csv(a.frames, dtype={'rating': str})
     b = pd.read_csv(a.box)
