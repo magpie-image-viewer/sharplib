@@ -144,6 +144,8 @@ int sharp_measure_mask_debug_u8(const uint8_t *gray, int w, int h, ptrdiff_t str
 int sharp_subject_rgb(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], sharp_subject *out, uint8_t *mask);
 int sharp_subject_rgb_seeded(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
                              sharp_subject *out, uint8_t *mask);
+int sharp_subject_rgb_hybrid(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
+                             const uint8_t *cam, sharp_subject *out, uint8_t *mask, int *how);
 ```
 
 Return codes: `0` ok, `SHARP_E_ARG -1`, `SHARP_E_NOMEM -2`, `SHARP_E_SMALL -3` (box under 32 px a
@@ -274,7 +276,8 @@ sharplib.debug_version()                          # 0 when the library has no de
 sf = sharplib.measure_mask_u8(gray_uint8_array, mask, iso)       # SubjectFeatures (mask: same shape, > 0 = subject)
 sf, d = sharplib.measure_mask_debug_u8(gray_uint8_array, mask, iso)
 s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, box)                 # subject finder -> (Subject, 0/255 mask)
-s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, seed_box, seed=mask) # seeded finder (hybrid source)
+s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, seed_box, seed=mask) # seeded finder
+s, m, how = sharplib.subject_rgb_hybrid(rgb_uint8_hxwx3, seed_box, mask, cam)  # hybrid source
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires
@@ -1070,6 +1073,32 @@ median 0.963 (p5 0.596, p95 1.073), 9.1 % of the frames lose more than 30 % of t
 median share of the hybrid mask outside YOLO's is 0.008. Known limit: camouflaged subjects (a dark
 bird on a dark trunk, a close-up of plumage matching the background) keep only part of the YOLO mask,
 because colour cannot separate them.
+
+### Hybrid finder (`sharp_subject_rgb_hybrid`)
+
+`sharp_subject_rgb_hybrid(rgb, w, h, stride, box, seed, cam, out, mask, how)` is the seeded call
+checked against a second mask `cam`, in r52 the Camera source's mask (the finder seeded from the AF
+box). The seeded finder sometimes keeps a thin in-focus occluder (a grass blade, a leaf strip) that
+lies inside the YOLO mask and has the subject's colour; the AF-box finder, seeded differently, often
+cuts it out. The colour models and `conf` are those of the seeded call.
+
+- `cam` NULL or empty, or `seed` NULL: exactly the seeded call, bit for bit, `*how = 0`.
+- The camera mask is used only when it agrees with the seed: at least 4 of the finder's cells are
+  camera cells (half or more of the cell's pixels), at least half of them lie in the seed, and they
+  cover at least 30 % of the seed core's weight. Otherwise (the AF-box finder found something else or
+  a sliver) the result is the seeded call's, `*how = 0`.
+- When used (`*how = 1`): the 8-connected parts of (seed AND finder mask) outside the camera mask whose
+  largest inner chamfer distance is at most 0.15 of (seed AND finder mask)'s are removed, and the
+  near rule does not add them back. Thicker parts stay, so a multi-coloured subject that the AF-box
+  finder under-segments keeps its coverage.
+
+Measured on r52's 840 test crops (836 plus R52_6464-6467): the camera mask was used on 502 and not on
+245 (the rest have no seed or no camera mask). On the 520 unrated frames with a seed, IoU with the
+seeded mask has median 1.000, 51 frames under 0.99 and none under 0.9; on 53 frames where YOLO is clean
+and the camera mask under-segments, none loses more than 10 % of the mask. Literal intersection of the
+seed core with the camera mask was rejected: 7 of those 53 lost more than 10 %, and on R52_6465 the
+mask spread onto the leaves. Cost over the seeded call: +1.3 ms median per crop (71.6 vs 70.3 ms,
+single thread on a loaded machine).
 
 ### Accuracy and speed in r52
 

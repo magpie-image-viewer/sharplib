@@ -9,6 +9,7 @@ library; numpy arrays are accepted where an image is expected but numpy is not r
     f, d = sharplib.measure_debug_u8(gray, box, iso)           # what the library saw (needs numpy)
     sf = sharplib.measure_mask_u8(gray, mask, iso)             # Subject mode: features on a subject mask
     s, m = sharplib.subject_rgb(rgb, box, seed=None)           # CPU subject finder (seeded with a mask)
+    s, m, how = sharplib.subject_rgb_hybrid(rgb, box, seed, cam) # seeded finder checked against a camera mask
 
 The library is looked up in SHARP_LIB (a full path), then next to this file, in ../build,
 ../build/Release, and on the system path.
@@ -199,6 +200,10 @@ def load():
     if hasattr(lib, 'sharp_subject_rgb_seeded'):   # Subject-mode calls (absent in libraries built before them)
         lib.sharp_subject_rgb_seeded.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
                                                  ctypes.c_int * 4, ctypes.c_void_p, P(Subject), ctypes.c_void_p]
+    if hasattr(lib, 'sharp_subject_rgb_hybrid'):
+        lib.sharp_subject_rgb_hybrid.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
+                                                 ctypes.c_int * 4, ctypes.c_void_p, ctypes.c_void_p, P(Subject),
+                                                 ctypes.c_void_p, P(ctypes.c_int)]
     if hasattr(lib, 'sharp_measure_mask_u8'):
         lib.sharp_measure_mask_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
                                               ctypes.c_void_p, ctypes.c_float, P(SubjectFeatures)]
@@ -469,6 +474,30 @@ def subject_rgb(rgb, box, seed=None):
                                           sp, ctypes.byref(out), mp)
     _check(rc, out)
     return out, m
+
+
+def subject_rgb_hybrid(rgb, box, seed, cam=None):
+    """sharp_subject_rgb_hybrid: the seeded finder with the AF-box finder's mask `cam` (None, or an H x W mask,
+    > 0 = subject) as a check against thin occluders -> (Subject, H x W uint8 mask, how: 1 when cam was used)"""
+    import numpy as np
+    lib = load()
+    if not hasattr(lib, 'sharp_subject_rgb_hybrid'):
+        raise SharpError('this libsharp has no hybrid subject finder (sharp_subject_rgb_hybrid missing)')
+    a = np.asarray(rgb)
+    if a.dtype != np.uint8 or a.ndim != 3 or a.shape[2] != 3:
+        raise SharpError('subject_rgb_hybrid needs an H x W x 3 uint8 array')
+    if a.strides[2] != 1 or a.strides[1] != 3:
+        a = np.ascontiguousarray(a)
+    height, width = a.shape[:2]
+    sp, keep = _mask_ptr(seed, width, height, 'subject_rgb_hybrid')
+    cp, keep2 = (None, None) if cam is None else _mask_ptr(cam, width, height, 'subject_rgb_hybrid')
+    out = Subject()
+    how = ctypes.c_int(0)
+    m = np.zeros((height, width), np.uint8)
+    rc = lib.sharp_subject_rgb_hybrid(a.__array_interface__['data'][0], width, height, a.strides[0], _box(box),
+                                      sp, cp, ctypes.byref(out), m.__array_interface__['data'][0], ctypes.byref(how))
+    _check(rc, out)
+    return out, m, how.value
 
 
 def measure_debug_f32(img, box, iso=0.0):
