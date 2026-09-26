@@ -7,6 +7,11 @@
  *   g.add_tweights(i, cap_source, cap_sink);   // cost of cutting i from the source / from the sink
  *   g.add_edge(i, j, cap, rev_cap);
  *   g.run();  g.is_source(i)                   // source side = label 1
+ *
+ * The augment, orphan-adoption and terminal-weight code follows Vladimir Kolmogorov and Yuri Boykov's
+ * reference implementation MAXFLOW version 3.0x (maxflow.cpp, graph.h; Copyright 2001-2006 Vladimir
+ * Kolmogorov and Yuri Boykov, distributed under the GNU GPL), translated to index-based storage without
+ * search-tree reuse. See CREDITS.md.
  */
 #pragma once
 #include <cstdint>
