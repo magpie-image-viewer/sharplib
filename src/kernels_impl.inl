@@ -133,7 +133,7 @@ static void gblur3(const float *const src[3], int W, int H, const GKernel *const
 
 /* ------------------------------------------------------------------ element-wise helpers */
 
-static void u8_to_f32(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst)
+[[maybe_unused]] static void u8_to_f32(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst)
 {
     for (int y = 0; y < H; y++) {
         const uint8_t *s = src + (ptrdiff_t)y * stride;
@@ -559,9 +559,21 @@ static inline void strip_diff_stats(const float *a, const float *b, int W, int y
  * energy expected at a pixel or over the box is then that value times nlf2 at the local grey. */
 enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_G05, NOP_COUNT };
 
-/* Y: float crop W x H; box (x0, y0, x1, y1) inside it. Fills every feature of `f`. */
+/* Y: float crop W x H; box (x0, y0, x1, y1) inside it. Fills every feature of `f`.
+ * With SHARP_KERNEL_DEBUG (kernels_<isa>_dbg.cpp) the same source is the debug kernel measure_dbg
+ * (sharp_measure_debug_*), which also records into *dc what the measurement looked at. Every recording
+ * statement sits in an #if SHARP_KERNEL_DEBUG block that only reads values the measurement computes anyway
+ * (or records candidate positions in buffers of its own), so the arithmetic is the same in both kernels.
+ * The normal kernel is compiled in a unit without the debug one, from the plain measurement source, so its
+ * machine code is the same as without the debug API. */
+#if SHARP_KERNEL_DEBUG
+void measure_dbg(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f, DebugCapture &dc_)
+{
+    DebugCapture *const dc = &dc_;
+#else
 static void measure_crop(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f)
 {
+#endif
     Stopwatch sw_;
     const size_t n = (size_t)W * H;
     const int x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
@@ -618,13 +630,26 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 double m = s1 / 256.0;
                 hb.push_back((float)std::sqrt(std::max(0.0, s2 / 256.0 - m * m)));
             }
+#if SHARP_KERNEL_DEBUG
+        {
+            dc->blocks_x = nb_x; dc->blocks_y = nb_y;
+            dc->block_sigma = hb; dc->block_range = rb; dc->block_grey = bmean;
+            dc->block_used.assign(rb.size(), 0);
+        }
+#endif
         f.noise_sigma = NAN;
         if (nb_y >= 2 && nb_x >= 2) {
             std::vector<float> rs(rb);
             float thr = quantile_sorted(rs, 0.25);
+#if SHARP_KERNEL_DEBUG
+            dc->range_thr = thr;
+#endif
             std::vector<float> sel, ev[NOP_COUNT];
             for (size_t i = 0; i < rb.size(); i++) {
                 if (rb[i] > thr) continue;
+#if SHARP_KERNEL_DEBUG
+                dc->block_used[i] = 1;
+#endif
                 sel.push_back(hb[i]);
                 const int by = (int)(i / (size_t)nb_x), bx = (int)(i % (size_t)nb_x);
                 const double s2 = nlf2_at(bmean[i]);
@@ -658,6 +683,14 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
     }
     const float sn = f.noise_sigma;
     f.noise_ref = std::isfinite(Nop[NOP_HP]) && Nop[NOP_HP] > 0.0f ? std::sqrt(Nop[NOP_HP]) : NAN;
+#if SHARP_KERNEL_DEBUG
+    {
+        for (int k = 0; k < NOP_COUNT; k++) dc->nop[k] = Nop[k];
+        dc->grain.assign(nh, NAN);
+        if (std::isfinite(f.noise_ref))
+            for (size_t i = 0; i < nh; i++) dc->grain[i] = std::sqrt(Nop[NOP_HP] * NLh[i]);
+    }
+#endif
     sw_.mark(0);
 
     /* --- gradients; structure-tensor coherence on the half grid -------------------------- */
@@ -733,6 +766,16 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
         std::vector<float> sel;
         const Tab tk{ws.buf(32, tcap)}, tvv{ws.buf(33, tcap)};   /* one assembled tile */
         std::vector<size_t> cell_l((size_t)ncx * ncy + 1), cell_n(cell_l.size()), cell_c(cell_l.size());
+        /* debug: crop pixel index (exact in float below 2^24) of every es_n / es_c candidate, parallel to nk / ck */
+#if SHARP_KERNEL_DEBUG
+        float *const ixn = ws.buf(38, rcap), *const ixc = ws.buf(39, rcap), *const ixd = ws.buf(40, rcap);
+#endif
+#if SHARP_KERNEL_DEBUG
+        {
+            dc->edge_c.assign(n, 0);
+            dc->edge_n.assign(n, 0);
+        }
+#endif
         auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl, size_t &cn, size_t &cc) {
             const size_t hi = hr + (size_t)std::min(xx >> 1, w - 1), fi = (size_t)yy * W + xx;
             const float m = MG[fi];
@@ -747,11 +790,17 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             if (HCO[hi] >= P.coh && RGs[hi] >= P.floor) {
                 nk[cn] = g1x * g1x + g1y * g1y;
                 nv[cn] = vn;
+#if SHARP_KERNEL_DEBUG
+                ixn[cn] = (float)fi;
+#endif
                 cn++;
             }
             if (HN[hi] >= P.coh && RGs[hi] >= P.floor) {
                 ck[cc] = g1x * g1x + g1y * g1y;
                 cv[cc] = vn;
+#if SHARP_KERNEL_DEBUG
+                ixc[cc] = (float)fi;
+#endif
                 cc++;
             }
         };
@@ -791,6 +840,15 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                         const VF m = VF::load(mg + xx);
                         const VF gx = vh * (VF::load(b + xx + 1) - VF::load(b + xx - 1));
                         const VF gy = vh * (VF::load(b + xx + Wl) - VF::load(b + xx - Wl));
+#if SHARP_KERNEL_DEBUG
+                        {           /* positions of the es_n / es_c candidates of this vector */
+                            alignas(64) float t[N];
+                            for (int l = 0; l < N; l++) t[l] = (float)(fr + (size_t)xx + (size_t)l);
+                            const VF vi = VF::load(t);
+                            compress2(ixn + cn, ixd + cn, gn, vi, vi);
+                            compress2(ixc + cc, ixd + cc, gc, vi, vi);
+                        }
+#endif
                         cl += (size_t)compress2(lkp + cl, lvp + cl, gl, m, m / rg);
                         const VF hx = vh * (VF::load(b2 + xx + 1) - VF::load(b2 + xx - 1));
                         const VF hy = vh * (VF::load(b2 + xx + Wl) - VF::load(b2 + xx - Wl));
@@ -847,6 +905,12 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 }
             const size_t ce = (size_t)ncx * ncy;
             cell_l[ce] = cl; cell_n[ce] = cn; cell_c[ce] = cc;
+#if SHARP_KERNEL_DEBUG
+            {
+                for (size_t i = 0; i < cn; i++) dc->edge_n[(size_t)ixn[i]] = 1;
+                for (size_t i = 0; i < cc; i++) dc->edge_c[(size_t)ixc[i]] = 1;
+            }
+#endif
         }
         /* gather the candidates of cells [cx0, cx1) x [cy0, cy1) of one set into tk / tvv */
         auto gather = [&](const std::vector<size_t> &cs, const float *dk, const float *dv, int cx0, int cx1, int cy0, int cy1) {
@@ -869,7 +933,11 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
          * candidates inside that bin are partially sorted. The selected set is the top (c - k) keys,
          * k = 0.9 (c - 1), as in top_values (ties at the threshold broken by value). */
         const int HBN = 256, HB1 = HBN + 1;
+#if SHARP_KERNEL_DEBUG
+        struct SetIdx { uint32_t *cum; double *suf; float *sk, *sv; const float *ix; float *sx; };   /* ix, sx: candidate positions */
+#else
         struct SetIdx { uint32_t *cum; double *suf; float *sk, *sv; };   /* workspace storage */
+#endif
         auto prep = [&](const float *dk, const float *dv, const std::vector<size_t> &cs, SetIdx &si) {
             const size_t ncell = (size_t)ncx * ncy, total = cs[ncell];
             VF vmx = VF::zero();                       /* keys >= 0, so the zero padding of loadn is harmless */
@@ -905,17 +973,30 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                     const uint32_t q = pos[bi[i]]++;
                     si.sk[a0 + q] = dk[a0 + i];
                     si.sv[a0 + q] = dv[a0 + i];
+#if SHARP_KERNEL_DEBUG
+                    si.sx[a0 + q] = si.ix[a0 + i];
+#endif
                 }
             }
         };
         const size_t ncell_all = (size_t)ncx * ncy;
+#if SHARP_KERNEL_DEBUG
+        SetIdx sin_{ws.tbuf<uint32_t>(2, ncell_all * HB1), ws.tbuf<double>(3, ncell_all * HB1),
+                    ws.buf(34, cell_n[ncell_all] + 1), ws.buf(35, cell_n[ncell_all] + 1), ixn, ws.buf(41, cell_n[ncell_all] + 1)};
+        SetIdx sic_{ws.tbuf<uint32_t>(4, ncell_all * HB1), ws.tbuf<double>(5, ncell_all * HB1),
+                    ws.buf(36, cell_c[ncell_all] + 1), ws.buf(37, cell_c[ncell_all] + 1), ixc, ws.buf(42, cell_c[ncell_all] + 1)};
+#else
         SetIdx sin_{ws.tbuf<uint32_t>(2, ncell_all * HB1), ws.tbuf<double>(3, ncell_all * HB1),
                     ws.buf(34, cell_n[ncell_all] + 1), ws.buf(35, cell_n[ncell_all] + 1)};
         SetIdx sic_{ws.tbuf<uint32_t>(4, ncell_all * HB1), ws.tbuf<double>(5, ncell_all * HB1),
                     ws.buf(36, cell_c[ncell_all] + 1), ws.buf(37, cell_c[ncell_all] + 1)};
+#endif
         prep(nk.data(), nv.data(), cell_n, sin_);
         prep(ck.data(), cv.data(), cell_c, sic_);
         std::pair<float, float> *const tb = ws.tbuf<std::pair<float, float>>(6, tcap);
+#if SHARP_KERNEL_DEBUG
+        uint8_t *mark_to = nullptr;   /* the edge map that rms_tile marks its selection in */
+#endif
         auto rms_tile = [&](const SetIdx &si, const std::vector<size_t> &cs, int cx0, int cx1, int cy0, int cy1,
                             std::vector<float> &tvx) {
             size_t cell[64];
@@ -951,6 +1032,19 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             if (take < nt) std::nth_element(tb, tb + take, tb + nt, gt);
             for (size_t i = 0; i < take && i < nt; i++) acc += tb[i].second;
             tvx.push_back((float)std::sqrt(std::max(acc / (double)need, 0.0)));
+#if SHARP_KERNEL_DEBUG
+            {   /* mark the selection: every candidate in the bins above bk, and the top `take` of bin bk */
+                struct Kv { float k, v, i; };
+                std::vector<Kv> kv;
+                for (int j = 0; j < nce; j++) {
+                    const size_t ci = cell[j], a0 = cs[ci];
+                    for (size_t i = a0 + si.cum[ci * HB1 + bk + 1]; i < a0 + si.cum[ci * HB1 + HBN]; i++) mark_to[(size_t)si.sx[i]]++;
+                    for (size_t i = a0 + si.cum[ci * HB1 + bk]; i < a0 + si.cum[ci * HB1 + bk + 1]; i++) kv.push_back({si.sk[i], si.sv[i], si.sx[i]});
+                }
+                std::sort(kv.begin(), kv.end(), [](const Kv &x, const Kv &y) { return x.k > y.k || (x.k == y.k && x.v > y.v); });
+                for (size_t i = 0; i < take && i < kv.size(); i++) mark_to[(size_t)kv[i].i]++;
+            }
+#endif
         };
         /* tile spans in cells at grid offset k (in cells): starts at -k, CPT cells wide, clipped to the box;
          * a clipped tile is kept when it is longer than half a tile or spans the whole box */
@@ -964,6 +1058,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             }
         };
         const int n_off = std::max(1, std::min(P.n_off, CPT));
+#if SHARP_KERNEL_DEBUG
+        { dc->cell = CS; dc->n_off = n_off; }
+#endif
         double sn50 = 0.0, sn75 = 0.0, sc50 = 0.0, sc75 = 0.0;
         int kn = 0, kc = 0, tn_max = 0, tc_max = 0, tiles_total = 0;
         f.edge_px = 0;
@@ -975,8 +1072,36 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             tvn.clear(); tvc.clear();
             for (const auto &ry : sy)
                 for (const auto &rx : sx) {
+#if SHARP_KERNEL_DEBUG
+                    const size_t bn = tvn.size(), bc = tvc.size();
+#endif
+#if SHARP_KERNEL_DEBUG
+                    mark_to = dc->edge_n.data();
+#endif
                     rms_tile(sin_, cell_n, rx.first, rx.second, ry.first, ry.second, tvn);
+#if SHARP_KERNEL_DEBUG
+                    mark_to = dc->edge_c.data();
+#endif
                     rms_tile(sic_, cell_c, rx.first, rx.second, ry.first, ry.second, tvc);
+#if SHARP_KERNEL_DEBUG
+                    {
+                        DebugTile t;
+                        t.off = oi;
+                        t.x0 = x0 + rx.first * CS; t.x1 = std::min(x0 + rx.second * CS, x1);
+                        t.y0 = y0 + ry.first * CS; t.y1 = std::min(y0 + ry.second * CS, y1);
+                        size_t cnn = 0, ccc = 0;
+                        for (int cy = ry.first; cy < ry.second; cy++)
+                            for (int cx = rx.first; cx < rx.second; cx++) {
+                                const size_t ci = (size_t)cy * ncx + cx;
+                                cnn += cell_n[ci + 1] - cell_n[ci];
+                                ccc += cell_c[ci + 1] - cell_c[ci];
+                            }
+                        t.cand_n = (int)cnn; t.cand_c = (int)ccc;
+                        t.es_n = tvn.size() > bn ? tvn.back() : NAN;
+                        t.es_c = tvc.size() > bc ? tvc.back() : NAN;
+                        dc->tiles.push_back(t);
+                    }
+#endif
                     if (oi != 0) continue;
                     tiles_total++;
                     const size_t nl = gather(cell_l, lk.data(), lv.data(), rx.first, rx.second, ry.first, ry.second);
@@ -991,8 +1116,21 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                 }
             tn_max = std::max(tn_max, (int)tvn.size());
             tc_max = std::max(tc_max, (int)tvc.size());
+#if SHARP_KERNEL_DEBUG
+            if (oi < 8) {
+                dc->offsets[oi] = k * CS;
+                dc->tiles_n_off[oi] = (int)tvn.size();
+                dc->tiles_c_off[oi] = (int)tvc.size();
+            }
+#endif
             if (!tvn.empty()) { sn50 += quantile_sorted(tvn, 0.5); sn75 += quantile_sorted(tvn, 0.75); kn++; }
+#if SHARP_KERNEL_DEBUG
+            if (!tvn.empty() && oi < 8) dc->es_n50_off[oi] = quantile_sorted(tvn, 0.5);   /* the same median again */
+#endif
             if (!tvc.empty()) { sc50 += quantile_sorted(tvc, 0.5); sc75 += quantile_sorted(tvc, 0.75); kc++; }
+#if SHARP_KERNEL_DEBUG
+            if (!tvc.empty() && oi < 8) dc->es_c50_off[oi] = quantile_sorted(tvc, 0.5);   /* the same median again */
+#endif
         }
         f.tiles = (int)tv.size();
         f.tiles_total = tiles_total;
@@ -1081,6 +1219,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
             const bool have_g2 = std::isfinite(Nop[NOP_G2]);
             const float noise_bias_white = 2.0f * sn * sn / (4.0f * 3.14159265f * sf2 * sf2);
             const float amin = std::max(P.ob_amin, 8.0f * sn);
+#if SHARP_KERNEL_DEBUG
+            { dc->ob_amin = amin; dc->ob_rstep = P.ob_rstep; }
+#endif
             int cand = 0;
             const int hx0 = std::max(0, x0 / 2), hy0 = std::max(0, y0 / 2), hx1 = std::min(w, (x1 + 1) / 2), hy1 = std::min(h, (y1 + 1) / 2);
             const VF vt = VF::set1(tan225), vzero = VF::zero(), vcoh = VF::set1(P.ob_coh);
@@ -1148,6 +1289,11 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], const P
                     float sb2 = (sc2 - r * r * sf2) / (r * r - 1.0f);
                     float sb = std::sqrt(std::min(std::max(sb2, 0.25f), 100.0f));
                     float amp = wgt * std::sqrt(2.0f * 3.14159265f * (sb * sb + sc2));
+#if SHARP_KERNEL_DEBUG
+                    /* centre of the 2 x 2 full-res pixels of the half-res sample */
+                        dc->points.push_back({2.0f * (float)xx + 1.0f, 2.0f * (float)yy + 1.0f, sb, wgt, r, amp,
+                                              (amp >= amin && r <= P.ob_rstep) ? 1 : 0});
+#endif
                     if (amp >= amin && r <= P.ob_rstep)
                         sw.emplace_back(sb, wgt);
                 }

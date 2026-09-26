@@ -281,6 +281,121 @@ static void init_features(sharp_features *f)
     f->band = SHARP_BAND_NODATA;
 }
 
+/* ------------------------------------------------------------------ debug ("what the library sees") */
+
+template <class T> static T *dup_vec(const std::vector<T> &v, bool &ok)
+{
+    if (v.empty()) return nullptr;
+    T *p = (T *)malloc(sizeof(T) * v.size());
+    if (!p) { ok = false; return nullptr; }
+    memcpy(p, v.data(), sizeof(T) * v.size());
+    return p;
+}
+
+/* the logit terms of classify() for features f (the same float operations in the same order, so z and
+ * p = 1 / (1 + exp(-z)) are classify's) */
+static void debug_terms(sharp_debug *d, const sharp_features &f, float iso, const sharp_model &m)
+{
+    const bool contrast = m.kind == SHARP_MODEL_CONTRAST, robust = contrast || m.kind == SHARP_MODEL_NOISE_ROBUST;
+    const float es = contrast ? f.es_c50 : robust ? f.es_n50 : f.es_q75, hf = robust ? f.hf_n : f.hf_snr, hp = robust ? f.hp_n : f.hp_snr;
+    const float es2 = contrast ? f.es_n50 : NAN;
+    d->model = m;
+    d->iso = iso;
+    d->es = es; d->es2 = es2; d->hf = hf; d->hp = hp;
+    d->t_b0 = d->t_es = d->t_es2 = d->t_hf = d->t_hp = d->t_ob = d->t_iso = 0.0f;
+    d->ob_imputed = 0;
+    d->z = NAN;
+    if (!std::isfinite(f.p_sharp)) {
+        d->t_b0 = d->t_es = d->t_es2 = d->t_hf = d->t_hp = d->t_ob = d->t_iso = NAN;
+        return;
+    }
+    d->t_b0 = m.b0;
+    d->t_es = m.b_es * es;
+    float z = d->t_b0 + d->t_es;
+    if (m.b_es2 != 0.0f) { d->t_es2 = m.b_es2 * es2; z += d->t_es2; }
+    if (m.b_hf != 0.0f) { d->t_hf = m.b_hf * hf; z += d->t_hf; }
+    if (m.b_hp != 0.0f && std::isfinite(hp)) { d->t_hp = m.b_hp * hp; z += d->t_hp; }
+    if (m.b_ob != 0.0f) {
+        if (std::isfinite(f.ob_q25)) d->t_ob = m.b_ob * f.ob_q25;
+        else { d->t_ob = m.ob_missing; d->ob_imputed = 1; }
+        z += d->t_ob;
+    }
+    if (m.b_iso != 0.0f && iso > 0.0f) { d->t_iso = m.b_iso * (float)std::log2(iso / 1600.0); z += d->t_iso; }
+    d->z = z;
+}
+
+/* measure the float crop t.Y (W x H) with the debug kernel and fill *d; R: the region in image pixels */
+static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], float iso, sharp_features *out, sharp_debug *d)
+{
+    auto t0 = std::chrono::steady_clock::now();
+    const int isa = current_isa();
+    const KernelTable *kt = table_for(isa);
+    TLS &t = tls();
+    out->crop_w = W; out->crop_h = H;
+    DebugCapture dc;
+    kt->measure_dbg(t.Y.data(), W, H, bx, params(), t.ws, *out, dc);
+    const sharp_model m = model();
+    classify(out, iso, m);
+    out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    bool ok = true;
+    d->version = SHARP_DEBUG_VERSION;
+    d->isa = isa;
+    d->x0 = R[0]; d->y0 = R[1]; d->w = W; d->h = H;
+    memcpy(d->box, bx, sizeof(int) * 4);
+    d->crop = (float *)malloc(sizeof(float) * (size_t)W * H);
+    if (d->crop) memcpy(d->crop, t.Y.data(), sizeof(float) * (size_t)W * H); else ok = false;
+    d->noise_ref = out->noise_ref; d->noise_sigma = out->noise_sigma;
+    for (int k = 0; k < 5; k++) d->grain_energy[k] = dc.nop[k];
+    d->block = 16;
+    d->blocks_x = dc.blocks_x; d->blocks_y = dc.blocks_y;
+    d->block_sigma = dup_vec(dc.block_sigma, ok);
+    d->block_range = dup_vec(dc.block_range, ok);
+    d->block_grey = dup_vec(dc.block_grey, ok);
+    d->block_used = dup_vec(dc.block_used, ok);
+    d->block_range_thr = dc.range_thr;
+    d->grain_w = W / 2; d->grain_h = H / 2;
+    d->grain_sigma = dup_vec(dc.grain, ok);
+    d->tile = params().tile; d->cell = dc.cell; d->n_off = dc.n_off;
+    for (int i = 0; i < 8; i++) {
+        d->offsets[i] = dc.offsets[i];
+        d->es_c50_off[i] = dc.es_c50_off[i]; d->es_n50_off[i] = dc.es_n50_off[i];
+        d->tiles_c_off[i] = dc.tiles_c_off[i]; d->tiles_n_off[i] = dc.tiles_n_off[i];
+    }
+    d->n_tiles = (int)dc.tiles.size();
+    if (!dc.tiles.empty()) {
+        d->tiles = (sharp_debug_tile *)malloc(sizeof(sharp_debug_tile) * dc.tiles.size());
+        if (!d->tiles) ok = false;
+        else
+            for (size_t i = 0; i < dc.tiles.size(); i++) {
+                const DebugTile &s = dc.tiles[i];
+                d->tiles[i] = {s.off, s.x0, s.y0, s.x1, s.y1, s.cand_c, s.cand_n, s.es_c, s.es_n};
+            }
+    }
+    d->edge_c = dup_vec(dc.edge_c, ok);
+    d->edge_n = dup_vec(dc.edge_n, ok);
+    d->n_points = (int)dc.points.size();
+    if (!dc.points.empty()) {
+        d->points = (sharp_debug_point *)malloc(sizeof(sharp_debug_point) * dc.points.size());
+        if (!d->points) ok = false;
+        else
+            for (size_t i = 0; i < dc.points.size(); i++) {
+                const DebugPoint &s = dc.points[i];
+                d->points[i] = {s.x, s.y, s.sigma, s.weight, s.ratio, s.amp, s.pass};
+            }
+    }
+    d->ob_amin = dc.ob_amin; d->ob_rstep = dc.ob_rstep;
+    debug_terms(d, *out, iso, m);
+    d->features = *out;
+    return ok ? SHARP_OK : SHARP_E_NOMEM;
+}
+
+static void debug_release(sharp_debug *d)
+{
+    free(d->crop); free(d->block_sigma); free(d->block_range); free(d->block_grey); free(d->block_used);
+    free(d->grain_sigma); free(d->tiles); free(d->edge_c); free(d->edge_n); free(d->points);
+    memset(d, 0, sizeof *d);
+}
+
 /* ------------------------------------------------------------------ CR3 (ISO-BMFF) */
 
 static uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
@@ -566,6 +681,53 @@ SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
+}
+
+SHARP_API int sharp_debug_version(void) { return SHARP_DEBUG_VERSION; }
+
+SHARP_API void sharp_debug_free(sharp_debug *dbg)
+{
+    if (dbg) debug_release(dbg);
+}
+
+/* sharp_measure_u8 / _f32 with the debug kernel: the same region, conversion and measurement */
+SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
+                                     const int box[4], float iso, sharp_features *out, sharp_debug *dbg)
+{
+    if (dbg) memset(dbg, 0, sizeof *dbg);
+    if (!img || !box || !out || !dbg || width <= 0 || height <= 0) return SHARP_E_ARG;
+    init_features(out);
+    int b[4], R[4];
+    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+    memcpy(out->box, b, sizeof(int) * 4);
+    const int W = R[2] - R[0], H = R[3] - R[1];
+    TLS &t = tls();
+    if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
+    table_for(current_isa())->to_f32(img + (ptrdiff_t)R[1] * stride + R[0], stride, W, H, t.Y.data());
+    int rc = measure_crop_debug(W, H, R, bx, iso, out, dbg);
+    if (rc != SHARP_OK) debug_release(dbg);
+    return rc;
+}
+
+SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride,
+                                      const int box[4], float iso, sharp_features *out, sharp_debug *dbg)
+{
+    if (dbg) memset(dbg, 0, sizeof *dbg);
+    if (!img || !box || !out || !dbg || width <= 0 || height <= 0) return SHARP_E_ARG;
+    init_features(out);
+    int b[4], R[4];
+    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+    memcpy(out->box, b, sizeof(int) * 4);
+    const int W = R[2] - R[0], H = R[3] - R[1];
+    TLS &t = tls();
+    if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
+    for (int y = 0; y < H; y++)
+        memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
+    int rc = measure_crop_debug(W, H, R, bx, iso, out, dbg);
+    if (rc != SHARP_OK) debug_release(dbg);
+    return rc;
 }
 
 SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *height)

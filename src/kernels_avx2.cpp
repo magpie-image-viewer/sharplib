@@ -2,10 +2,12 @@
 #define SHARP_ISA_LEVEL 1
 #define SHARP_ISA_NS isa_avx2
 #include "kernels_impl.inl"
+#if !SHARP_KERNEL_DEBUG
 namespace sharp { namespace isa_avx2 {
 const KernelTable *table()
 {
-    static const KernelTable t = { &measure_crop, &u8_to_f32 };
+    static const KernelTable t = { &measure_crop, &u8_to_f32, &measure_dbg };
     return &t;
 }
 }}
+#endif

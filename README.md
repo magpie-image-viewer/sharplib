@@ -144,6 +144,51 @@ allocating.
 The region analysed is the box plus a 32 px margin, clipped to the image; boxes larger than
 1200 px a side are capped to a centred 1200 px square (same rule as `focus_abs`).
 
+### What the library sees (debug API)
+
+```c
+int  sharp_debug_version(void);             /* SHARP_DEBUG_VERSION (1); absent in older libraries */
+int  sharp_measure_debug_u8(const uint8_t *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
+                            sharp_features *out, sharp_debug *dbg);
+int  sharp_measure_debug_f32(const float *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
+                             sharp_features *out, sharp_debug *dbg);
+void sharp_debug_free(sharp_debug *dbg);    /* releases every buffer in *dbg and zeroes it */
+```
+
+The debug calls run the same measurement as `sharp_measure_u8` / `_f32`: the same region and the same
+arithmetic on the same ISA path. `*out` is bit-identical to the normal call except for `ms`. This holds
+on the AVX-512, AVX2 and scalar paths. The kernels are compiled twice from one template
+(`measure_crop_t<DBG>`), so the normal path has no debug branches. The debug instantiation only copies
+values out, into separate buffers. On an error return `*dbg` holds no buffers. The API is additive:
+`SHARP_VERSION` and the `sharp_features` layout are unchanged, and callers detect the API with
+`sharp_debug_version()`.
+
+`sharp_debug` (all buffers owned by the library, freed by `sharp_debug_free`):
+
+| field | content |
+|---|---|
+| `x0, y0, w, h`, `box`, `crop` | the analysed region in image pixels (box + 32 px margin, clipped, origin rounded down to even), the measured box in crop pixels, and the `w * h` grey levels as analysed |
+| `noise_ref`, `noise_sigma`, `grain_energy[5]` | the noise estimates and the per-operator grain energies (Y - G1, G0.5 - G1, gradients of Y, G2, G0.5) |
+| `blocks_x, blocks_y`, `block_sigma`, `block_range`, `block_grey`, `block_used`, `block_range_thr` | the 16 px noise blocks: high-pass sigma, mean local range, mean grey, and whether the block is in the flattest quarter that fed the estimate |
+| `grain_w, grain_h`, `grain_sigma` | half-resolution map of the expected high-pass grain sigma at each grey level (`noise_ref * sqrt(nlf)`) |
+| `tile, cell, n_off, offsets`, `es_c50_off`, `es_n50_off`, `tiles_c_off`, `tiles_n_off` | the steepness grid (160 px tiles from 40 px cells at `n_off` offsets) and the per-offset medians and qualifying tile counts; `es_c50` / `es_n50` are the means of the per-offset medians |
+| `n_tiles`, `tiles` | every tile at every offset: rectangle, gated candidate counts, `es_c` / `es_n` value (NaN when the tile did not qualify) |
+| `edge_c`, `edge_n` | `w * h` maps: 0 not a candidate, 1 gated candidate, 1 + k selected into the top 10 % of its tile at k offsets |
+| `n_points`, `points`, `ob_amin`, `ob_rstep` | outline-blur points (position, blur sigma, weight, fine/coarse ratio, amplitude, pass flag) and the gates |
+| `model`, `iso`, `z`, `t_b0 .. t_iso`, `ob_imputed`, `es, es2, hf, hp` | the model used, the logit and its terms (`z` is their float sum in `sharp_classify`'s order; `p = 1 / (1 + exp(-z))`) |
+| `features` | a copy of `*out` |
+
+Cost: the debug call adds about 4 ms per box on the largest boxes (the 40 largest boxes of the
+high-ISO crop set, pinned to one Zen 5 core, measured through `python/sharplib.py`: median 20.4 ms
+against 16.2 ms for AVX-512, 21.5 against 17.0 ms for AVX2, 55.3 against 52.1 ms for scalar). The time goes
+into the copies of the crop, the noise, grain and edge maps, and the per-tile index tracking. The machine was
+not idle during this measurement, so treat these numbers as approximate.
+
+The normal calls do not pay for the debug API. The recording code sits in `#if SHARP_KERNEL_DEBUG` blocks of
+`src/kernels_impl.inl`, and it is compiled only into separate units (`src/kernels_<isa>_dbg.cpp`, which
+define `SHARP_KERNEL_DEBUG` and include `kernels_<isa>.cpp`). The normal kernels compile from the same source
+as before, and their machine code is identical to a build without the debug API.
+
 ### Features (`sharp_features`)
 
 Version-1 features (fa4 ports; they are not noise-corrected and drift with ISO):
@@ -184,10 +229,13 @@ f = sharplib.measure_u8(gray_uint8_array, box, iso)       # numpy array (any row
 res = sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)   # [(rc, Features), ...]
 sharplib.set_isa('avx2'); sharplib.get_isa(); sharplib.available_isas()
 m = sharplib.get_model(); sharplib.set_model(sharplib.legacy_model())
+f, d = sharplib.measure_debug_u8(gray_uint8_array, box, iso)   # debug API: d['crop'], d['edge_c'], d['tiles'], ...
+sharplib.debug_version()                          # 0 when the library has no debug API
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires
-library version 2 and has no dependency beyond the standard library.
+library version 2 and has no dependency beyond the standard library, except the debug functions,
+which return numpy arrays (the library buffers are copied and freed before they return).
 
 ### CLI
 
@@ -465,6 +513,24 @@ about 183 ms per frame for the measurement alone.
   must rise, `hf_snr` must fall when noise is present;
 - API edge cases: box too small, box partly outside, box larger than the cap, row stride,
   invalid ISA, flat image (0 tiles, `noedge`).
+
+`./build/debug_test` (ctest `debug_test`) checks the debug API on every available ISA path:
+
+- the debug call's features equal the normal call's bit for bit (all fields except `ms`), for u8
+  and f32 input, on synthetic scenes (clean, noisy and grainy, portrait, a box at the image edge, a
+  small box, a box over the 1200 px cap, a flat image);
+- the buffers explain the features: the per-offset medians are the medians of the listed tiles and
+  `es_c50` / `es_n50` their means; the tile counts match; the selected pixels in `edge_c` / `edge_n`
+  add up to the top-10 % counts of the qualifying tiles; `noise_sigma` is the median sigma of the
+  used blocks / 0.62; `ob_cand`, `ob_n`, `ob_q25` and `ob_med` follow from the points; the terms add
+  up to `z` and `p = 1 / (1 + exp(-z))`; the crop is the input region;
+- error returns leave no buffers, and repeated calls release everything.
+
+With `-DSHARP_TEST_MANIFEST=frames.csv` (columns `path`, `af_box`, `iso`; needs turbojpeg) ctest also runs
+`debug_test_real`, which measures every 120th frame of the manifest the same way (`SHARP_TEST_EVERY` changes
+the step). On the 837-frame manifest with every 8th frame (105 frames, 3 ISA paths, u8 and f32) all checks pass,
+and the ctest suite passes under AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`,
+leak check on).
 
 On the 837 real frames at c51ed3e and again at 507336e (AVX-512, AVX2 and scalar), `es_*`,
 `es_n*`, `es_c*`, the tile counts and the bands are identical on every frame.

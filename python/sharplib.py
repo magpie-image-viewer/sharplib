@@ -6,6 +6,7 @@ library; numpy arrays are accepted where an image is expected but numpy is not r
     f = sharplib.measure_u8(gray_uint8_2d_array, box, iso)     # numpy array or any buffer
     sharplib.set_isa('avx2'); sharplib.get_isa()               # force / read the SIMD path
     sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)  # thread pool inside the library
+    f, d = sharplib.measure_debug_u8(gray, box, iso)           # what the library saw (needs numpy)
 
 The library is looked up in SHARP_LIB (a full path), then next to this file, in ../build,
 ../build/Release, and on the system path.
@@ -56,6 +57,43 @@ class Model(ctypes.Structure):
 
     def as_dict(self):
         return {n: getattr(self, n) for n, _ in self._fields_}
+
+
+class DebugTile(ctypes.Structure):
+    _fields_ = [('offset', ctypes.c_int), ('x0', ctypes.c_int), ('y0', ctypes.c_int), ('x1', ctypes.c_int),
+                ('y1', ctypes.c_int), ('cand_c', ctypes.c_int), ('cand_n', ctypes.c_int),
+                ('es_c', ctypes.c_float), ('es_n', ctypes.c_float)]
+
+
+class DebugPoint(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_float), ('y', ctypes.c_float), ('sigma', ctypes.c_float), ('weight', ctypes.c_float),
+                ('ratio', ctypes.c_float), ('amp', ctypes.c_float), ('pass_', ctypes.c_int)]
+
+
+class Debug(ctypes.Structure):
+    """sharp_debug (include/sharp.h): buffers owned by the library, released by sharp_debug_free"""
+    _P = ctypes.POINTER
+    _fields_ = [
+        ('version', ctypes.c_int), ('isa', ctypes.c_int),
+        ('x0', ctypes.c_int), ('y0', ctypes.c_int), ('w', ctypes.c_int), ('h', ctypes.c_int), ('box', ctypes.c_int * 4),
+        ('crop', _P(ctypes.c_float)),
+        ('noise_ref', ctypes.c_float), ('noise_sigma', ctypes.c_float), ('grain_energy', ctypes.c_float * 5),
+        ('block', ctypes.c_int), ('blocks_x', ctypes.c_int), ('blocks_y', ctypes.c_int),
+        ('block_sigma', _P(ctypes.c_float)), ('block_range', _P(ctypes.c_float)), ('block_grey', _P(ctypes.c_float)),
+        ('block_used', _P(ctypes.c_uint8)), ('block_range_thr', ctypes.c_float),
+        ('grain_w', ctypes.c_int), ('grain_h', ctypes.c_int), ('grain_sigma', _P(ctypes.c_float)),
+        ('tile', ctypes.c_int), ('cell', ctypes.c_int), ('n_off', ctypes.c_int), ('offsets', ctypes.c_int * 8),
+        ('es_c50_off', ctypes.c_float * 8), ('es_n50_off', ctypes.c_float * 8),
+        ('tiles_c_off', ctypes.c_int * 8), ('tiles_n_off', ctypes.c_int * 8),
+        ('n_tiles', ctypes.c_int), ('tiles', _P(DebugTile)), ('edge_c', _P(ctypes.c_uint8)), ('edge_n', _P(ctypes.c_uint8)),
+        ('n_points', ctypes.c_int), ('points', _P(DebugPoint)), ('ob_amin', ctypes.c_float), ('ob_rstep', ctypes.c_float),
+        ('model', Model), ('iso', ctypes.c_float), ('z', ctypes.c_float),
+        ('t_b0', ctypes.c_float), ('t_es', ctypes.c_float), ('t_es2', ctypes.c_float), ('t_hf', ctypes.c_float),
+        ('t_hp', ctypes.c_float), ('t_ob', ctypes.c_float), ('t_iso', ctypes.c_float),
+        ('ob_imputed', ctypes.c_int), ('es', ctypes.c_float), ('es2', ctypes.c_float), ('hf', ctypes.c_float),
+        ('hp', ctypes.c_float),
+        ('features', Features),
+    ]
 
 
 class SharpError(RuntimeError):
@@ -118,6 +156,12 @@ def load():
     lib.sharp_free.argtypes = [ctypes.c_void_p]
     lib.sharp_measure_cr3_batch.argtypes = [ctypes.c_int, P(ctypes.c_char_p), P(ctypes.c_int), P(ctypes.c_float),
                                             ctypes.c_int, P(Features), P(ctypes.c_int)]
+    if hasattr(lib, 'sharp_debug_version'):   # debug API (absent in libraries built before it)
+        lib.sharp_debug_version.restype = ctypes.c_int
+        lib.sharp_measure_debug_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
+                                               ctypes.c_int * 4, ctypes.c_float, P(Features), P(Debug)]
+        lib.sharp_measure_debug_f32.argtypes = lib.sharp_measure_debug_u8.argtypes
+        lib.sharp_debug_free.argtypes = [P(Debug)]
     _lib = lib
     return lib
 
@@ -219,6 +263,95 @@ def measure_f32(img, box, iso=0.0):
     f = Features()
     rc = load().sharp_measure_f32(ai['data'][0], width, height, stride, _box(box), float(iso), ctypes.byref(f))
     return _check(rc, f)
+
+
+def debug_version():
+    """version of the debug API, 0 when the library has none"""
+    lib = load()
+    return lib.sharp_debug_version() if hasattr(lib, 'sharp_debug_version') else 0
+
+
+def _debug_dict(d):
+    """copy a filled sharp_debug into numpy arrays / plain values (the library buffers are freed afterwards)"""
+    import numpy as np
+
+    def arr(ptr, shape, dt):
+        n = int(np.prod(shape))
+        if n == 0 or not ptr:
+            return np.zeros(shape, dt)
+        return np.ctypeslib.as_array(ptr, shape=(n,)).astype(dt, copy=True).reshape(shape)
+
+    out = {k: getattr(d, k) for k in ('version', 'isa', 'x0', 'y0', 'w', 'h', 'noise_ref', 'noise_sigma', 'block',
+                                      'blocks_x', 'blocks_y', 'block_range_thr', 'grain_w', 'grain_h', 'tile', 'cell',
+                                      'n_off', 'ob_amin', 'ob_rstep', 'iso', 'z', 't_b0', 't_es', 't_es2', 't_hf',
+                                      't_hp', 't_ob', 't_iso', 'ob_imputed', 'es', 'es2', 'hf', 'hp')}
+    n = d.n_off
+    out['isa_name'] = [k for k, v in ISAS.items() if v == d.isa][0] if d.isa in ISAS.values() else '?'
+    out['box'] = tuple(d.box)
+    out['grain_energy'] = list(d.grain_energy)
+    out['offsets'] = list(d.offsets[:n])
+    out['es_c50_off'], out['es_n50_off'] = list(d.es_c50_off[:n]), list(d.es_n50_off[:n])
+    out['tiles_c_off'], out['tiles_n_off'] = list(d.tiles_c_off[:n]), list(d.tiles_n_off[:n])
+    out['model'] = d.model.as_dict()
+    out['features'] = d.features.as_dict()
+    out['crop'] = arr(d.crop, (d.h, d.w), np.float32)
+    bs = (d.blocks_y, d.blocks_x)
+    out['block_sigma'] = arr(d.block_sigma, bs, np.float32)
+    out['block_range'] = arr(d.block_range, bs, np.float32)
+    out['block_grey'] = arr(d.block_grey, bs, np.float32)
+    out['block_used'] = arr(d.block_used, bs, np.uint8)
+    out['grain_sigma'] = arr(d.grain_sigma, (d.grain_h, d.grain_w), np.float32)
+    out['edge_c'] = arr(d.edge_c, (d.h, d.w), np.uint8)
+    out['edge_n'] = arr(d.edge_n, (d.h, d.w), np.uint8)
+    out['tiles'] = [{n: getattr(d.tiles[i], n) for n, _ in DebugTile._fields_} for i in range(d.n_tiles)]
+    pts = np.zeros((d.n_points, 7), np.float32)
+    if d.n_points:
+        raw = np.ctypeslib.as_array(ctypes.cast(d.points, ctypes.POINTER(ctypes.c_float)), shape=(d.n_points * 7,))
+        pts[:] = raw.reshape(d.n_points, 7)
+        pts[:, 6] = np.ctypeslib.as_array(ctypes.cast(d.points, ctypes.POINTER(ctypes.c_int32)),
+                                          shape=(d.n_points * 7,)).reshape(d.n_points, 7)[:, 6]
+    out['points'] = pts   # columns: x, y, sigma, weight, ratio, amp, pass
+    return out
+
+
+def _measure_debug(fn, ptr, width, height, stride, box, iso):
+    lib = load()
+    if not hasattr(lib, 'sharp_debug_version'):
+        raise SharpError('this libsharp has no debug API (sharp_debug_version missing)')
+    f, d = Features(), Debug()
+    rc = fn(ptr, width, height, stride, _box(box), float(iso), ctypes.byref(f), ctypes.byref(d))
+    try:
+        _check(rc, f)
+        return f, _debug_dict(d)
+    finally:
+        lib.sharp_debug_free(ctypes.byref(d))
+
+
+def measure_debug_u8(img, box, iso=0.0):
+    """the measurement of measure_u8 (features bit-identical except ms) plus what it looked at:
+    -> (Features, dict of numpy arrays and values; see sharp_debug in include/sharp.h). img: 2-D uint8 array."""
+    ai = img.__array_interface__
+    if ai['typestr'] != '|u1' or len(ai['shape']) != 2:
+        raise SharpError('measure_debug_u8 needs a 2-D uint8 array')
+    height, width = ai['shape']
+    strides = ai.get('strides')
+    if strides is not None and strides[1] != 1:
+        raise SharpError('measure_debug_u8 needs unit column stride')
+    stride = width if strides is None else strides[0]
+    return _measure_debug(load().sharp_measure_debug_u8, ai['data'][0], width, height, stride, box, iso)
+
+
+def measure_debug_f32(img, box, iso=0.0):
+    """as measure_debug_u8 for a 2-D float32 array (grey levels on the 0-255 scale)"""
+    ai = img.__array_interface__
+    if ai['typestr'] != '<f4' or len(ai['shape']) != 2:
+        raise SharpError('measure_debug_f32 needs a 2-D float32 array')
+    height, width = ai['shape']
+    strides = ai.get('strides')
+    if strides is not None and strides[1] != 4:
+        raise SharpError('measure_debug_f32 needs unit column stride')
+    stride = width if strides is None else strides[0] // 4
+    return _measure_debug(load().sharp_measure_debug_f32, ai['data'][0], width, height, stride, box, iso)
 
 
 def measure_jpeg(jpg, box, iso=0.0):
