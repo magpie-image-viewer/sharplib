@@ -28,7 +28,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86_64|AMD64|amd64|i[3-6]86|x86)")
   set(SHARP_X86 ON)
 endif()
 
-set(SHARP_SOURCES src/sharp.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp)
+set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp)
 if(SHARP_X86)
   list(APPEND SHARP_SOURCES src/kernels_avx2.cpp src/kernels_avx512.cpp)
 endif()

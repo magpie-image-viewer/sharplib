@@ -164,7 +164,7 @@ Version-2 noise-robust features (see "Method"):
 
 | field | meaning |
 |---|---|
-| `noise_ref` | high-pass (Y - G1) grain sigma at the mid-tones, NLF-normalised, grey levels |
+| `noise_ref` | high-pass (Y - G1) grain sigma at the mid-tones, NLF-normalised, grey levels (after the grain cap) |
 | `es_n50`, `es_n75`, `tiles_n` | coarse-gated noise-corrected steepness: median / 75th percentile over tiles, tiles that qualified |
 | `es_c50`, `es_c75`, `tiles_c` | fine-gated noise-corrected steepness, same statistics |
 | `hf_n`, `hp_n` | ln(band-pass / high-pass energy over the box minus the grain's energy in that band), floored at 0.05 grey levels^2 |
@@ -214,6 +214,62 @@ by `nlf2` at its mean grey, median over the blocks. The grain energy expected at
 operator's value times `nlf2` at the pixel's local grey. The correction is therefore measured per
 frame (no ISO lookup, so in-camera NR settings do not break it) and applied per pixel (dark and
 bright regions get their own grain level).
+
+**Grain cap (`src/grain.cpp`).** The flattest-quarter measurement assumes the crop has flat blocks.
+A box full of sharp fine texture (woven fabric, printed paper, plaster) has none, so the measurement
+reads the texture and the features subtract real detail. On the second real ISO ladder (in-focus F
+and lightly defocused O series of four scenes, NR off) `noise_ref` at ISO 50 - 200 in a 384 px box
+was 2.2 - 3.5 (basket F) and 4.2 - 4.7 (printed cutout F) against 0.4 - 0.6 for real grain, and the
+sharp cutout scored p 0.39 - 0.54. Each measured operator energy is therefore capped at
+`grain_cap` = 4 times the camera's own grain at the frame's ISO with High ISO NR off (twice the grain
+sigma). The prior is a compiled table per ISO (50 - 51200, log-log interpolated) and operator,
+NLF-normalised, measured as the median over the flat series of both real ISO ladders
+(`tools/grain/build_prior.py`, same camera settings as every rated frame: Fine Detail, Sharpness 4,
+NR off). In-camera NR only lowers the grain, so an NR-on frame keeps its own, lower measurement: the
+cap is an upper bound, not an ISO lookup. The G2-gradient energy (used only by the outline blur's
+noise bias) is not capped: its flat-block value is residual scene structure more than grain, even on
+flat scenes, so there is no clean prior for it, and capping it cost 0.004 AUC on the rated set. The
+ISO passed to `sharp_measure_*` now also enters the measurement; `iso <= 0` disables the cap.
+`noise_ref` reports the capped high-pass value. The cap changes 28 of the 837 manifest frames
+(8 bursts, ISO 400 - 4000, textured boxes) and costs no measurable time: three alternating AVX-512
+runs of `tools/hiso/bench_crops.py` on one core (`taskset -c 2`, k = 5) gave main 5.53 / 5.21 / 5.48 and
+this branch 5.19 / 5.25 / 5.42 ms/frame (AVX2 6.32 vs 6.30, scalar 18.49 vs 16.58 in one pair).
+
+Effect (`tools/grain/grain_eval.py`, default coefficients unless stated; real2 = second real ladder,
+ISO <= 1600 unless stated; base = main 8b8345c):
+
+| check | base | grain cap |
+|---|---|---|
+| real2 box384, sharp (F) p mean / min: cutout | 0.45 / 0.39 | 0.72 / 0.62 |
+| real2 box384, F p mean / min: basket | 0.26 / 0.18 | 0.29 / 0.21 |
+| real2 box384, F p mean / min: cat (flat areas in the box) | 0.74 / 0.51 | 0.74 / 0.51 |
+| real2 box384, defocused (O) p max, all ISO: basket / cat / cutout | 0.01 / 0.09 / 0.07 | 0.01 / 0.09 / 0.07 |
+| real2 box384, F vs O AUC per scene, ISO <= 1600 / 3200 - 12800 / >= 25600 | 1.00 / 1.00 / 1.00 (cutout 0.75 at >= 25600) | same |
+| real2 box384, F p at 25600 / 51200: cat, basket, cutout | 0.61 / 0.23, 0.20 / 0.19, 0.21 / 0.06 | same |
+| real2 box192 (one 160 px tile), F p mean: basket / cutout | 0.37 / 0.13 | 0.27 / 0.12 |
+| real2 box192, cutout F vs O AUC, ISO <= 1600 | 1.00 | 0.39 |
+| real1 box384, series A p at <= 1600 / >= 3200; A vs B/C/D AUC | 0.745 / 0.567; 1.000 | same |
+| synthetic ladder, shipped-band pass agreement 3200 / 6400 / 12800 / 25600 | 0.975 / 0.969 / 0.962 / 0.899 | 0.969 / 0.956 / 0.950 / 0.899 |
+| full set, AUC of the shipped p (paired, burst bootstrap) | 0.827 | 0.829 [-0.005, +0.013] |
+| full set, pass accuracy of the shipped band | 0.763 | 0.775 [+0.000, +0.030] |
+| full set, refitted LOBO OOF AUC / accuracy | 0.795 / 0.743 | 0.797 [-0.008, +0.017] / 0.755 [-0.004, +0.032] |
+| 48-frame slice, refitted OOF AUC | 0.627 | 0.638 (noise level +-0.07) |
+
+Reading it: the cap fixes the grain estimate (`noise_ref` on the textured F frames at ISO 50 - 200
+drops from 2.2 - 4.7 to the cap, 0.86 - 1.14, against 0.4 - 0.6 real grain) and lifts the printed cutout past 0.5; defocused frames do not
+rise. The basket stays low because its contrast is small even with no grain subtraction at all
+(p 0.44 with the grain set to zero), so the grain was not its limit. The 192 px box has a single
+tile, where es_c50 - es_n50 jumps by +-0.02 between adjacent ISO rungs of the same scene; its changes
+(both directions per frame) are within that noise, and the cutout's F and O frames all fail there
+anyway (p <= 0.44).
+The ladder loses 2 frames per rung at 3200 - 12800: two rated-sharp frames (R52_7291, R52_7310,
+textured boxes at ISO 400 - 500) newly pass on the clean rung and fall back at the noisier rungs,
+where the synthetic grain makes the measurement fall under the cap again. The 25600 rung's synthetic
+grain (median `noise_ref` 5.95) is 1.45 times the camera's real grain at 25600 (4.10 on both real
+ladders; the rung is extrapolated from the 12800 spectrum), so a cap under 2 x sigma breaks that rung
+(k = 1.0 / 1.1 / 1.2 sigma: 0.78 / 0.79 / 0.87). Refit on the full set with the cap: `b0 -0.90882`,
+`b_es 100.68669`, `b_es2 -103.24812`, `b_ob -0.83117`, `ob_missing -0.98336` (LOBO 0.755
+[0.705, 0.808], AUC 0.796); not applied, the default coefficients are unchanged.
 
 **es_n (coarse-gated steepness).** Per 160 px tile, candidate pixels are those whose coarse-scale
 (sigma about 4) structure-tensor coherence is >= 0.7 and whose pre-smoothed local range (on
@@ -276,6 +332,16 @@ more honest figure for new data.
   [-0.022, +0.024];
 - motion anisotropy (second harmonic of the directional blur): it separates motion blur only
   through the overall blur, and there are only 5 motion bursts.
+- grain estimates for boxes without flat blocks, other than the cap (branch hiso-grain): a low
+  quantile (2 / 5 / 10 %) of all block energies helps the basket (ISO 50 sigma 3.5 to 1.0) but not
+  uniform texture (cutout 4.2 to 2.4, plaster wall 2.9 to 2.5, real grain 0.4); flat blocks from a
+  wider region (768 / 1200 px around the box) help only where the texture ends inside it (cutout
+  0.2 at 1200 px, wall still 2.5) and a full measurement of the 1200 px crop takes 3x the time; a spectral-shape test
+  (gradient / high-pass energy ratio of the flat blocks, 2.4 - 2.5 for grain) separates the woven
+  basket (4.3 - 10.6) but not print (cutout F 3.3 - 3.6, its defocused frames 2.7 - 3.4) or
+  plaster (2.6 - 2.9); caps tighter than 2 x sigma break the synthetic 25600 rung (above); capping
+  the G2-gradient energy too lifts the basket (box384 0.35) but costs 0.004 AUC of the shipped p and
+  0.025 ladder agreement at 12800 against main.
 
 ## Accuracy
 
