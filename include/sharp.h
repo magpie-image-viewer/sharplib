@@ -363,6 +363,56 @@ SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int he
                                           const uint8_t *mask, float iso, sharp_subject_features *out,
                                           sharp_debug *dbg);
 
+/* Mask-aware features with occluder rejection (Subject mode, all tiles).
+ * A foreground object in focus that crosses the subject (a leaf, twig, grass blade or fence wire in
+ * front of a soft bird) puts sharp edges into the subject's band and lifts its tiles. With flags &
+ * SHARP_MASK_REJECT, sharp coherent structure in a ring just outside the mask (the mask minus the
+ * pixels marked in exclude) seeds; sharp coherent band samples near a seed are flagged as occluder
+ * edges, and the flags then grow along their own edge line into the subject (same orientation within
+ * 20 degrees, low-contrast gaps of up to 16 half-res samples bridged, at most 300 samples), so an
+ * occluder crossing the whole subject is followed to its middle. A tile whose strongest candidates
+ * (the top 10 % by gradient) are at least one quarter flagged is rejected, and outline points on or
+ * next to a flagged sample are dropped. out then holds the features of the kept
+ * tiles and points (*_all, and *_best / zone from kept tiles only; tiles_q counts kept tiles). When
+ * every measured tile is rejected, the es_* features are NaN (the caller's "no edge"), unless flags &
+ * SHARP_MASK_KEEP_ALL, which then keeps all tiles (outline points stay filtered).
+ *   exclude: width x height bytes like mask, > 0 on mask pixels known not to be the subject (for
+ *            example where another subject source disagrees near its outline), or NULL. Excluded
+ *            pixels still count as mask for the band and the tiles, but act as outside for the ring
+ *            the seeds come from, so an occluder in them is seeded.
+ *   ex:      the counts and the features before rejection (always filled).
+ *   tiles:   optional array of tiles_cap entries receiving every tile that met the coverage (image
+ *            pixels; es_c NaN where the tile did not qualify; occ_frac NaN without rejection or
+ *            without candidates); ex->n_tiles gives how many exist (entries beyond tiles_cap are not
+ *            written).
+ *   dbg:     optional, filled as by sharp_measure_mask_debug_u8; free with sharp_debug_free.
+ * flags 0 and exclude NULL give exactly sharp_measure_mask_u8's features (bit for bit). */
+#define SHARP_MASK_REJECT    1
+#define SHARP_MASK_KEEP_ALL  2
+
+typedef struct sharp_subject_features_ex {
+    float es_c50_all_raw, es_n50_all_raw, ob_q25_all_raw;   /* all tiles and points, before rejection */
+    int   tiles_q_raw;       /* tiles_q before rejection */
+    int   tiles_measured;    /* qualifying tiles (with es_c), summed over the grids */
+    int   tiles_rejected;    /* of those, rejected as occluded (summed over the grids) */
+    int   n_tiles;           /* tiles that met the coverage, summed over the grids (entries of tiles) */
+    float reject_ms;         /* time spent on the rejection maps, ms */
+    int   reserved[8];
+} sharp_subject_features_ex;
+
+typedef struct sharp_mask_tile {
+    int   grid;              /* 0..15: the tile grid (x / y offset pair) */
+    int   box[4];            /* image px, x0, y0, x1, y1 */
+    float es_c, es_n, cover; /* the tile's steepness (NaN: not qualifying) and band coverage */
+    float occ_frac;          /* share of flagged samples among its strongest candidates */
+    int   rejected;          /* 1: rejected as occluded */
+} sharp_mask_tile;
+
+SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
+                                       const uint8_t *mask, const uint8_t *exclude, float iso, int flags,
+                                       sharp_subject_features *out, sharp_subject_features_ex *ex,
+                                       sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg);
+
 #ifdef __cplusplus
 }
 #endif

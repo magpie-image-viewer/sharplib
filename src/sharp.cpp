@@ -848,14 +848,49 @@ static void init_subject_features(sharp_subject_features *o)
     for (int i = 0; i < 4; i++) o->zone[i] = -1;
 }
 
-/* the subject features from the kernel's box features f on the band and its capture mc; R: crop origin */
-static void mask_features(const Features &f, const MaskCapture &mc, const Params &P, const int R[4], sharp_subject_features *o)
+/* the subject features from the kernel's box features f on the band and its capture mc; R: crop origin.
+ * keep (one per mc.tiles, or NULL = all) and pkeep (one per mc.points, or NULL = all): the tiles and
+ * outline points left after occluder rejection; with them the *_all features are recomputed from the
+ * capture (the kernel's own box features use every tile and point). */
+static void mask_features(const Features &f, const MaskCapture &mc, const Params &P, const int R[4], sharp_subject_features *o,
+                          const std::vector<uint8_t> *keep = nullptr, const std::vector<uint8_t> *pkeep = nullptr)
 {
-    o->es_c50_all = f.es_c50;
-    o->es_n50_all = f.es_n50;
-    o->ob_q25_all = f.ob_q25;
-    o->tiles_q = f.tiles_c;
+    auto kept = [&](size_t i) { return !keep || (*keep)[i]; };
+    auto pkept = [&](size_t i) { return !pkeep || (*pkeep)[i]; };
     o->tiles_total = mc.tiles_cov_max;
+    if (!keep && !pkeep) {
+        o->es_c50_all = f.es_c50;
+        o->es_n50_all = f.es_n50;
+        o->ob_q25_all = f.ob_q25;
+        o->tiles_q = f.tiles_c;
+    } else {
+        double sc = 0.0, sn = 0.0;
+        int kc = 0, kn = 0, tq = 0;
+        std::vector<float> vc, vn;
+        for (int g = 0; g < mc.n_grid; g++) {
+            vc.clear(); vn.clear();
+            for (size_t i = 0; i < mc.tiles.size(); i++) {
+                const MaskTile &t = mc.tiles[i];
+                if (t.grid != g || !kept(i)) continue;
+                if (std::isfinite(t.es_c)) vc.push_back(t.es_c);
+                if (std::isfinite(t.es_n)) vn.push_back(t.es_n);
+            }
+            tq = std::max(tq, (int)vc.size());
+            if (!vc.empty()) { sc += median_of(vc); kc++; }
+            if (!vn.empty()) { sn += median_of(vn); kn++; }
+        }
+        o->es_c50_all = kc ? (float)(sc / kc) : NAN;
+        o->es_n50_all = kn ? (float)(sn / kn) : NAN;
+        o->tiles_q = tq;
+        std::vector<std::pair<float, float>> sw;
+        int cand = 0;
+        for (size_t i = 0; i < mc.points.size(); i++) {
+            if (!pkept(i)) continue;
+            cand++;
+            if (mc.points[i].pass) sw.emplace_back(mc.points[i].sigma, mc.points[i].weight);
+        }
+        o->ob_q25_all = cand >= P.ob_min_cand && (int)sw.size() >= P.ob_min_n ? weighted_q(sw, 0.25) : NAN;
+    }
     const int Z = std::max(1, P.mask_zone);
     double sc = 0.0, sn = 0.0;
     int kc = 0, kn = 0;
@@ -881,7 +916,7 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
                 for (int yy = ay; yy < ay + zy; yy++)
                     for (int xx = ax; xx < ax + zx; xx++) {
                         const int i = at[(size_t)yy * nx + xx];
-                        if (i < 0) continue;
+                        if (i < 0 || !kept((size_t)i)) continue;
                         const MaskTile &t = mc.tiles[(size_t)i];
                         if (std::isfinite(t.es_c)) vc.push_back(t.es_c);
                         if (std::isfinite(t.es_n)) vn.push_back(t.es_n);
@@ -906,8 +941,9 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
     if (zr[0] >= 0) {
         std::vector<std::pair<float, float>> sw;
         int cand = 0;
-        for (const MaskPoint &p : mc.points) {
-            if (p.x < zr[0] || p.x >= zr[2] || p.y < zr[1] || p.y >= zr[3]) continue;
+        for (size_t i = 0; i < mc.points.size(); i++) {
+            const MaskPoint &p = mc.points[i];
+            if (p.x < zr[0] || p.x >= zr[2] || p.y < zr[1] || p.y >= zr[3] || !pkept(i)) continue;
             cand++;
             if (p.pass) sw.emplace_back(p.sigma, p.weight);
         }
@@ -917,9 +953,95 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
     }
 }
 
-/* sharp_measure_mask_u8 / _debug_u8: dbg NULL = the plain mask kernel */
+/* half-res block-any map (w x h) of a full-res width x height mask over the crop R: a sample is set when
+ * one of its 2 x 2 pixels is */
+static void half_any(const uint8_t *mask, int width, int height, const int R[4], int w, int h, std::vector<uint8_t> &out)
+{
+    out.assign((size_t)w * h, 0);
+    for (int y = 0; y < h; y++)
+        for (int dy = 0; dy < 2; dy++) {
+            const int yy = R[1] + 2 * y + dy;
+            if (yy >= height) continue;
+            const uint8_t *row = mask + (size_t)yy * width;
+            uint8_t *o = out.data() + (size_t)y * w;
+            for (int x = 0; x < w; x++) {
+                const int xx = R[0] + 2 * x;
+                if ((xx < width && row[xx]) || (xx + 1 < width && row[xx + 1])) o[x] = 1;
+            }
+        }
+}
+
+/* occluder rejection on the capture: per tile the flagged share of its strongest candidates (frac) and
+ * whether it is rejected, per point whether it is kept; returns the qualifying tiles rejected (summed
+ * over the grids) */
+static int occluder_reject(const float *Y, int W, int H, const uint8_t *mask, const uint8_t *exclude, int width, int height,
+                           const int R[4], const std::vector<uint8_t> &band, const MaskCapture &mc, const Params &P,
+                           bool keep_all, std::vector<float> &frac, std::vector<uint8_t> &keep, std::vector<uint8_t> &pkeep)
+{
+    OccMaps m;
+    occluder_maps(Y, W, H, P, m);
+    const int w = m.w, h = m.h;
+    std::vector<uint8_t> hm, hx, flag;
+    half_any(mask, width, height, R, w, h, hm);
+    if (exclude) half_any(exclude, width, height, R, w, h, hx);
+    occluder_flags(m, hm.data(), exclude ? hx.data() : nullptr, band.data(), (P.mask_band + 1) / 2, P, flag);
+    frac.assign(mc.tiles.size(), NAN);
+    keep.assign(mc.tiles.size(), 1);
+    std::vector<float> buf;
+    /* integral images of the candidates (gated band samples) and of the flagged candidates: a tile without
+     * candidates has frac NaN, one without flagged candidates frac 0, without the quantile */
+    const size_t iw = (size_t)w + 1;
+    std::vector<int> ic(iw * (h + 1), 0), ifl(iw * (h + 1), 0);
+    for (int y = 0; y < h; y++) {
+        int rc = 0, rf = 0;
+        for (int x = 0; x < w; x++) {
+            const size_t i = (size_t)y * w + x;
+            const int c = band[i] && m.gate[i];
+            rc += c;
+            rf += c && flag[i];
+            ic[(y + 1) * iw + x + 1] = ic[y * iw + x + 1] + rc;
+            ifl[(y + 1) * iw + x + 1] = ifl[y * iw + x + 1] + rf;
+        }
+    }
+    auto box_sum = [&](const std::vector<int> &I, int xa, int ya, int xb, int yb) {
+        return I[yb * iw + xb] - I[ya * iw + xb] - I[yb * iw + xa] + I[ya * iw + xa];
+    };
+    int nrej = 0, nkeep_q = 0;
+    for (size_t i = 0; i < mc.tiles.size(); i++) {
+        const MaskTile &t = mc.tiles[i];
+        const int ya = std::max(0, t.y0 / 2), yb = std::min(h, (t.y1 + 1) / 2);
+        const int xa = std::max(0, t.x0 / 2), xb = std::min(w, (t.x1 + 1) / 2);
+        if (xa >= xb || ya >= yb || box_sum(ic, xa, ya, xb, yb) == 0)
+            frac[i] = NAN;
+        else if (box_sum(ifl, xa, ya, xb, yb) == 0)
+            frac[i] = 0.0f;
+        else
+            frac[i] = occluder_tile_frac(m, band.data(), flag, t.x0, t.y0, t.x1, t.y1, buf);
+        const bool q = std::isfinite(t.es_c);
+        if (frac[i] >= P.occ_frac) {
+            keep[i] = 0;
+            nrej += q;
+        } else {
+            nkeep_q += q;
+        }
+    }
+    /* outline points on or next to a flagged sample */
+    std::vector<uint8_t> fd((size_t)w * h);
+    dilate_map(flag.data(), w, h, 1, fd.data());
+    pkeep.assign(mc.points.size(), 1);
+    for (size_t i = 0; i < mc.points.size(); i++) {
+        const int x = clampi((int)(mc.points[i].x / 2), 0, w - 1), y = clampi((int)(mc.points[i].y / 2), 0, h - 1);
+        if (w > 0 && h > 0 && fd[(size_t)y * w + x]) pkeep[i] = 0;
+    }
+    if (keep_all && !nkeep_q && nrej) std::fill(keep.begin(), keep.end(), (uint8_t)1);
+    return nrej;
+}
+
+/* sharp_measure_mask_u8 / _debug_u8 / _ex_u8: dbg NULL = the plain mask kernel; exclude, flags, ex, tiles:
+ * the _ex call's additions (NULL / 0 = the plain call, bit for bit) */
 static int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t stride, const uint8_t *mask, float iso,
-                        sharp_subject_features *out, sharp_debug *dbg)
+                        sharp_subject_features *out, sharp_debug *dbg, const uint8_t *exclude = nullptr, int flags = 0,
+                        sharp_subject_features_ex *ex = nullptr, sharp_mask_tile *tiles = nullptr, int tiles_cap = 0)
 {
     auto t0 = std::chrono::steady_clock::now();
     init_subject_features(out);
@@ -943,7 +1065,41 @@ static int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t str
         f.crop_w = W; f.crop_h = H;
         kt->measure_mask(t.Y.data(), W, H, bx, iso, P, t.ws, f, band.data(), mc);
     }
-    mask_features(f, mc, P, R, out);
+    if (!ex) {
+        mask_features(f, mc, P, R, out);
+        out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return SHARP_OK;
+    }
+    /* the _ex call: the features without rejection first, then (SHARP_MASK_REJECT) with it */
+    sharp_subject_features raw;
+    init_subject_features(&raw);
+    mask_features(f, mc, P, R, &raw);
+    ex->es_c50_all_raw = raw.es_c50_all; ex->es_n50_all_raw = raw.es_n50_all; ex->ob_q25_all_raw = raw.ob_q25_all;
+    ex->tiles_q_raw = raw.tiles_q;
+    std::vector<float> frac;
+    std::vector<uint8_t> keep, pkeep;
+    if (flags & SHARP_MASK_REJECT) {
+        auto tr = std::chrono::steady_clock::now();
+        ex->tiles_rejected = occluder_reject(t.Y.data(), W, H, mask, exclude, width, height, R, band, mc, P,
+                                             (flags & SHARP_MASK_KEEP_ALL) != 0, frac, keep, pkeep);
+        mask_features(f, mc, P, R, out, &keep, &pkeep);
+        ex->reject_ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tr).count();
+    } else {
+        *out = raw;
+    }
+    int nq = 0;
+    for (const MaskTile &m : mc.tiles) nq += std::isfinite(m.es_c);
+    ex->tiles_measured = nq;
+    ex->n_tiles = (int)mc.tiles.size();
+    for (size_t i = 0; i < mc.tiles.size() && (int)i < tiles_cap && tiles; i++) {
+        const MaskTile &m = mc.tiles[i];
+        sharp_mask_tile &o = tiles[i];
+        o.grid = m.grid;
+        o.box[0] = m.x0 + R[0]; o.box[1] = m.y0 + R[1]; o.box[2] = m.x1 + R[0]; o.box[3] = m.y1 + R[1];
+        o.es_c = m.es_c; o.es_n = m.es_n; o.cover = m.cover;
+        o.occ_frac = frac.empty() ? NAN : frac[i];
+        o.rejected = keep.empty() ? 0 : !keep[i];
+    }
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
 }
@@ -1101,6 +1257,21 @@ SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int he
     if (!gray || !mask || !out || !dbg || width <= 0 || height <= 0) return SHARP_E_ARG;
     const int rc = measure_mask(gray, width, height, stride, mask, iso, out, dbg);
     if (rc != SHARP_OK) debug_release(dbg);
+    return rc;
+}
+
+SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
+                                       const uint8_t *mask, const uint8_t *exclude, float iso, int flags,
+                                       sharp_subject_features *out, sharp_subject_features_ex *ex,
+                                       sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg)
+{
+    if (dbg) memset(dbg, 0, sizeof *dbg);
+    if (ex) memset(ex, 0, sizeof *ex);
+    if (!gray || !mask || !out || !ex || width <= 0 || height <= 0 || tiles_cap < 0 || (tiles_cap && !tiles))
+        return SHARP_E_ARG;
+    ex->es_c50_all_raw = ex->es_n50_all_raw = ex->ob_q25_all_raw = NAN;
+    const int rc = measure_mask(gray, width, height, stride, mask, iso, out, dbg, exclude, flags, ex, tiles, tiles_cap);
+    if (rc != SHARP_OK && dbg) debug_release(dbg);
     return rc;
 }
 

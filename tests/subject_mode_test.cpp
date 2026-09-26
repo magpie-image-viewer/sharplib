@@ -1,5 +1,6 @@
 /* Tests of the Subject-mode calls: the seeded subject finder (sharp_subject_rgb_seeded) and the
- * mask-aware sharpness features (sharp_measure_mask_u8, sharp_measure_mask_debug_u8). */
+ * mask-aware sharpness features (sharp_measure_mask_u8, sharp_measure_mask_debug_u8, and
+ * sharp_measure_mask_ex_u8 with occluder rejection). */
 #include "sharp.h"
 #include <algorithm>
 #include <cmath>
@@ -324,6 +325,103 @@ static void test_mask_isa_and_debug()
     sharp_set_isa(-1);
 }
 
+/* occluder rejection: a sharp bar (a twig or grass blade in focus) across a blurred subject */
+static void draw_bar(std::vector<float> &a, int W, int H, float y0, float slope, float half, float grey, float xa = -1e9f,
+                     float xb = 1e9f)
+{
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            if (x < xa || x >= xb) continue;
+            const float d = std::fabs((y + 0.5f) - (y0 + slope * (x + 0.5f))) / std::sqrt(1.0f + slope * slope);
+            const float cov = std::min(1.0f, std::max(0.0f, half - d + 0.5f));   /* anti-aliased edge */
+            if (cov > 0) a[(size_t)y * W + x] = (1 - cov) * a[(size_t)y * W + x] + cov * grey;
+        }
+}
+
+static void test_mask_occluder()
+{
+    const int W = 1000, H = 800;
+    const float cx = 500, cy = 400, r = 260;
+    std::vector<uint8_t> m = disc_mask(W, H, cx, cy, r);
+    std::vector<float> soft = blur_f(edges_f(W, H, 777u), W, H, 3.0);
+    std::vector<float> occ(soft);
+    draw_bar(occ, W, H, 300.0f, 0.25f, 4.0f, 235.0f);          /* runs across the whole frame */
+    std::vector<uint8_t> gs = to_u8(soft, 3.0f, 4242u), go = to_u8(occ, 3.0f, 4242u);
+    sharp_subject_features plain{}, e0{}, clean{}, rej{};
+    sharp_subject_features_ex x0{}, xc{}, xo{};
+    /* flags 0, no exclusion: exactly the plain call */
+    CHECK(sharp_measure_mask_u8(go.data(), W, H, W, m.data(), 800, &plain) == SHARP_OK, "rc");
+    CHECK(sharp_measure_mask_ex_u8(go.data(), W, H, W, m.data(), nullptr, 800, 0, &e0, &x0, nullptr, 0, nullptr) == SHARP_OK, "rc");
+    CHECK(std::memcmp(&plain, &e0, offsetof(sharp_subject_features, ms)) == 0, "ex call without flags differs from the plain call");
+    CHECK(x0.tiles_rejected == 0 && x0.es_c50_all_raw == plain.es_c50_all, "ex without flags: raw fields");
+    /* no occluder: nothing rejected, the features unchanged */
+    CHECK(sharp_measure_mask_ex_u8(gs.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &clean, &xc, nullptr, 0,
+                                   nullptr) == SHARP_OK, "rc");
+    printf("occluder: clean all %.4f (raw %.4f) ob %.3f (raw %.3f), rejected %d of %d, rejection %.1f ms\n", clean.es_c50_all,
+           xc.es_c50_all_raw, clean.ob_q25_all, xc.ob_q25_all_raw, xc.tiles_rejected, xc.tiles_measured, xc.reject_ms);
+    CHECK(xc.tiles_rejected == 0, "clean: %d tiles rejected", xc.tiles_rejected);
+    CHECK(clean.es_c50_all == xc.es_c50_all_raw && clean.ob_q25_all == xc.ob_q25_all_raw, "clean: features changed");
+    /* the bar: lifts the raw features, rejection brings them back near the clean ones */
+    std::vector<sharp_mask_tile> tiles(2048);
+    CHECK(sharp_measure_mask_ex_u8(go.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &rej, &xo, tiles.data(),
+                                   (int)tiles.size(), nullptr) == SHARP_OK, "rc");
+    printf("occluder: bar raw all %.4f ob %.3f, after rejection all %.4f best %.4f ob %.3f, rejected %d of %d\n",
+           xo.es_c50_all_raw, xo.ob_q25_all_raw, rej.es_c50_all, rej.es_c50_best, rej.ob_q25_all, xo.tiles_rejected,
+           xo.tiles_measured);
+    CHECK(xo.es_c50_all_raw > 1.15f * clean.es_c50_all, "bar: raw %.4f does not lift clean %.4f (test not sensitive)",
+          xo.es_c50_all_raw, clean.es_c50_all);
+    CHECK(rel(rej.es_c50_all, clean.es_c50_all) < 0.08, "bar: after rejection %.4f vs clean %.4f", rej.es_c50_all,
+          clean.es_c50_all);
+    CHECK(rej.es_c50_best < 1.1f * clean.es_c50_best, "bar: best %.4f vs clean %.4f", rej.es_c50_best, clean.es_c50_best);
+    CHECK(xo.tiles_rejected > 0 && xo.n_tiles > 0 && xo.n_tiles <= (int)tiles.size(), "bar: counts");
+    int nrej = 0, bad = 0;
+    for (int i = 0; i < xo.n_tiles; i++) {
+        const sharp_mask_tile &t = tiles[(size_t)i];
+        nrej += t.rejected && std::isfinite(t.es_c);
+        /* a rejected tile touches the bar (within 40 px) */
+        const float yc0 = 300.0f + 0.25f * t.box[0], yc1 = 300.0f + 0.25f * t.box[2];
+        if (t.rejected && (std::min(yc0, yc1) > t.box[3] + 40 || std::max(yc0, yc1) < t.box[1] - 40)) bad++;
+    }
+    CHECK(nrej == xo.tiles_rejected, "tiles: %d rejected vs count %d", nrej, xo.tiles_rejected);
+    CHECK(bad == 0, "%d rejected tiles away from the bar", bad);
+    /* a bar inside the mask only (not reaching the ring) is left alone, unless the caller excludes it */
+    std::vector<float> inner(soft);
+    draw_bar(inner, W, H, 300.0f, 0.25f, 4.0f, 235.0f, 300.0f, 560.0f);
+    std::vector<uint8_t> gi = to_u8(inner, 3.0f, 4242u);
+    std::vector<uint8_t> ex((size_t)W * H, 0);
+    for (int y = 0; y < H; y++)
+        for (int x = 300; x < 560; x++)
+            if (std::fabs((y + 0.5f) - (300.0f + 0.25f * (x + 0.5f))) <= 24.0f && m[(size_t)y * W + x]) ex[(size_t)y * W + x] = 1;
+    sharp_subject_features fi{}, fe{};
+    sharp_subject_features_ex xi{}, xe{};
+    CHECK(sharp_measure_mask_ex_u8(gi.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &fi, &xi, nullptr, 0,
+                                   nullptr) == SHARP_OK, "rc");
+    CHECK(sharp_measure_mask_ex_u8(gi.data(), W, H, W, m.data(), ex.data(), 800, SHARP_MASK_REJECT, &fe, &xe, nullptr, 0,
+                                   nullptr) == SHARP_OK, "rc");
+    printf("occluder: inner bar raw %.4f, no exclusion %.4f (%d rejected), excluded %.4f (%d rejected)\n", xi.es_c50_all_raw,
+           fi.es_c50_all, xi.tiles_rejected, fe.es_c50_all, xe.tiles_rejected);
+    CHECK(xe.tiles_rejected > xi.tiles_rejected, "exclusion rejects nothing more");
+    CHECK(fe.es_c50_all < fi.es_c50_all || fe.es_c50_all <= 1.08f * clean.es_c50_all, "exclusion: %.4f vs %.4f", fe.es_c50_all,
+          fi.es_c50_all);
+    /* every tile rejected: NaN features, or all tiles with SHARP_MASK_KEEP_ALL */
+    std::vector<float> cage(soft);
+    for (int k = -6; k <= 6; k++) draw_bar(cage, W, H, 400.0f + 45.0f * k - 0.3f * 500.0f, 0.3f, 3.0f, 235.0f);
+    std::vector<uint8_t> gc = to_u8(cage, 3.0f, 4242u);
+    std::vector<uint8_t> small = disc_mask(W, H, cx, cy, 90);
+    sharp_subject_features fa{}, fk{};
+    sharp_subject_features_ex xa{}, xk{};
+    CHECK(sharp_measure_mask_ex_u8(gc.data(), W, H, W, small.data(), nullptr, 800, SHARP_MASK_REJECT, &fa, &xa, nullptr, 0,
+                                   nullptr) == SHARP_OK, "rc");
+    CHECK(sharp_measure_mask_ex_u8(gc.data(), W, H, W, small.data(), nullptr, 800, SHARP_MASK_REJECT | SHARP_MASK_KEEP_ALL, &fk,
+                                   &xk, nullptr, 0, nullptr) == SHARP_OK, "rc");
+    printf("occluder: fence over a small subject: rejected %d of %d, all %.4f, keep-all %.4f (raw %.4f)\n", xa.tiles_rejected,
+           xa.tiles_measured, fa.es_c50_all, fk.es_c50_all, xk.es_c50_all_raw);
+    if (xa.tiles_rejected == xa.tiles_measured && xa.tiles_measured > 0) {
+        CHECK(std::isnan(fa.es_c50_all) && std::isnan(fa.es_c50_best) && fa.tiles_q == 0, "all rejected: features not NaN");
+        CHECK(fk.es_c50_all == xk.es_c50_all_raw, "keep-all: %.4f vs raw %.4f", fk.es_c50_all, xk.es_c50_all_raw);
+    }
+}
+
 /* ------------------------------------------------------------------------------------------------------
  * main
  * ---------------------------------------------------------------------------------------------------- */
@@ -335,6 +433,7 @@ int main()
     test_mask_blur_monotone();
     test_mask_outside_ignored();
     test_mask_isa_and_debug();
+    test_mask_occluder();
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("subject_mode_test: all passed\n");
     return 0;

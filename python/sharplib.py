@@ -8,6 +8,7 @@ library; numpy arrays are accepted where an image is expected but numpy is not r
     sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)  # thread pool inside the library
     f, d = sharplib.measure_debug_u8(gray, box, iso)           # what the library saw (needs numpy)
     sf = sharplib.measure_mask_u8(gray, mask, iso)             # Subject mode: features on a subject mask
+    sf, sx, tiles = sharplib.measure_mask_ex_u8(gray, mask, iso)  # ... with occluder rejection
     s, m = sharplib.subject_rgb(rgb, box, seed=None)           # CPU subject finder (seeded with a mask)
 
 The library is looked up in SHARP_LIB (a full path), then next to this file, in ../build,
@@ -119,6 +120,25 @@ class SubjectFeatures(ctypes.Structure):
         return 'SubjectFeatures(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
 
 
+class SubjectFeaturesEx(ctypes.Structure):
+    """sharp_subject_features_ex (include/sharp.h): occluder rejection of sharp_measure_mask_ex_u8"""
+    _fields_ = [('es_c50_all_raw', ctypes.c_float), ('es_n50_all_raw', ctypes.c_float), ('ob_q25_all_raw', ctypes.c_float),
+                ('tiles_q_raw', ctypes.c_int), ('tiles_measured', ctypes.c_int), ('tiles_rejected', ctypes.c_int),
+                ('n_tiles', ctypes.c_int), ('reject_ms', ctypes.c_float), ('reserved', ctypes.c_int * 8)]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_ if n != 'reserved'}
+
+
+class MaskTile(ctypes.Structure):
+    """sharp_mask_tile (include/sharp.h): one tile of sharp_measure_mask_ex_u8"""
+    _fields_ = [('grid', ctypes.c_int), ('box', ctypes.c_int * 4), ('es_c', ctypes.c_float), ('es_n', ctypes.c_float),
+                ('cover', ctypes.c_float), ('occ_frac', ctypes.c_float), ('rejected', ctypes.c_int)]
+
+
+MASK_REJECT, MASK_KEEP_ALL = 1, 2      # SHARP_MASK_REJECT, SHARP_MASK_KEEP_ALL
+
+
 class Subject(ctypes.Structure):
     """sharp_subject (include/sharp.h): result of the subject finder"""
     _fields_ = [('box', ctypes.c_int * 4), ('conf', ctypes.c_float), ('area', ctypes.c_int), ('ms', ctypes.c_float)]
@@ -204,6 +224,11 @@ def load():
                                               ctypes.c_void_p, ctypes.c_float, P(SubjectFeatures)]
         lib.sharp_measure_mask_debug_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
                                                     ctypes.c_void_p, ctypes.c_float, P(SubjectFeatures), P(Debug)]
+    if hasattr(lib, 'sharp_measure_mask_ex_u8'):
+        lib.sharp_measure_mask_ex_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
+                                                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float, ctypes.c_int,
+                                                 P(SubjectFeatures), P(SubjectFeaturesEx), ctypes.c_void_p, ctypes.c_int,
+                                                 P(Debug)]
     _lib = lib
     return lib
 
@@ -441,6 +466,26 @@ def measure_mask_debug_u8(img, mask, iso=0.0):
         return f, _debug_dict(d)
     finally:
         lib.sharp_debug_free(ctypes.byref(d))
+
+
+def measure_mask_ex_u8(img, mask, iso=0.0, exclude=None, flags=MASK_REJECT, tiles_cap=4096):
+    """sharp_measure_mask_ex_u8: measure_mask_u8 with occluder rejection (flags MASK_REJECT, MASK_KEEP_ALL) and an
+    optional exclusion mask (same shape, > 0 = known not to be the subject) -> (SubjectFeatures, SubjectFeaturesEx,
+    list of tile dicts: grid, box (crop px), es_c, es_n, cover, occ_frac, rejected)"""
+    lib = load()
+    if not hasattr(lib, 'sharp_measure_mask_ex_u8'):
+        raise SharpError('this libsharp has no occluder rejection (sharp_measure_mask_ex_u8 missing)')
+    ptr, width, height, stride = _gray_ptr(img, 'measure_mask_ex_u8')
+    mp, keep = _mask_ptr(mask, width, height, 'measure_mask_ex_u8')
+    xp, keepx = _mask_ptr(exclude, width, height, 'measure_mask_ex_u8') if exclude is not None else (None, None)
+    f, fx = SubjectFeatures(), SubjectFeaturesEx()
+    tl = (MaskTile * tiles_cap)()
+    rc = lib.sharp_measure_mask_ex_u8(ptr, width, height, stride, mp, xp, float(iso), int(flags), ctypes.byref(f),
+                                      ctypes.byref(fx), ctypes.cast(tl, ctypes.c_void_p), tiles_cap, None)
+    _check(rc, f)
+    tiles = [dict(grid=t.grid, box=tuple(t.box), es_c=t.es_c, es_n=t.es_n, cover=t.cover, occ_frac=t.occ_frac,
+                  rejected=bool(t.rejected)) for t in tl[:min(fx.n_tiles, tiles_cap)]]
+    return f, fx, tiles
 
 
 def subject_rgb(rgb, box, seed=None):
