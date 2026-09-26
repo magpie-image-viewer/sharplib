@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Robustness tests of the C ABI: thread safety of the model and ISA state, hostile inputs.
  *
  *   robust_test threads   concurrent first calls (ISA detection), measurements racing sharp_model_set

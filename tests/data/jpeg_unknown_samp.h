@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* 160 x 160 JPEG with an unusual chroma subsampling (Y 1x1, Cb 2x2, Cr 1x1: TJSAMP_UNKNOWN in turbojpeg),
  * made with cjpeg -quality 85 -sample 1x1,2x2,1x1 from a synthetic image (stripes, a disc, noise). */
 static const unsigned char jpeg_unknown_samp[] = {

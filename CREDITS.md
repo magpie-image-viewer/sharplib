@@ -72,6 +72,10 @@ These are implemented from the published descriptions; no code from the authors 
   Iterated Graph Cuts. ACM Transactions on Graphics (SIGGRAPH), 23(3):309-314, 2004. The subject finder
   (`src/subject.cpp`) is a GrabCut-style colour segmentation seeded from the AF box.
 - **Boykov-Kolmogorov max-flow**: the paper cited above (IEEE TPAMI 26(9), 2004).
+- **Dynamic graph cuts**: P. Kohli and P. H. S. Torr, Dynamic Graph Cuts for Efficient Inference in
+  Markov Random Fields. IEEE TPAMI 29(12):2079-2088, 2007. The subject finder builds its graph once per
+  call and, between GrabCut rounds, changes only the terminal capacities and reruns the max-flow from the
+  previous residual graph.
 - **Structure tensor and coherence**: J. Bigün and G. H. Granlund (1987); W. Förstner (1986);
   M. Kass and A. Witkin (1987). The edge-steepness features select gradients whose direction agrees
   with the local structure tensor.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Tests of the subject finder's max-flow (src/maxflow.h, header only): the cut against a plain reference
  * max-flow (Dinic) on random 8-connected grid graphs like the finder's, and graph reuse (terminal
  * capacities changed after run(), run() again) against a new graph with the new capacities. */

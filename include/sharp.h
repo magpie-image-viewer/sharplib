@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* sharp: CPU-only image sharpness / focus features for bird-photo culling (Canon R5 II tools).
+/* sharp: CPU-only image sharpness / focus features for culling photos by focus (Canon R5 II tools).
  *
  * Plain C ABI. One shared library holds a portable scalar path, an AVX2 path and an AVX-512
  * path; the fastest one the CPU supports is picked at load time (override with the environment
