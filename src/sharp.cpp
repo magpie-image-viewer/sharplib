@@ -84,14 +84,15 @@ static int detect_best()
 #endif
 }
 
-static int g_best = -1;
 static std::atomic<int> g_isa{-1};
 static std::mutex g_mutex;
 
+/* the best path the CPU supports, detected once (a function-local static: its initialisation is
+ * thread-safe, so concurrent first calls neither race nor detect twice) */
 static int best_isa()
 {
-    if (g_best < 0) g_best = detect_best();
-    return g_best;
+    static const int best = detect_best();
+    return best;
 }
 
 static int parse_isa_env()
@@ -189,7 +190,9 @@ static void model_default(sharp_model *m)
     m->kind = SHARP_MODEL_CONTRAST;
 }
 
-static const sharp_model &model()
+/* a copy of the current model, taken under the lock: a reference would be read after the lock is
+ * released, racing with sharp_model_set */
+static sharp_model model()
 {
     std::lock_guard<std::mutex> lk(g_model_mutex);
     if (!g_model_init) { model_default(&g_model); g_model_init = true; }
