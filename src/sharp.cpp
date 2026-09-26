@@ -700,13 +700,22 @@ static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float i
     int W = tj3Get(t.h, TJPARAM_JPEGWIDTH), H = tj3Get(t.h, TJPARAM_JPEGHEIGHT), ss = tj3Get(t.h, TJPARAM_SUBSAMP);
     int b[4], R[4];
     if (!region(W, H, box, b, R)) return SHARP_E_SMALL;
-    int mcuw = tjMCUWidth[ss < TJ_NUMSAMP ? ss : 0];
-    int ax = R[0] - R[0] % mcuw;
+    /* A known subsampling: decode only the crop, its left edge moved down to an iMCU boundary. An unusual
+     * one (TJSAMP_UNKNOWN = -1, or any value outside tjMCUWidth): turbojpeg cannot crop such a stream, so
+     * decode the whole image and measure the crop inside it. */
+    const bool crop = ss >= 0 && ss < TJ_NUMSAMP;
+    int ax = 0;
     tjregion cr;
-    cr.x = ax; cr.y = R[1]; cr.w = R[2] - ax; cr.h = R[3] - R[1];
+    if (crop) {
+        const int mcuw = tjMCUWidth[ss];
+        ax = R[0] - R[0] % mcuw;
+        cr.x = ax; cr.y = R[1]; cr.w = R[2] - ax; cr.h = R[3] - R[1];
+    } else {
+        cr.x = 0; cr.y = 0; cr.w = W; cr.h = H;
+    }
     tjscalingfactor one = {1, 1};
     tj3SetScalingFactor(t.h, one);
-    if (tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
+    if (crop && tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
     size_t need = (size_t)cr.w * cr.h;
     if (t.buf.size() < need) t.buf.resize(need);
     int rc = tj3Decompress8(t.h, (const unsigned char *)jpeg, size, t.buf.data(), cr.w, TJPF_GRAY);
@@ -719,7 +728,8 @@ static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float i
     g_stage_ms[9] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
     memcpy(out->box, b, sizeof(int) * 4);
-    return measure_crop_u8(t.buf.data() + (R[0] - ax), cr.w, R[2] - R[0], R[3] - R[1], bx, iso, out);
+    const uint8_t *src = t.buf.data() + (crop ? 0 : (size_t)R[1] * cr.w) + (R[0] - ax);
+    return measure_crop_u8(src, cr.w, R[2] - R[0], R[3] - R[1], bx, iso, out);
 }
 #endif
 

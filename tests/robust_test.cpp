@@ -1,6 +1,8 @@
 /* Robustness tests of the C ABI: thread safety of the model and ISA state, hostile inputs.
  *
  *   robust_test threads   concurrent first calls (ISA detection), measurements racing sharp_model_set
+ *   robust_test jpeg      a JPEG with an unusual chroma subsampling (TJSAMP_UNKNOWN); ctest runs it with
+ *                         SHARP_JPEG=turbo as well, which forces the turbojpeg decode
  *
  * Each section is its own ctest entry; run the "threads" one under ThreadSanitizer to check the races. */
 #include "sharp.h"
@@ -12,6 +14,7 @@
 #include <cstring>
 #include <thread>
 #include <vector>
+#include "data/jpeg_unknown_samp.h"
 
 static std::atomic<int> fails{0};
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -93,11 +96,31 @@ static void test_threads()
     }
 }
 
+/* ---------------------------------------------------------------- jpeg */
+static void test_jpeg()
+{
+    int w = 0, h = 0;
+    int rc = sharp_jpeg_size(jpeg_unknown_samp, jpeg_unknown_samp_len, &w, &h);
+    if (rc == SHARP_E_JPEG) { printf("  built without turbojpeg, skipped\n"); return; }
+    CHECK(rc == SHARP_OK && w == 160 && h == 160, "jpeg size rc %d %dx%d", rc, w, h);
+    /* boxes at several x positions: with a known subsampling the crop starts at an iMCU boundary left of x0 */
+    for (int x0 : {0, 8, 37, 70}) {
+        const int box[4] = {x0, 30, x0 + 80, 130};
+        sharp_features f;
+        rc = sharp_measure_jpeg(jpeg_unknown_samp, jpeg_unknown_samp_len, box, 1600.0f, &f);
+        CHECK(rc == SHARP_OK, "unknown subsampling, box x0 %d: rc %d", x0, rc);
+        if (rc == SHARP_OK)
+            CHECK(f.box[0] == x0 && f.box[2] == x0 + 80 && f.crop_h == 160 && std::isfinite(f.noise_ref),
+                  "unknown subsampling, box x0 %d: box %d..%d crop %dx%d noise_ref %g", x0, f.box[0], f.box[2], f.crop_w, f.crop_h, f.noise_ref);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "all";
     const bool all = !strcmp(what, "all");
     if (all || !strcmp(what, "threads")) test_threads();
+    if (all || !strcmp(what, "jpeg")) test_jpeg();
     printf(fails ? "%d FAILURES\n" : "all tests passed\n", fails.load());
     return fails ? 1 : 0;
 }
