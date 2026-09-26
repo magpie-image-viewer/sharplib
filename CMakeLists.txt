@@ -28,12 +28,16 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86_64|AMD64|amd64|i[3-6]86|x86)")
   set(SHARP_X86 ON)
 endif()
 
-# kernels_<isa>_dbg.cpp: the debug kernel (sharp_measure_debug_*) in units of its own, so the normal kernel compiles
-# exactly as without it
+# kernels_<isa>_dbg.cpp: the debug kernel (sharp_measure_debug_*), kernels_<isa>_mask.cpp and _mask_dbg.cpp: the
+# mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
 set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
-    src/subject.cpp)
+    src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp
+    src/occluder.cpp)
+set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp)
+set(SHARP_AVX512_UNITS src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp src/kernels_avx512_mask.cpp
+    src/kernels_avx512_mask_dbg.cpp)
 if(SHARP_X86)
-  list(APPEND SHARP_SOURCES src/kernels_avx2.cpp src/kernels_avx512.cpp src/kernels_avx2_dbg.cpp src/kernels_avx512_dbg.cpp)
+  list(APPEND SHARP_SOURCES ${SHARP_AVX2_UNITS} ${SHARP_AVX512_UNITS})
 endif()
 
 add_library(sharp SHARED ${SHARP_SOURCES})
@@ -56,16 +60,16 @@ endif()
 if(MSVC)
   target_compile_options(sharp PRIVATE /O2 /fp:precise /EHsc)
   if(SHARP_X86)
-    set_source_files_properties(src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
-    set_source_files_properties(src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+    set_source_files_properties(${SHARP_AVX2_UNITS} PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+    set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
   endif()
 else()
   target_compile_options(sharp PRIVATE -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra)
   if(SHARP_X86)
     # the scalar unit stays at the baseline (x86-64 SSE2) so it runs on any CPU
-    set_source_files_properties(src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mbmi;-mbmi2;-mpopcnt;-mno-avx512f")
+    set_source_files_properties(${SHARP_AVX2_UNITS} PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mbmi;-mbmi2;-mpopcnt;-mno-avx512f")
     set(SHARP_AVX512_OPTS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mpopcnt;-mfma;-mbmi;-mbmi2" CACHE STRING "compile options of the AVX-512 unit")
-    set_source_files_properties(src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp PROPERTIES COMPILE_OPTIONS "${SHARP_AVX512_OPTS}")
+    set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "${SHARP_AVX512_OPTS}")
   endif()
 endif()
 
@@ -115,6 +119,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(debug_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME debug_test COMMAND debug_test)
+  # Subject mode: the seeded subject finder and the mask-aware features
+  add_executable(subject_mode_test tests/subject_mode_test.cpp)
+  target_link_libraries(subject_mode_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(subject_mode_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME subject_mode_test COMMAND subject_mode_test)
   if(SHARP_TEST_MANIFEST AND TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     add_test(NAME debug_test_real COMMAND debug_test)
     set_tests_properties(debug_test_real PROPERTIES ENVIRONMENT "SHARP_TEST_MANIFEST=${SHARP_TEST_MANIFEST}")

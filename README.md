@@ -135,6 +135,20 @@ void sharp_model_legacy(sharp_model *m);    /* version-1 model: fa4 box logistic
 void sharp_model_get(sharp_model *m);  void sharp_model_set(const sharp_model *m);
 void sharp_classify(sharp_features *f, float iso);  const char *sharp_band_name(int band);
 void sharp_profile_ms(double ms[16], int reset);    /* per-stage timings of the calling thread */
+
+/* Subject mode (section "Subject mode" below) */
+int sharp_measure_mask_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask, float iso,
+                          sharp_subject_features *out);
+int sharp_measure_mask_debug_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask, float iso,
+                                sharp_subject_features *out, sharp_debug *dbg);
+int sharp_measure_mask_ex_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask,
+                             const uint8_t *exclude, float iso, int flags, sharp_subject_features *out,
+                             sharp_subject_features_ex *ex, sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg);
+int sharp_subject_rgb(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], sharp_subject *out, uint8_t *mask);
+int sharp_subject_rgb_seeded(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
+                             sharp_subject *out, uint8_t *mask);
+int sharp_subject_rgb_hybrid(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
+                             const uint8_t *cam, sharp_subject *out, uint8_t *mask, int *how);
 ```
 
 Return codes: `0` ok, `SHARP_E_ARG -1`, `SHARP_E_NOMEM -2`, `SHARP_E_SMALL -3` (box under 32 px a
@@ -262,6 +276,12 @@ sharplib.set_isa('avx2'); sharplib.get_isa(); sharplib.available_isas()
 m = sharplib.get_model(); sharplib.set_model(sharplib.legacy_model())
 f, d = sharplib.measure_debug_u8(gray_uint8_array, box, iso)   # debug API: d['crop'], d['edge_c'], d['tiles'], ...
 sharplib.debug_version()                          # 0 when the library has no debug API
+sf = sharplib.measure_mask_u8(gray_uint8_array, mask, iso)       # SubjectFeatures (mask: same shape, > 0 = subject)
+sf, d = sharplib.measure_mask_debug_u8(gray_uint8_array, mask, iso)
+sf, fx, tiles = sharplib.measure_mask_ex_u8(gray_uint8_array, mask, iso, exclude=None, flags=sharplib.MASK_REJECT)
+s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, box)                 # subject finder -> (Subject, 0/255 mask)
+s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, seed_box, seed=mask) # seeded finder
+s, m, how = sharplib.subject_rgb_hybrid(rgb_uint8_hxwx3, seed_box, mask, cam)  # hybrid source
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires
@@ -985,6 +1005,169 @@ python3 tools/subject/eval.py OUT                                               
 The CMake option `SHARP_SUBJ_TUNE` (off by default) adds tuning hooks: `SHARP_SUBJ` environment
 overrides and `sharp_subject_rgb_feat`.
 
+## Subject mode (`sharp_measure_mask_u8`, `sharp_subject_rgb_seeded`)
+
+The box features rate the AF box. When the box lags a moving subject, or sits on a part of the subject
+outside the depth of field, the subject can be sharp while the box is not. Subject mode rates the
+sharpest zone of the subject instead, wherever the box sits. r52 computes it from three subject
+sources: the finder above seeded from the AF box ("Camera"), YOLO's mask, and YOLO's mask cleaned by
+the seeded finder ("Hybrid").
+
+### Mask-aware features (`sharp_measure_mask_u8`)
+
+```c
+typedef struct sharp_subject_features {
+    float es_c50_best, es_n50_best, ob_q25_best;   /* the sharpest zone of the subject */
+    float es_c50_all,  es_n50_all,  ob_q25_all;    /* all qualifying subject tiles */
+    int   tiles_q, tiles_total, zone[4];           /* zone: the sharpest zone, image px */
+    float ms;
+} sharp_subject_features;
+```
+
+- The mask (width x height, > 0 = subject) is dilated by 8 px (square) into the band, so the outline
+  counts. The region is the band's bounding box plus the usual 32 px margin; its long side is capped at
+  2048 px around the mask's centroid.
+- The same v3 kernel runs on the region, compiled a third time under `SHARP_KERNEL_MASK`
+  (`kernels_<isa>_mask.cpp`, `_mask_dbg.cpp`; the normal and debug kernels keep their machine code).
+  After the coarse coherence, every half-res sample outside the band gets coherence -1, so it feeds no
+  edge candidate (es_*, es_n, es_c) and no outline point.
+- A 160 px tile of any of the 16 grids is measured only when at least half of its half-res samples lie
+  in the band (`SHARP_MASK_COVER`, default 0.5). Each measured tile is recorded with its grid and
+  lattice position, and each outline candidate with its blur, weight and pass flag.
+- `*_all`: es_c50 / es_n50 as `sharp_features` (mean over the grids of the per-grid median of the
+  qualifying tiles) and ob_q25 over the band's outline points.
+- `*_best`: per grid, every block of Z x Z lattice-adjacent tiles (Z = `SHARP_MASK_ZONE`, default 3, chosen
+  on unrated frames by r52's `analysis-scripts/focus_abs/subject_mode.py select`)
+  with at least half its tiles qualifying for es_c; the block value is their median es_c, and the grid's
+  best block wins. `es_c50_best` averages the best blocks over the grids, `es_n50_best` the medians of
+  es_n over the same blocks. `zone` is the best block over all grids. `ob_q25_best` is the weighted q25
+  outline blur of the points inside the zone (at least 20 accepted and 50 candidate points, as the box
+  rule).
+- `tiles_q` is the most es_c-qualifying tiles at any grid, `tiles_total` the most tiles that met the
+  coverage at any grid.
+- `SHARP_E_SMALL` when the band's bounding box is under 32 px a side (an empty mask included); the
+  features are NaN and `zone` is -1 where nothing qualified.
+- `sharp_measure_mask_debug_u8` fills `sharp_debug` for the mask call's region (`box` = the band's
+  bounding box in crop pixels, `tiles` = the tiles that met the coverage, `features` = the kernel's box
+  features on the band). Its subject features are bit-identical to `sharp_measure_mask_u8`.
+
+### Occluder rejection (`sharp_measure_mask_ex_u8`)
+
+A foreground object in focus that crosses the subject (a leaf, a twig, a grass blade, a fence wire in
+front of a soft bird) puts sharp edges into the subject's band and lifts the all-tiles features. With
+`flags & SHARP_MASK_REJECT` the extended call drops the tiles such an object crosses
+(`src/occluder.cpp`, half-resolution maps of the region, scalar code):
+
+- Maps: `S` = the steepest full-res gradient of G0.5(Y) in each 2 x 2 block over the local range of
+  the binned image (the kernel's es scale without its grain term); the gate = local range >= the
+  kernel's floor and structure-tensor coherence >= the kernel's threshold; `key` = the half-res
+  gradient (the candidate order); the edge orientation from the structure tensor.
+- Seeds: gated samples with `S >= 0.32` in a ring 16 half-res samples wide just outside the band of
+  the mask. `exclude` (pixels of the mask known not to be the subject) is removed from the mask before
+  the ring is placed, so an occluder there is seeded too.
+- Flags: gated band samples with `S >= 0.30` within 12 samples (24 px) of a seed. They then grow along
+  their own edge line: each flag carries the orientation of the flag it grew from, and reaches
+  samples up to 16 samples along that edge and at most 1 sample off it whose orientation is within
+  20 degrees, for at most 300 samples. A twig that crosses the whole subject is followed across
+  low-contrast stretches, while the subject's texture and outline, which turn, stop the growth.
+- A tile is rejected when at least one quarter of its strongest candidates (the top 10 % of its gated
+  band samples by `key`) are flagged. Outline points on or next to a flagged sample are dropped.
+- `out` then holds the features of the kept tiles and points; `ex` the counts and the features before
+  rejection; `tiles` (optional) every tile that met the coverage with its `occ_frac` and `rejected`.
+  When every tile is rejected the es features are NaN, unless `SHARP_MASK_KEEP_ALL`.
+- `flags` 0 with `exclude` NULL gives `sharp_measure_mask_u8`'s features bit for bit. The environment
+  variables `SHARP_OCC_SEED`, `_LOW`, `_RHO`, `_FRAC`, `_XSEED`, `_FLOOD`, `_GAP`, `_DANG` override the
+  constants for tuning runs (`_DANG 0` gives isotropic growth, `_FLOOD 0` no growth).
+
+The constants were chosen in r52 on unrated frames only (a pseudo-label from the AF-box band on frames
+whose AF box sits on the subject, and 640 synthetic sharp twigs pasted on 160 real frames, half of
+them on a blurred copy); see r52's `docs/viewer/FOCUS-MODEL.md`. `tests/subject_mode_test.cpp` checks that a sharp bar
+across a blurred subject is rejected (0.1486 before, 0.1232 after, clean 0.1219), that a clean subject
+loses no tile, that an excluded bar inside the mask is rejected, and the keep-all fallback. The
+rejection costs 3.8 ms on that 1000 x 800 test scene; in r52 the extended call takes 14.4 ms median
+per subject against 7.4 ms for the plain call (0.56 Mpx median region, Zen 5, AVX-512 kernel).
+
+### Seeded subject finder (`sharp_subject_rgb_seeded`)
+
+`sharp_subject_rgb_seeded(rgb, w, h, stride, box, seed, out, mask)` is `sharp_subject_rgb` with an
+optional prior mask. `seed == NULL` gives exactly `sharp_subject_rgb` (checked bit for bit on all 836
+crops of the test set, `tools/subject/seed_equiv.py`). With a seed (for example YOLO's mask; `box` = the
+seed's bounding box):
+
+- The foreground colour model comes from the seed's core: seed cells whose chamfer depth is at least
+  0.4 of the deepest, weighted by (depth / max depth)^2. The background model comes from outside the
+  seed dilated by 0.15 sqrt(seed cells).
+- Occluders: per colour cluster, the cells within Mahalanobis distance 3 of the cluster colour form
+  8-connected components. A component that reaches outside the dilated seed and is thin inside it
+  (inner depth up to 0.35 of the seed's deepest) is an occluder when it covers at least half of the
+  cluster inside the seed. Occluder cells join the background sample with the ring's weight, so a branch
+  across a bird is cut out while subject colours that also occur outside the seed stay.
+- The salient-blob fallback competes by objectness times the share of the seed core it covers, so a
+  sharp leaf beside the seed does not replace the subject.
+- The returned mask is the seed AND the finder's mask, plus finder pixels inside the seed's bounding
+  box and near the seed (within 3 x 0.08 of the long side) that connect to that intersection.
+- `conf 0`: the finder separated nothing; r52 then keeps the seed.
+
+On the 743 frames of the test set with a YOLO mask: conf 0 on 27; the hybrid/YOLO area ratio has
+median 0.963 (p5 0.596, p95 1.073), 9.1 % of the frames lose more than 30 % of the YOLO area, and the
+median share of the hybrid mask outside YOLO's is 0.008. Known limit: camouflaged subjects (a dark
+bird on a dark trunk, a close-up of plumage matching the background) keep only part of the YOLO mask,
+because colour cannot separate them.
+
+### Hybrid finder (`sharp_subject_rgb_hybrid`)
+
+`sharp_subject_rgb_hybrid(rgb, w, h, stride, box, seed, cam, out, mask, how)` is the seeded call
+checked against a second mask `cam`, in r52 the Camera source's mask (the finder seeded from the AF
+box). The seeded finder sometimes keeps a thin in-focus occluder (a grass blade, a leaf strip) that
+lies inside the YOLO mask and has the subject's colour; the AF-box finder, seeded differently, often
+cuts it out. The colour models and `conf` are those of the seeded call.
+
+- `cam` NULL or empty, or `seed` NULL: exactly the seeded call, bit for bit, `*how = 0`.
+- The camera mask is used only when it agrees with the seed: at least 4 of the finder's cells are
+  camera cells (half or more of the cell's pixels), at least half of them lie in the seed, and they
+  cover at least 30 % of the seed core's weight. Otherwise (the AF-box finder found something else or
+  a sliver) the result is the seeded call's, `*how = 0`.
+- When used (`*how = 1`): the 8-connected parts of (seed AND finder mask) outside the camera mask whose
+  largest inner chamfer distance is at most 0.15 of (seed AND finder mask)'s are removed, and the
+  near rule does not add them back. Thicker parts stay, so a multi-coloured subject that the AF-box
+  finder under-segments keeps its coverage.
+
+Measured on r52's 840 test crops (836 plus R52_6464-6467): the camera mask was used on 502 and not on
+245 (the rest have no seed or no camera mask). On the 520 unrated frames with a seed, IoU with the
+seeded mask has median 1.000, 51 frames under 0.99 and none under 0.9; on 53 frames where YOLO is clean
+and the camera mask under-segments, none loses more than 10 % of the mask. Literal intersection of the
+seed core with the camera mask was rejected: 7 of those 53 lost more than 10 %, and on R52_6465 the
+mask spread onto the leaves. Cost over the seeded call: +1.3 ms median per crop (71.6 vs 70.3 ms,
+single thread on a loaded machine).
+
+### Accuracy and speed in r52
+
+r52 (branch `subject-mode`, `analysis-scripts/focus_abs/subject_mode.py eval`) rates the Subject mode
+with `p = logistic(b0 + b_c es_c50_best + b_n es_n50_best + b_ob ob_q25_best)` per source, on the 249
+frames the user rated (91 sharp; leave one burst out, 95 % intervals from 2000 burst-cluster bootstrap
+draws; pass = sharp or likely against the rating sharp; the all-fail classifier scores 0.635):
+
+| Subject mode, source | Accuracy [95 % CI] | AUC | Kept | Wrongpart caught |
+|---|---|---|---|---|
+| Camera (finder from the AF box) | 0.763 [0.689, 0.826] | 0.831 | 0.703 | 0.754 |
+| YOLO mask | 0.735 [0.670, 0.797] | 0.803 | 0.593 | 0.836 |
+| Hybrid (seeded finder) | 0.775 [0.712, 0.834] | 0.839 | 0.659 | 0.885 |
+| Hybrid, `*_all` instead of `*_best` | 0.803 [0.734, 0.863] | 0.858 | 0.714 | 0.902 |
+| Hybrid, bounding box fed to `sharp_measure_u8` | 0.711 [0.654, 0.775] | 0.783 | 0.582 | 0.754 |
+
+The shipped AF-box model scores 0.831 on the same frames (in sample), so the Subject mode is a second
+view for frames whose box lagged, not a replacement. The mask-aware call beats the bounding-box
+baseline by 0.03 to 0.06 in accuracy and AUC for every source. `*_all` scores higher than `*_best`
+on the rated frames; the zone (3 x 3, cover 0.5) was chosen on unrated frames before the ratings
+were read (mean AUC against a pseudo-label: 1 x 1 0.699, 2 x 2 0.759, 3 x 3 0.837 at cover 0.5), and
+both are reported. The full table, the 8 lagged-box frames and the R52_6465 case are in r52's
+`docs/viewer/FOCUS-MODEL.md` ("Subject mode and subject sources").
+
+Speed (Zen 5, AVX-512 path): the seeded finder alone 28.0 ms median, 60.9 ms p95, 168.8 ms max per
+crop (flat regions cost 130 to 180 ms in the max-flow). In r52, Camera end to end (region decode,
+finder, both feature calls, Python glue) is 117.6 ms median per frame in one process and 204.8 ms at
+the viewer's `-j 2` (4 workers).
+
 ## High-ISO experiments not merged
 
 These branches prototyped further ideas for the high-ISO problem and were not merged into main.
@@ -1100,6 +1283,10 @@ stale and gets re-analysed the next time its folder opens. `analysis-scripts/vie
 checked the Python path against the library itself and against `sharp_cli`'s own output: on the
 837-frame evaluation manifest (836 measurable), the AF box, the band, and `p_sharp` (within 2
 float32 ulp) agree on every frame.
+
+r52 branch `subject-mode` also binds the Subject-mode calls (`field/subject_cpu.py`: `sharp_subject_rgb_seeded`,
+`sharp_measure_mask_u8`, `sharp_measure_mask_debug_u8`) through the same library handle; without them the
+viewer's Camera source is off and the rest works as before.
 
 For a caller that only needs fa4's box measurement, the legacy mapping still holds: `fa_tile75 =
 f.es_q75`, `fa_tiles = f.tiles`, `fa_hf = 1.5 * f.hf_snr + 0.75`, `fa_sn = f.noise_sigma`,

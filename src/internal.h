@@ -83,6 +83,30 @@ struct Params {
     float tx_c = 1.25f;              /* the frame's own grain estimate reads pure grain 10-25 % low (block selection) */
     float tx_smax = 2.0f;            /* grain self-check: grain scaled by clamp(E_b0 / G_b0, 1, tx_smax) */
     float tx_t0 = 0.22f, tx_slope = 4.0f;   /* p_tex = sigmoid(tx_slope ln(tx / tx_t0)) */
+    /* mask-aware features (sharp_measure_mask_*): a tile is measured when at least mask_cover of it lies in
+     * the band (the mask dilated by mask_band px); the sharpest zone is a mask_zone x mask_zone block of
+     * tiles. Environment overrides SHARP_MASK_ZONE (1-4) and SHARP_MASK_COVER (0-1) for tuning runs. */
+    int mask_zone = 3;              /* chosen on unrated frames, r52 subject_mode.py select */
+    float mask_cover = 0.5f;
+    int mask_band = 8;
+    /* occluder rejection (occluder.cpp, sharp_measure_mask_ex_u8 with SHARP_MASK_REJECT): seeds are gated
+     * ring samples with S >= occ_seed, flagged are gated band samples with S >= occ_low within occ_rho px
+     * (full res) of a seed; the ring is occ_ring px (full res) wide beyond the band. The flags then grow
+     * along the occluder's edge line (occ_flood, occ_gap, occ_dang). A tile is rejected when at least
+     * occ_frac of its strongest candidates are flagged. Chosen on unrated frames and synthetic occluders
+     * (r52 .scratch cxeval/cxan, docs/viewer/FOCUS-MODEL.md). Environment overrides SHARP_OCC_SEED,
+     * SHARP_OCC_LOW, SHARP_OCC_RHO, SHARP_OCC_FRAC, SHARP_OCC_XSEED, SHARP_OCC_FLOOD, SHARP_OCC_GAP and
+     * SHARP_OCC_DANG for tuning runs. */
+    float occ_seed = 0.32f, occ_low = 0.30f, occ_frac = 0.25f;
+    int occ_rho = 24, occ_ring = 32;
+    int occ_xseed = 0;                  /* 1: excluded mask pixels seed too */
+    int occ_flood = 300, occ_gap = 16;  /* growth of the flags: at most occ_flood half-res samples from the
+                                         * first flags, bridging gaps (low-contrast stretches) of occ_gap
+                                         * samples; 0: no growth */
+    float occ_dang = 20.0f;             /* > 0: the growth follows a line: only along the edge of the flag it
+                                         * grows from (at most 1 sample off it) and only to samples whose edge
+                                         * orientation is within occ_dang degrees; 0: isotropic growth
+                                         * (Chebyshev radius occ_gap per step) */
     Params()
     {
         static const float nlf_sigma[16] = {0.567f, 0.681f, 0.846f, 0.975f, 1.051f, 1.048f, 0.992f, 0.918f,
@@ -108,6 +132,22 @@ struct Params {
         hp_norm = 1.0 - 2.0 * a0 * a0 + b2 * b2;
         if (const char *e = getenv("SHARP_TILES"))
             if (!strcmp(e, "legacy") || !strcmp(e, "0")) tile_indep = 0;
+        if (const char *e = getenv("SHARP_MASK_ZONE")) {
+            int v = atoi(e);
+            if (v >= 1 && v <= 4) mask_zone = v;
+        }
+        if (const char *e = getenv("SHARP_MASK_COVER")) {
+            double v = atof(e);
+            if (v >= 0.0 && v <= 1.0) mask_cover = (float)v;
+        }
+        if (const char *e = getenv("SHARP_OCC_SEED")) occ_seed = (float)atof(e);
+        if (const char *e = getenv("SHARP_OCC_LOW")) occ_low = (float)atof(e);
+        if (const char *e = getenv("SHARP_OCC_RHO")) occ_rho = std::max(0, atoi(e));
+        if (const char *e = getenv("SHARP_OCC_FRAC")) occ_frac = (float)atof(e);
+        if (const char *e = getenv("SHARP_OCC_XSEED")) occ_xseed = atoi(e) != 0;
+        if (const char *e = getenv("SHARP_OCC_FLOOD")) occ_flood = std::max(0, atoi(e));
+        if (const char *e = getenv("SHARP_OCC_GAP")) occ_gap = std::max(1, atoi(e));
+        if (const char *e = getenv("SHARP_OCC_DANG")) occ_dang = (float)atof(e);
     }
 };
 
@@ -205,6 +245,33 @@ struct DebugCapture {
     DebugCapture() { for (int i = 0; i < SHARP_MAX_GRIDS; i++) es_c50_off[i] = es_n50_off[i] = NAN; }
 };
 
+/* What the mask kernel (measure_mask, sharp_measure_mask_*) records for the zone search in sharp.cpp:
+ * every tile that met the band coverage at every grid (ix, iy: its position in the grid's tile lattice;
+ * rectangle in crop pixels; es_c / es_n NaN when it did not qualify), and every outline candidate point
+ * (crop pixels; pass = accepted into the outline blur). */
+struct MaskTile { int grid, ix, iy, x0, y0, x1, y1; float cover, es_c, es_n; };
+struct MaskPoint { float x, y, sigma, weight; int pass; };
+struct MaskCapture {
+    std::vector<MaskTile> tiles;
+    std::vector<MaskPoint> points;
+    int n_grid = 0;
+    int tiles_cov_max = 0;   /* the most tiles meeting the coverage at any grid */
+};
+
+/* occluder.cpp: occluder rejection maps of the mask-aware features (half resolution of the crop) */
+struct OccMaps {
+    int w = 0, h = 0;
+    std::vector<float> S, key;      /* steepness over local range; candidate order |grad G0.75(Yb)| */
+    std::vector<uint8_t> gate;      /* local range >= floor and coherence >= coh */
+    std::vector<float> theta;       /* gradient orientation of the structure tensor, radians in [-pi/2, pi/2) */
+};
+void dilate_map(const uint8_t *m, int w, int h, int r, uint8_t *out);
+void occluder_maps(const float *Y, int W, int H, const Params &P, OccMaps &m);
+void occluder_flags(const OccMaps &m, const uint8_t *hm, const uint8_t *hx, const uint8_t *band, int band_r,
+                    const Params &P, std::vector<uint8_t> &flag);
+float occluder_tile_frac(const OccMaps &m, const uint8_t *band, const std::vector<uint8_t> &flag, int x0, int y0,
+                         int x1, int y1, std::vector<float> &buf);
+
 /* grain.cpp: the per-frame grain energies Nop from the block statistics: median over the blocks with
  * range <= thr, capped by P.grain_cap x the camera's NR-off grain at iso (iso <= 0: unknown, no cap).
  * Also sets b.measured (the medians before the cap) and b.limit (the cap, NaN where none applies). */
@@ -217,21 +284,33 @@ typedef void (*measure_fn)(const float *Y, int W, int H, const int box[4], float
 typedef void (*measure_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
                                Features &f, DebugCapture &dc);
 typedef void (*u8_to_f32_fn)(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst);
+/* band: (W/2) x (H/2) half-res map, nonzero = inside the dilated mask */
+typedef void (*measure_mask_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
+                                Features &f, const uint8_t *band, MaskCapture &mc);
+typedef void (*measure_mask_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P,
+                                    Workspace &ws, Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc);
 
 struct KernelTable {
     measure_fn measure;
     u8_to_f32_fn to_f32;
     measure_dbg_fn measure_dbg;
+    measure_mask_fn measure_mask;
+    measure_mask_dbg_fn measure_mask_dbg;
 };
 
 /* luma crop decoder for baseline JPEGs (jpeg_luma.cpp); negative = unsupported, use turbojpeg */
 int jpeg_luma_size(const uint8_t *jpg, size_t size, int *W, int *H);
 int jpeg_luma_crop(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int y1, float *out);
 
-/* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp */
+/* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp; measure_mask: kernels_<isa>_mask.cpp;
+ * measure_mask_dbg: kernels_<isa>_mask_dbg.cpp */
 #define SHARP_DECLARE_ISA(ns) namespace ns { const KernelTable *table(); \
     void measure_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f, \
-                     DebugCapture &dc); }
+                     DebugCapture &dc); \
+    void measure_mask(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f, \
+                      const uint8_t *band, MaskCapture &mc); \
+    void measure_mask_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, \
+                          Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc); }
 SHARP_DECLARE_ISA(isa_scalar)
 #if defined(SHARP_HAVE_X86)
 SHARP_DECLARE_ISA(isa_avx2)

@@ -1,0 +1,4 @@
+/* avx2 instantiation of the mask debug kernel (sharp_measure_mask_debug_*; see kernels_impl.inl). */
+#define SHARP_KERNEL_MASK 1
+#define SHARP_KERNEL_DEBUG 1
+#include "kernels_avx2.cpp"

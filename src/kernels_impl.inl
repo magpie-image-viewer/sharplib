@@ -565,8 +565,22 @@ static inline void strip_diff_stats(const float *a, const float *b, int W, int y
  * statement sits in an #if SHARP_KERNEL_DEBUG block that only reads values the measurement computes anyway
  * (or records candidate positions in buffers of its own), so the arithmetic is the same in both kernels.
  * The normal kernel is compiled in a unit without the debug one, from the plain measurement source, so its
- * machine code is the same as without the debug API. */
-#if SHARP_KERNEL_DEBUG
+ * machine code is the same as without the debug API.
+ * With SHARP_KERNEL_MASK (kernels_<isa>_mask.cpp, _mask_dbg.cpp) it is the mask kernel measure_mask
+ * (sharp_measure_mask_*): band is a (W/2) x (H/2) map, nonzero where the half-res sample lies in the
+ * subject's band (the mask dilated, sharp.cpp). Samples outside the band feed no edge candidate and no
+ * outline point; a tile is measured only when at least P.mask_cover of its half-res samples lie in the band;
+ * every measured tile and every outline candidate is recorded into mc for the zone search in sharp.cpp. */
+#if SHARP_KERNEL_MASK && SHARP_KERNEL_DEBUG
+void measure_mask_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
+                      Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc_)
+{
+    DebugCapture *const dc = &dc_;
+#elif SHARP_KERNEL_MASK
+void measure_mask(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f,
+                  const uint8_t *band, MaskCapture &mc)
+{
+#elif SHARP_KERNEL_DEBUG
 void measure_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f,
                  DebugCapture &dc_)
 {
@@ -781,6 +795,10 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         gblur3(gs, w, h, gk, gd, ws.buf(29, (size_t)6 * (rr + 1) * w), ws.buf(30, (size_t)w + 2 * rr + 64));
     }
     coherence(HCO, HB, HC, nh, 1e-9f);                 /* HCO = coarse coherence */
+#if SHARP_KERNEL_MASK
+    for (size_t i = 0; i < nh; i++)                    /* outside the band: below every coherence gate */
+        if (!band[i]) HA[i] = HN[i] = HCO[i] = -1.0f;
+#endif
     sw_.mark(4);
 
     /* --- per-tile coherent edge steepness: legacy (es_*) and noise-robust (es_n*) ----------
@@ -1134,6 +1152,19 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
 #if SHARP_KERNEL_DEBUG
         { dc->cell = CS; dc->n_off = n_off; dc->n_grid = n_grid; }
 #endif
+#if SHARP_KERNEL_MASK
+        /* band coverage per cell: half-res samples (by their top-left pixel) inside the box, and those in the band */
+        std::vector<int> cov_in((size_t)ncx * ncy, 0), cov_all((size_t)ncx * ncy, 0);
+        for (int yy = (y0 + 1) / 2; yy < h && 2 * yy < y1; yy++)
+            for (int xx = (x0 + 1) / 2; xx < w && 2 * xx < x1; xx++) {
+                const size_t ci = (size_t)((2 * yy - y0) / CS) * ncx + (size_t)((2 * xx - x0) / CS);
+                cov_all[ci]++;
+                cov_in[ci] += band[(size_t)yy * w + xx] != 0;
+            }
+        mc.tiles.clear();
+        mc.n_grid = n_grid;
+        mc.tiles_cov_max = 0;
+#endif
         double sn50 = 0.0, sn75 = 0.0, sc50 = 0.0, sc75 = 0.0;
         int kn = 0, kc = 0, tn_max = 0, tc_max = 0, tiles_total = 0;
         f.edge_px = 0;
@@ -1143,8 +1174,23 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             spans(ncx, x1 - x0, kx, sx);
             spans(ncy, y1 - y0, ky, sy);
             tvn.clear(); tvc.clear();
+#if SHARP_KERNEL_MASK
+            int n_cov = 0;
+#endif
             for (const auto &ry : sy)
                 for (const auto &rx : sx) {
+#if SHARP_KERNEL_MASK
+                    long ci_in = 0, ci_all = 0;
+                    for (int cy = ry.first; cy < ry.second; cy++)
+                        for (int cx = rx.first; cx < rx.second; cx++) {
+                            ci_in += cov_in[(size_t)cy * ncx + cx];
+                            ci_all += cov_all[(size_t)cy * ncx + cx];
+                        }
+                    const float cover = ci_all ? (float)ci_in / (float)ci_all : 0.0f;
+                    if (!(cover >= P.mask_cover) || ci_in == 0) continue;
+                    n_cov++;
+                    const size_t mbn = tvn.size(), mbc = tvc.size();
+#endif
 #if SHARP_KERNEL_DEBUG
                     const size_t bn = tvn.size(), bc = tvc.size();
                     mark_to = dc->edge_n.data();
@@ -1173,7 +1219,23 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                         dc->tiles.push_back(t);
                     }
 #endif
+#if SHARP_KERNEL_MASK
+                    {
+                        MaskTile t;
+                        t.grid = oi;
+                        t.ix = (int)(&rx - sx.data()); t.iy = (int)(&ry - sy.data());
+                        t.x0 = x0 + rx.first * CS; t.x1 = std::min(x0 + rx.second * CS, x1);
+                        t.y0 = y0 + ry.first * CS; t.y1 = std::min(y0 + ry.second * CS, y1);
+                        t.cover = cover;
+                        t.es_n = tvn.size() > mbn ? tvn.back() : NAN;
+                        t.es_c = tvc.size() > mbc ? tvc.back() : NAN;
+                        mc.tiles.push_back(t);
+                    }
+#endif
                 }
+#if SHARP_KERNEL_MASK
+            mc.tiles_cov_max = std::max(mc.tiles_cov_max, n_cov);
+#endif
             tn_max = std::max(tn_max, (int)tvn.size());
             tc_max = std::max(tc_max, (int)tvc.size());
 #if SHARP_KERNEL_DEBUG
@@ -1311,6 +1373,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             const int hx0 = std::max(0, x0 / 2), hy0 = std::max(0, y0 / 2), hx1 = std::min(w, (x1 + 1) / 2), hy1 = std::min(h, (y1 + 1) / 2);
             const VF vt = VF::set1(tan225), vzero = VF::zero(), vcoh = VF::set1(P.ob_coh);
             std::vector<uint32_t> hits;
+#if SHARP_KERNEL_MASK
+            mc.points.clear();
+#endif
             for (int yy = hy0; yy < hy1; yy++) {
                 const float *p = HP + (size_t)yy * w, *cx = HCX + (size_t)yy * w, *cy = HCY + (size_t)yy * w;
                 const float *co = HCO + (size_t)yy * w;
@@ -1378,6 +1443,10 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                     /* centre of the 2 x 2 full-res pixels of the half-res sample */
                         dc->points.push_back({2.0f * (float)xx + 1.0f, 2.0f * (float)yy + 1.0f, sb, wgt, r, amp,
                                               (amp >= amin && r <= P.ob_rstep) ? 1 : 0});
+#endif
+#if SHARP_KERNEL_MASK
+                    mc.points.push_back({2.0f * (float)xx + 1.0f, 2.0f * (float)yy + 1.0f, sb, wgt,
+                                         (amp >= amin && r <= P.ob_rstep) ? 1 : 0});
 #endif
                     if (amp >= amin && r <= P.ob_rstep)
                         sw.emplace_back(sb, wgt);
