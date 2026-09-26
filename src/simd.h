@@ -27,7 +27,13 @@
 #include <intrin.h>
 #endif
 
-namespace sharp {
+/* Everything here lives in the ISA's namespace (sharp::SHARP_ISA_NS, set by kernels_<isa>.cpp): VF and the
+ * other types have a different definition per ISA level, and inline member functions of one name would
+ * otherwise be one symbol, so a build that does not inline them (sanitizers, -O0) could call the wrong one. */
+#ifndef SHARP_ISA_NS
+#error "SHARP_ISA_NS must be defined before including simd.h"
+#endif
+namespace sharp { namespace SHARP_ISA_NS {
 
 /* index of the lowest set bit (x != 0) */
 static inline int ctz32(uint32_t x)
@@ -229,4 +235,4 @@ static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
 }
 #endif
 
-} // namespace sharp
+}} // namespace sharp::SHARP_ISA_NS
