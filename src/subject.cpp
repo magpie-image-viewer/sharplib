@@ -86,7 +86,8 @@ struct Prm {
     float join_w = 0.1f;       /* ... and their core share at least this */
     /* seeded calls (sharp_subject_rgb_seeded with a seed mask) */
     float sd_core = 0.4f;      /* seed core: seed cells at least this share of the seed's largest inner distance deep */
-    float sd_dil = 0.15f;      /* background model: cells farther than sd_dil sqrt(seed cells) (at least 2) from the seed */
+    float sd_dil = 0.15f;      /* background model: cells farther than sd_dil sqrt(seed cells) (at least 2) from the seed;
+                                  less (down to 0) when that leaves fewer than RING_MIN cells */
     float sd_join_u = 2.0f;    /* join rule of the seeded call (join_u; join_bs and join_w as above) */
     float sd_occ = 0.5f;       /* occluder colour: a core cluster whose seed cells are at least this share connected,
                                   through cells of its colour, to cells outside the dilated seed (a branch across the
@@ -951,6 +952,8 @@ static void hybrid_mask(const uint8_t *seed, const uint8_t *cam, float thin, int
 enum { NFEAT = 32 };
 /* largest image (pixels) the finder accepts: 2^28, so 8 x pixels fits an int */
 static const int64_t SUBJ_MAX_PIXELS = (int64_t)1 << 28;
+/* fewest background (ring) cells the finder builds its background model from; fewer give conf 0 */
+enum { RING_MIN = 16 };
 static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
                        const uint8_t *seed, const uint8_t *cam, sharp_subject *out, uint8_t *mask, float *feat,
                        int *how)
@@ -1096,7 +1099,16 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         int ncore = 0;
         for (int i = 0; i < n; i++) ncore += S[i] && din[i] >= dcore;
         const bool core_all = ncore < 4;
-        const int ddil = 3 * std::max(2, (int)std::lround(P.sd_dil * std::sqrt((double)ns)));
+        int ddil = 3 * std::max(2, (int)std::lround(P.sd_dil * std::sqrt((double)ns)));
+        /* a seed that fills nearly the whole region (a close, large subject) leaves fewer than RING_MIN cells
+         * outside that dilation: shrink it, one cell at a time, down to none (every non-seed cell, dout >= 3
+         * there). Only a seed that leaves fewer than RING_MIN cells outside itself still gives conf 0. */
+        for (;;) {
+            int nout = 0;
+            for (int i = 0; i < n && nout < RING_MIN; i++) nout += dout[i] > ddil;
+            if (nout >= RING_MIN || ddil <= 0) break;
+            ddil = std::max(0, ddil - 3);
+        }
         /* hybrid call: the camera rule applies when the camera finder found the seed's subject (at least
          * hx_in of the camera mask's cells in the seed, at least hx_cov of the seed core's weight covered, on
          * this grid with a cell = camera when at least half its pixels are). Otherwise (the camera mask empty,
@@ -1159,7 +1171,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                 if (ring && !C.inbox[i]) { C.ringw[i] = 1.0f; C.nring++; }
             }
     }
-    if (C.nring < 16) return finish(SHARP_OK);
+    if (C.nring < RING_MIN) return finish(SHARP_OK);
 
     /* ---- 2. ring background model, box-core colour clusters ---- */
     std::vector<int> lbl;

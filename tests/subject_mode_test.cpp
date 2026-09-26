@@ -230,6 +230,49 @@ static void test_subject_too_big()
     CHECK(sharp_subject_rgb(px, W2, H2, 3 * (ptrdiff_t)W2, box, &o, nullptr) == SHARP_E_ARG, "too big: int overflow");
 }
 
+/* a seed that fills nearly the whole image (a close, large subject): the default dilation (at least 2 cells,
+ * here about 16) leaves no background cells outside it, so the background model had no sample and the call
+ * gave conf 0. The dilation now shrinks until enough cells stay outside it. A seed covering the whole image
+ * still gives conf 0 (nothing to model the background from). */
+static void test_seed_large()
+{
+    const int W = 160, H = 120, B = 8;   /* the subject leaves a B px border of foliage */
+    const size_t N = (size_t)W * H;
+    std::vector<uint8_t> rgb(N * 3), body(N, 0), seed(N, 0), all(N, 255);
+    rng = 7u;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            size_t i = (size_t)y * W + x;
+            float m = 0.5f + 0.5f * std::sin(x * 0.07f) * std::cos(y * 0.05f);
+            float r = 60 + 30 * m, g = 120 + 40 * m, b = 50 + 20 * m;   /* foliage */
+            /* a rounded rectangle, B px from the image edges */
+            float dx = std::max(0.0f, std::fabs(x + 0.5f - 0.5f * W) - (0.5f * W - B - 10)),
+                  dy = std::max(0.0f, std::fabs(y + 0.5f - 0.5f * H) - (0.5f * H - B - 10));
+            if (dx * dx + dy * dy <= 100.0f) {
+                body[i] = 1;
+                seed[i] = 255;
+                if (y < H / 2) { r = 130; g = 85; b = 50; }             /* brown back */
+                else { r = 225; g = 210; b = 180; }                     /* pale belly */
+            }
+            rgb[3 * i] = (uint8_t)std::min(255.0f, std::max(0.0f, r + 4.0f * gauss()));
+            rgb[3 * i + 1] = (uint8_t)std::min(255.0f, std::max(0.0f, g + 4.0f * gauss()));
+            rgb[3 * i + 2] = (uint8_t)std::min(255.0f, std::max(0.0f, b + 4.0f * gauss()));
+        }
+    const int box[4] = {B, B, W - B, H - B};
+    sharp_subject o{};
+    std::vector<uint8_t> m(N);
+    CHECK(sharp_subject_rgb_seeded(rgb.data(), W, H, 3 * W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
+    double kb = share(m, body);
+    printf("seeded large seed: body kept %.3f, conf %.2f, area %d\n", kb, o.conf, o.area);
+    CHECK(o.conf > 0, "large seed: conf 0 (no background sample outside the dilated seed)");
+    CHECK(kb > 0.9, "large seed: body kept %.3f", kb);
+
+    const int fbox[4] = {0, 0, W, H};
+    CHECK(sharp_subject_rgb_seeded(rgb.data(), W, H, 3 * W, fbox, all.data(), &o, m.data()) == SHARP_OK, "rc");
+    printf("seeded whole-image seed: conf %.2f, area %d\n", o.conf, o.area);
+    CHECK(o.conf == 0, "whole-image seed: conf %.2f, expected 0", o.conf);
+}
+
 /* ------------------------------------------------------------------------------------------------------
  * mask-aware features
  * ---------------------------------------------------------------------------------------------------- */
@@ -525,6 +568,7 @@ int main()
     test_seed_occluder();
     test_hybrid_camera();
     test_subject_too_big();
+    test_seed_large();
     test_mask_box_equivalence();
     test_mask_blur_monotone();
     test_mask_outside_ignored();
