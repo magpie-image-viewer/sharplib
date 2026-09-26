@@ -911,6 +911,91 @@ The ladder itself is built with `tools/ladder/noise_model.py` and then
 `tools/ladder/make_ladder.py` (see their docstrings). The Python tools need numpy, pandas and
 Pillow only (no scipy, no sklearn).
 
+## High-ISO experiments not merged
+
+These branches prototyped further ideas for the high-ISO problem and were not merged into main.
+Figures are the branches' own; none of this code ships.
+
+- **hiso-burst** (`429a152`): make features relative to the frame's own burst (contrast or
+  es_c50 minus a burst quantile, within-burst rank, or an NLF-driven shrinkage mix), so that
+  in-camera loss of fine detail shared by a burst cancels. Against the default model (OOF AUC
+  0.795), the burst-relative specs scored paired OOF AUC differences of -0.007 to +0.003 and
+  worse LOBO (0.715-0.735 against 0.743); the shrinkage mix picked slope 0 in all 53
+  leave-one-burst-out folds, i.e. it reduces to the default model. Rejected: no burst-relative
+  spec beats the plain per-frame contrast out of fold.
+- **hiso-dct** (`d05c449` prototype, `dc991be` re-test): sharpness statistics from the
+  dequantised JPEG DCT coefficients instead of pixel-domain gradients. The camera's luma
+  quantisation table zeroes most AC coefficients past radius 5, and every noise-subtracted DCT
+  statistic drifted more on the ladder than `es_c50 - es_n50`; the best addition
+  (`dct_midshare`) gave OOF AUC +0.029 [-0.008, +0.079] but ladder pass agreement fell to
+  0.956/0.950/0.931/0.881 against the default's 0.975/0.975/0.962/0.906, and no DCT feature beat
+  the contrast's univariate AUC of 0.808. A follow-up re-test on the real fixed-scene ISO ladder
+  confirmed the cull: the DCT features ranked defocused frames above the sharp target at most
+  ISOs (margins -1 to -6 SD). Rejected on both rounds.
+- **hiso-dn** (`0b22121`): edge-preserving denoise (self-guided filter, bilateral, or 1-D
+  oriented smoothing, scaled by the NLF) before the fine gate and the G0.5 value, tried in 25
+  variants. Mild filters do not flatten the real ladder's contrast drift (0.030 at ISO <= 1600
+  against 0.023 at >= 3200 on main); filters strong enough to flatten it cost full-set OOF AUC
+  (-0.014 [-0.048, +0.015] to -0.029 [-0.075, +0.007]) and synthetic-ladder pass agreement at
+  25600 (0.874-0.887 against 0.906). The best neutral variant is a wash: +0.003 [-0.021, +0.028].
+  Rejected: no variant both flattens the drift and holds accuracy or ladder agreement.
+- **hiso-lpc** (`b624188`): local phase coherence (LPC-SI style log-Gabor banks) as a
+  grain-independent detail measure, about 57 variants screened. On noise-free synthetic step
+  edges the coherence stayed at 0.96-0.99 across blur sigma 0.5-2.5 px, i.e. it barely tracks
+  focus at these scales; the best variant added to the default model gave paired OOF AUC -0.005
+  [-0.024, +0.015], and in place of `es_c50` it cost -0.102 [-0.174, -0.030]; on the real
+  fixed-scene ladder it separated the sharp series from the defocused ones at AUC only 0.60-0.63
+  against 1.00 for the contrast. Rejected: not ported to C++.
+- **hiso-scale** (`3886301` prototype, `d103370` real-ladder check): measure the fine/coarse
+  contrast at a value scale (G0.5/G1/G1.5) chosen per frame from its own signal-to-grain ratio,
+  instead of always at G0.5. The adaptive rule (threshold T = 3, chosen label-free on the ladder)
+  gave OOF AUC +0.008 [-0.001, +0.022], no better than a plain fixed-scale spec, and a fixed G1
+  scale gave +0.026 [-0.004, +0.057] but worse ladder pass agreement at 12800 (0.931 against
+  0.962). The real-ladder check (one scene, series A, ISO 50-25600) found the drift persists at
+  every scale: at ISO >= 3200, mean drift is -0.55 sd at G0.5, -0.26 at G1, -0.11 at G1.5, but
+  separation from the defocused series also falls (1.29/1.37/1.88 respectively). Rejected: the
+  gains are inside the paired CI noise and the adaptivity never triggers on real frames.
+- **tone-exp** (`1185aca`): brightness shifts, tone curves, local-contrast normalisation,
+  denoisers, unsharp masking, a clip mask, and several RAW re-renders (bilinear or
+  Malvar-He-Cutler demosaic, multiple EV, exposure rules) of the box, to see if any pre-filter
+  makes sharpness easier for the library to see. No variant's paired OOF AUC difference against
+  the baseline has a confidence interval excluding 0. Rejected: the library is unchanged; the two
+  dev-build hooks and the RAW timing harness are not applied or verified.
+- **hiso-cum** (`c124417`): a grain-corrected 4th-cumulant (kurtosis) ratio of band-pass and
+  gradient responses, with the grain's contribution removed per pixel. The premise fails because
+  real grain itself has non-zero excess kurtosis in the fine bands (high-pass +1.4 to +1.8 at ISO
+  400-1600): on the synthetic ladder, ISO 25600 pass agreement drops from 0.906 to 0.855, and on
+  the real2 in/out-of-focus series the pooled AUC falls from 0.97 to 0.87. Coarse-band ratios are
+  noise-invariant but carry no signal on the full set. Rejected, no C++ port.
+- **hiso-temporal** (`3e9e461`, `f858b6d`): use burst time structure, rather than only the
+  per-frame `p`, to pick the sharpest frame: within-burst ranking scores, an aligned
+  frame-to-frame comparison of AF-box content, and a temporal grain estimate. Only `es_c50` as a
+  within-burst ranking score beat the library's `p` (ordinal pairs +0.065 [+0.021, +0.097]);
+  neither the aligned comparison nor the temporal grain estimate beat `es_c50` or the default
+  model out of fold. On the controlled focus sweep (R52_8000-8501, a static halftone card, ISO
+  800, 183 mm, f/2.8, three hand-turned sweeps; R52_8000 the in-focus anchor), within-sweep pair
+  accuracy in the near-focus window was: negative `ob_q25` 0.994, `t_r_raw` 0.992, `es_c50`
+  0.886, logit `p` 0.883, old `es` 0.576; `p` picks the wrong keeper in 2 of 3 sweeps because the
+  halftone texture inflates `noise_ref` (2.9 against 1.15 away from focus) and `ob_q25` is
+  imputed on frames with few tiles. On synthetic noise at ISO 12800/25600, `es_c50` ranks
+  0.69/0.39 and negative `ob_q25` 1.00/0.97. The temporal-grain mechanism itself is rejected; the
+  aligned frame-to-frame comparison works on this clean, controlled data, so its earlier
+  rejection on field bursts was an auto-ISO confound, not a flaw in the mechanism.
+- **hiso-ideas** (`0c33531`): three cheap variants prototyped behind `SHARP_PROTO`. Fine-pair
+  outline blur `obf` (the G1/G2 gradient-peak ratio at outline points, resolving blur below
+  `ob_q25`'s 0.5 px floor) fixes most of the real2 calibration miss (13 of 18 in-focus frames
+  reach p >= 0.5 against 7 of 18 for `ob_q25`) but adds no full-set gain (AUC +0.001 to +0.004)
+  and fails the ladder (5-7 frames lost per rung at 6400/12800, 0.868 at 25600). Fine-gate share
+  `rho` (the es_c candidate count over the es_n candidate count) gives AUC +0.035 [-0.017,
+  +0.094] as a fourth model term but is not noise-invariant (17 fail-to-pass flips at ladder
+  25600). Outline-blur form variants (`ln(ob_q25)`, no 0.5 px floor) gave no gain. All culled;
+  the leads below are kept open.
+
+Open leads: ranking frames within a burst by `ob_q25` (see hiso-temporal above); a noise-robust
+`obf` that keeps its real2 calibration fix without failing the ladder; a grain-invariant `rho`;
+and the R52_6489/R52_6490-type frames (see "Tile coverage (hiso-cover)"), where the fine-over-outline
+contrast is absent although the frame looks sharp.
+
 ## Known limits
 
 - ISO >= 12800 is the weak bin (see "Accuracy"): the library fails most frames there.
@@ -929,19 +1014,20 @@ Pillow only (no scipy, no sklearn).
 - Built and tested on Linux (GCC 15, Clang) on a Zen 5 with all three paths forced through
   `SHARP_ISA`. The MSVC / clang-cl build is written for it but has not been run on Windows.
 
-## Integration into r52 (proposed, not applied)
+## Integration into r52
 
-`field/frame.py` reads the CR3's embedded JPEG, decodes a cropped grey region, calls
-`focus_abs.measure(y, box, iso)` for the box features and `focus_abs.classify(...)` with the
-detector's subject features (fa4b). There are two ways to use the library:
+r52 main (`caa0978`) binds library version 3. `field/cppbox.py` mirrors `sharp_features` version
+3 as a ctypes structure (appending `tx`, `tx_ok`, `tx_s`, `p_tex` after `tiles_c`) and the debug
+API version 3 (`grain_measured`/`grain_limit`, `tex_energy`/`tex_grain`/`tex_fallback`, and the 16
+grids at the end), and refuses to load any other version. `field/cppmodel.py` mirrors the
+library's refitted default model and its texture fallback, and stores `lib_model = 'lib3g16'` on
+every cpp row it writes; a cached row with a different `lib_model` (from an older library) is
+stale and gets re-analysed the next time its folder opens. `analysis-scripts/viewer/cpp_equiv.py`
+checked the Python path against the library itself and against `sharp_cli`'s own output: on the
+837-frame evaluation manifest (836 measurable), the AF box, the band, and `p_sharp` (within 2
+float32 ulp) agree on every frame.
 
-1. As a drop-in for fa4's box measurement, keeping fa4b's decision (the swap check above): map
-   `fa_tile75 = f.es_q75`, `fa_tiles = f.tiles`, `fa_hf = 1.5 * f.hf_snr + 0.75`,
-   `fa_sn = f.noise_sigma`, `fa_ob = f.ob_med`, `fa_obn = round(f.ob_n / 0.45)`.
-2. As a box-only decision without the detector: use `f.band` / `f.p_sharp` from the default model.
-
-Load `python/sharplib.py` (or point `SHARP_LIB` at the binary), and use
-`sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)` for whole-shoot passes. Bump the box
-cache version so cached values are recomputed. A caller that mirrors `sharp_features` itself (a
-ctypes structure such as r52's `field/cppbox.py`) must append the version-3 fields after `tiles_c`
-(`float tx; int tx_ok; float tx_s; float p_tex;`) and check `sharp_version() == 3`. `core/` (the AF research toolchain) is untouched.
+For a caller that only needs fa4's box measurement, the legacy mapping still holds: `fa_tile75 =
+f.es_q75`, `fa_tiles = f.tiles`, `fa_hf = 1.5 * f.hf_snr + 0.75`, `fa_sn = f.noise_sigma`,
+`fa_ob = f.ob_med`, `fa_obn = round(f.ob_n / 0.45)`. `core/` (the AF research toolchain) is
+untouched.
