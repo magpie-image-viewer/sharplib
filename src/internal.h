@@ -86,7 +86,7 @@ struct Params {
     /* mask-aware features (sharp_measure_mask_*): a tile is measured when at least mask_cover of it lies in
      * the band (the mask dilated by mask_band px); the sharpest zone is a mask_zone x mask_zone block of
      * tiles. Environment overrides SHARP_MASK_ZONE (1-4) and SHARP_MASK_COVER (0-1) for tuning runs. */
-    int mask_zone = 2;
+    int mask_zone = 3;              /* chosen on unrated frames, r52 subject_mode.py select */
     float mask_cover = 0.5f;
     int mask_band = 8;
     Params()

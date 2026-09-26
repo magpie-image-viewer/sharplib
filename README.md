@@ -1029,7 +1029,8 @@ typedef struct sharp_subject_features {
   lattice position, and each outline candidate with its blur, weight and pass flag.
 - `*_all`: es_c50 / es_n50 as `sharp_features` (mean over the grids of the per-grid median of the
   qualifying tiles) and ob_q25 over the band's outline points.
-- `*_best`: per grid, every block of Z x Z lattice-adjacent tiles (Z = `SHARP_MASK_ZONE`, default 2)
+- `*_best`: per grid, every block of Z x Z lattice-adjacent tiles (Z = `SHARP_MASK_ZONE`, default 3, chosen
+  on unrated frames by r52's `analysis-scripts/focus_abs/subject_mode.py select`)
   with at least half its tiles qualifying for es_c; the block value is their median es_c, and the grid's
   best block wins. `es_c50_best` averages the best blocks over the grids, `es_n50_best` the medians of
   es_n over the same blocks. `zone` is the best block over all grids. `ob_q25_best` is the weighted q25

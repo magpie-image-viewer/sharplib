@@ -218,10 +218,12 @@ static void test_mask_box_equivalence()
     CHECK(rel(fm.es_c50_all, fb.es_c50) < 0.10, "es_c50_all %.4f vs box %.4f", fm.es_c50_all, fb.es_c50);
     CHECK(rel(fm.es_n50_all, fb.es_n50) < 0.10, "es_n50_all %.4f vs box %.4f", fm.es_n50_all, fb.es_n50);
     CHECK(std::fabs(fm.ob_q25_all - fb.ob_q25) < 0.25, "ob_q25_all %.3f vs box %.3f", fm.ob_q25_all, fb.ob_q25);
-    CHECK(fm.zone[2] - fm.zone[0] >= 160 && fm.zone[2] - fm.zone[0] <= 400, "zone width %d", fm.zone[2] - fm.zone[0]);
+    /* zone: SHARP_MASK_ZONE x SHARP_MASK_ZONE tiles (default 3 x 3) */
+    CHECK(fm.zone[2] - fm.zone[0] >= 160 && fm.zone[2] - fm.zone[0] <= 520, "zone width %d", fm.zone[2] - fm.zone[0]);
     CHECK(fm.zone[0] >= box[0] - 8 && fm.zone[2] <= box[2] + 8 && fm.zone[1] >= box[1] - 8 && fm.zone[3] <= box[3] + 8,
           "zone outside the band");
-    CHECK(fm.es_c50_best >= fm.es_c50_all, "best %.4f below all %.4f", fm.es_c50_best, fm.es_c50_all);
+    /* uniform texture: the best block's median is not guaranteed above the mean of the grid medians, only close */
+    CHECK(fm.es_c50_best >= 0.98f * fm.es_c50_all, "best %.4f well below all %.4f", fm.es_c50_best, fm.es_c50_all);
     /* empty and tiny masks */
     std::vector<uint8_t> z((size_t)W * H, 0);
     CHECK(sharp_measure_mask_u8(g.data(), W, H, W, z.data(), 1600, &fm) == SHARP_E_SMALL, "empty mask rc");
