@@ -131,22 +131,55 @@ struct Stopwatch {
     }
 };
 
+/* What the measurement looked at (sharp_measure_debug_*). Filled only by the debug instantiation of the
+ * kernel (measure_dbg), which runs the same arithmetic as measure and additionally records the
+ * intermediate values; the normal instantiation does not contain the recording code. Coordinates are in
+ * crop pixels (the W x H analysed region). */
+struct DebugTile { int off, x0, y0, x1, y1, cand_c, cand_n; float es_c, es_n; };
+struct DebugPoint { float x, y, sigma, weight, ratio, amp; int pass; };
+struct DebugCapture {
+    /* noise: the 16 px blocks, their high-pass sigma, mean local range and grey; used = in the flattest quarter */
+    int blocks_x = 0, blocks_y = 0;
+    float range_thr = NAN;
+    std::vector<float> block_sigma, block_range, block_grey;
+    std::vector<uint8_t> block_used;
+    float nop[5] = {NAN, NAN, NAN, NAN, NAN};    /* grain energies per operator at relative variance 1 */
+    std::vector<float> grain;                     /* (W/2) x (H/2): expected high-pass grain sigma */
+    /* steepness: every tile at every grid offset; per-offset medians; per-pixel candidate / selection maps */
+    int cell = 0, n_off = 0;
+    int offsets[8] = {0};
+    float es_c50_off[8], es_n50_off[8];
+    int tiles_c_off[8] = {0}, tiles_n_off[8] = {0};
+    std::vector<DebugTile> tiles;
+    std::vector<uint8_t> edge_c, edge_n;          /* W x H: 0, 1 candidate, 1 + k selected at k offsets */
+    /* outline blur: every NMS candidate point with its blur estimate */
+    std::vector<DebugPoint> points;
+    float ob_amin = NAN, ob_rstep = NAN;
+    DebugCapture() { for (int i = 0; i < 8; i++) es_c50_off[i] = es_n50_off[i] = NAN; }
+};
+
 typedef void (*measure_fn)(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f);
+typedef void (*measure_dbg_fn)(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f,
+                               DebugCapture &dc);
 typedef void (*u8_to_f32_fn)(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst);
 
 struct KernelTable {
     measure_fn measure;
     u8_to_f32_fn to_f32;
+    measure_dbg_fn measure_dbg;
 };
 
 /* luma crop decoder for baseline JPEGs (jpeg_luma.cpp); negative = unsupported, use turbojpeg */
 int jpeg_luma_size(const uint8_t *jpg, size_t size, int *W, int *H);
 int jpeg_luma_crop(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int y1, float *out);
 
-namespace isa_scalar { const KernelTable *table(); }
+/* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp */
+#define SHARP_DECLARE_ISA(ns) namespace ns { const KernelTable *table(); \
+    void measure_dbg(const float *Y, int W, int H, const int box[4], const Params &P, Workspace &ws, Features &f, DebugCapture &dc); }
+SHARP_DECLARE_ISA(isa_scalar)
 #if defined(SHARP_HAVE_X86)
-namespace isa_avx2 { const KernelTable *table(); }
-namespace isa_avx512 { const KernelTable *table(); }
+SHARP_DECLARE_ISA(isa_avx2)
+SHARP_DECLARE_ISA(isa_avx512)
 #endif
 
 } // namespace sharp
