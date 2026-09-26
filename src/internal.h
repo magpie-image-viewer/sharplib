@@ -83,6 +83,12 @@ struct Params {
     float tx_c = 1.25f;              /* the frame's own grain estimate reads pure grain 10-25 % low (block selection) */
     float tx_smax = 2.0f;            /* grain self-check: grain scaled by clamp(E_b0 / G_b0, 1, tx_smax) */
     float tx_t0 = 0.22f, tx_slope = 4.0f;   /* p_tex = sigmoid(tx_slope ln(tx / tx_t0)) */
+    /* mask-aware features (sharp_measure_mask_*): a tile is measured when at least mask_cover of it lies in
+     * the band (the mask dilated by mask_band px); the sharpest zone is a mask_zone x mask_zone block of
+     * tiles. Environment overrides SHARP_MASK_ZONE (1-4) and SHARP_MASK_COVER (0-1) for tuning runs. */
+    int mask_zone = 2;
+    float mask_cover = 0.5f;
+    int mask_band = 8;
     Params()
     {
         static const float nlf_sigma[16] = {0.567f, 0.681f, 0.846f, 0.975f, 1.051f, 1.048f, 0.992f, 0.918f,
@@ -108,6 +114,14 @@ struct Params {
         hp_norm = 1.0 - 2.0 * a0 * a0 + b2 * b2;
         if (const char *e = getenv("SHARP_TILES"))
             if (!strcmp(e, "legacy") || !strcmp(e, "0")) tile_indep = 0;
+        if (const char *e = getenv("SHARP_MASK_ZONE")) {
+            int v = atoi(e);
+            if (v >= 1 && v <= 4) mask_zone = v;
+        }
+        if (const char *e = getenv("SHARP_MASK_COVER")) {
+            double v = atof(e);
+            if (v >= 0.0 && v <= 1.0) mask_cover = (float)v;
+        }
     }
 };
 
@@ -205,6 +219,19 @@ struct DebugCapture {
     DebugCapture() { for (int i = 0; i < SHARP_MAX_GRIDS; i++) es_c50_off[i] = es_n50_off[i] = NAN; }
 };
 
+/* What the mask kernel (measure_mask, sharp_measure_mask_*) records for the zone search in sharp.cpp:
+ * every tile that met the band coverage at every grid (ix, iy: its position in the grid's tile lattice;
+ * rectangle in crop pixels; es_c / es_n NaN when it did not qualify), and every outline candidate point
+ * (crop pixels; pass = accepted into the outline blur). */
+struct MaskTile { int grid, ix, iy, x0, y0, x1, y1; float cover, es_c, es_n; };
+struct MaskPoint { float x, y, sigma, weight; int pass; };
+struct MaskCapture {
+    std::vector<MaskTile> tiles;
+    std::vector<MaskPoint> points;
+    int n_grid = 0;
+    int tiles_cov_max = 0;   /* the most tiles meeting the coverage at any grid */
+};
+
 /* grain.cpp: the per-frame grain energies Nop from the block statistics: median over the blocks with
  * range <= thr, capped by P.grain_cap x the camera's NR-off grain at iso (iso <= 0: unknown, no cap).
  * Also sets b.measured (the medians before the cap) and b.limit (the cap, NaN where none applies). */
@@ -217,21 +244,33 @@ typedef void (*measure_fn)(const float *Y, int W, int H, const int box[4], float
 typedef void (*measure_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
                                Features &f, DebugCapture &dc);
 typedef void (*u8_to_f32_fn)(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst);
+/* band: (W/2) x (H/2) half-res map, nonzero = inside the dilated mask */
+typedef void (*measure_mask_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
+                                Features &f, const uint8_t *band, MaskCapture &mc);
+typedef void (*measure_mask_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P,
+                                    Workspace &ws, Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc);
 
 struct KernelTable {
     measure_fn measure;
     u8_to_f32_fn to_f32;
     measure_dbg_fn measure_dbg;
+    measure_mask_fn measure_mask;
+    measure_mask_dbg_fn measure_mask_dbg;
 };
 
 /* luma crop decoder for baseline JPEGs (jpeg_luma.cpp); negative = unsupported, use turbojpeg */
 int jpeg_luma_size(const uint8_t *jpg, size_t size, int *W, int *H);
 int jpeg_luma_crop(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int y1, float *out);
 
-/* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp */
+/* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp; measure_mask: kernels_<isa>_mask.cpp;
+ * measure_mask_dbg: kernels_<isa>_mask_dbg.cpp */
 #define SHARP_DECLARE_ISA(ns) namespace ns { const KernelTable *table(); \
     void measure_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f, \
-                     DebugCapture &dc); }
+                     DebugCapture &dc); \
+    void measure_mask(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f, \
+                      const uint8_t *band, MaskCapture &mc); \
+    void measure_mask_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, \
+                          Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc); }
 SHARP_DECLARE_ISA(isa_scalar)
 #if defined(SHARP_HAVE_X86)
 SHARP_DECLARE_ISA(isa_avx2)

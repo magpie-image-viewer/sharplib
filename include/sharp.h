@@ -326,6 +326,43 @@ SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height
                                        const int box[4], const uint8_t *seed, sharp_subject *out,
                                        uint8_t *mask);
 
+/* Mask-aware sharpness features (Subject mode): the sharpness of the subject wherever the AF box sits.
+ * gray: 8-bit luma, rows `stride` bytes apart; mask: width x height bytes (row stride = width), > 0 on
+ * the subject (a detector's or the subject finder's mask). The same kernels as sharp_measure_u8 run on
+ * the mask's band (the mask dilated by 8 px, so the outline counts): pixels outside the band feed no edge
+ * and no outline point, and a 160 px tile of any of the 16 grids is measured only when at least half of
+ * it lies in the band. The measured region is the band's bounding box plus the usual margin, its long
+ * side capped at 2048 px around the mask's centroid.
+ *   *_all:   es_c50 / es_n50 over all measured tiles (mean over the grids of the per-grid median, as
+ *            sharp_features) and ob_q25 over all outline points of the band.
+ *   *_best:  the sharpest zone: per grid the block of 2 x 2 adjacent tiles (at least half of them
+ *            qualifying) with the highest median es_c; es_c50_best / es_n50_best average the best blocks'
+ *            medians over the grids; zone is the best block over all grids, in image pixels (x0, y0, x1,
+ *            y1; all -1 when no block qualified); ob_q25_best is the outline blur of the points inside
+ *            zone (NaN with fewer than 20 accepted or 50 candidate points there).
+ *   tiles_q: the most tiles with an es_c value at any grid; tiles_total: the most tiles that met the
+ *            coverage at any grid.
+ * Features that could not be measured are NaN. Returns SHARP_OK, SHARP_E_SMALL when the band's bounding
+ * box is under 32 px a side (an empty mask included), or another SHARP_E_* code.
+ * Environment (tuning runs only): SHARP_MASK_ZONE (block side in tiles, 1-4), SHARP_MASK_COVER (0-1). */
+typedef struct sharp_subject_features {
+    float es_c50_best, es_n50_best, ob_q25_best;   /* the sharpest zone of the subject */
+    float es_c50_all,  es_n50_all,  ob_q25_all;    /* all qualifying subject tiles */
+    int   tiles_q, tiles_total, zone[4];           /* zone: the sharpest zone, image px */
+    float ms;                                      /* time spent, ms */
+} sharp_subject_features;
+
+SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
+                                    const uint8_t *mask, float iso, sharp_subject_features *out);
+
+/* sharp_measure_mask_u8 with the debug kernel: the same features (bit for bit), and *dbg filled as by
+ * sharp_measure_debug_u8 for the mask call's region: box = the band's bounding box (crop pixels), tiles =
+ * only the tiles that met the coverage, points = the outline candidates of the band, features = the
+ * kernel's box features on the band. Free with sharp_debug_free. */
+SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
+                                          const uint8_t *mask, float iso, sharp_subject_features *out,
+                                          sharp_debug *dbg);
+
 #ifdef __cplusplus
 }
 #endif

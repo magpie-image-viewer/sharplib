@@ -136,12 +136,203 @@ static void test_seed_occluder()
 }
 
 /* ------------------------------------------------------------------------------------------------------
+ * mask-aware features
+ * ---------------------------------------------------------------------------------------------------- */
+
+static std::vector<float> blur_f(const std::vector<float> &a, int W, int H, double sigma)
+{
+    if (sigma <= 0) return a;
+    int r = (int)std::ceil(3 * sigma);
+    std::vector<float> k(2 * r + 1), t(a.size()), o(a.size());
+    double s = 0;
+    for (int i = -r; i <= r; i++) { k[i + r] = (float)std::exp(-0.5 * i * i / (sigma * sigma)); s += k[i + r]; }
+    for (auto &v : k) v = (float)(v / s);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float acc = 0;
+            for (int i = -r; i <= r; i++) acc += k[i + r] * a[(size_t)y * W + std::min(std::max(x + i, 0), W - 1)];
+            t[(size_t)y * W + x] = acc;
+        }
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float acc = 0;
+            for (int i = -r; i <= r; i++) acc += k[i + r] * t[(size_t)std::min(std::max(y + i, 0), H - 1) * W + x];
+            o[(size_t)y * W + x] = acc;
+        }
+    return o;
+}
+
+/* grey scene with edges everywhere: discs of random grey on a flat background (flat areas for the grain
+ * estimate), defocus blur `sigma`, then white grain of sd `noise` */
+static std::vector<float> edges_f(int W, int H, uint32_t seed)
+{
+    std::vector<float> a((size_t)W * H, 90.0f);
+    rng = seed;
+    const int nd = W * H / 5000;
+    for (int k = 0; k < nd; k++) {
+        float cx = frand() * W, cy = frand() * H, r = 8 + frand() * 32, v = 30 + frand() * 190;
+        int ya = std::max(0, (int)(cy - r)), yb = std::min(H, (int)(cy + r) + 1);
+        int xa = std::max(0, (int)(cx - r)), xb = std::min(W, (int)(cx + r) + 1);
+        for (int y = ya; y < yb; y++)
+            for (int x = xa; x < xb; x++)
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r) a[(size_t)y * W + x] = v;
+    }
+    return a;
+}
+static std::vector<uint8_t> to_u8(const std::vector<float> &a, float noise, uint32_t seed)
+{
+    std::vector<uint8_t> out(a.size());
+    rng = seed;
+    for (size_t i = 0; i < a.size(); i++) out[i] = (uint8_t)std::min(255.0f, std::max(0.0f, a[i] + noise * gauss() + 0.5f));
+    return out;
+}
+static std::vector<uint8_t> textured(int W, int H, double sigma, float noise = 3.0f)
+{
+    return to_u8(blur_f(edges_f(W, H, 777u), W, H, sigma), noise, 4242u);
+}
+static std::vector<uint8_t> disc_mask(int W, int H, float cx, float cy, float r)
+{
+    std::vector<uint8_t> m((size_t)W * H, 0);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if ((x + 0.5f - cx) * (x + 0.5f - cx) + (y + 0.5f - cy) * (y + 0.5f - cy) <= r * r) m[(size_t)y * W + x] = 255;
+    return m;
+}
+static double rel(double a, double b) { return std::fabs(a - b) / std::max(std::fabs(b), 1e-9); }
+
+static void test_mask_box_equivalence()
+{
+    const int W = 1200, H = 900;
+    std::vector<uint8_t> g = textured(W, H, 0.0);
+    int box[4] = {300, 200, 900, 700};
+    sharp_features fb{};
+    CHECK(sharp_measure_u8(g.data(), W, H, W, box, 1600, &fb) == SHARP_OK, "box rc");
+    std::vector<uint8_t> m((size_t)W * H, 0);
+    for (int y = box[1]; y < box[3]; y++)
+        for (int x = box[0]; x < box[2]; x++) m[(size_t)y * W + x] = 1;
+    sharp_subject_features fm{};
+    CHECK(sharp_measure_mask_u8(g.data(), W, H, W, m.data(), 1600, &fm) == SHARP_OK, "mask rc");
+    printf("mask box: es_c50 %.4f / box %.4f, es_n50 %.4f / %.4f, ob_q25 %.3f / %.3f, best %.4f, zone %d %d %d %d, "
+           "tiles %d / %d (box tiles_c %d), %.1f ms\n", fm.es_c50_all, fb.es_c50, fm.es_n50_all, fb.es_n50, fm.ob_q25_all,
+           fb.ob_q25, fm.es_c50_best, fm.zone[0], fm.zone[1], fm.zone[2], fm.zone[3], fm.tiles_q, fm.tiles_total, fb.tiles_c, fm.ms);
+    CHECK(rel(fm.es_c50_all, fb.es_c50) < 0.10, "es_c50_all %.4f vs box %.4f", fm.es_c50_all, fb.es_c50);
+    CHECK(rel(fm.es_n50_all, fb.es_n50) < 0.10, "es_n50_all %.4f vs box %.4f", fm.es_n50_all, fb.es_n50);
+    CHECK(std::fabs(fm.ob_q25_all - fb.ob_q25) < 0.25, "ob_q25_all %.3f vs box %.3f", fm.ob_q25_all, fb.ob_q25);
+    CHECK(fm.zone[2] - fm.zone[0] >= 160 && fm.zone[2] - fm.zone[0] <= 400, "zone width %d", fm.zone[2] - fm.zone[0]);
+    CHECK(fm.zone[0] >= box[0] - 8 && fm.zone[2] <= box[2] + 8 && fm.zone[1] >= box[1] - 8 && fm.zone[3] <= box[3] + 8,
+          "zone outside the band");
+    CHECK(fm.es_c50_best >= fm.es_c50_all, "best %.4f below all %.4f", fm.es_c50_best, fm.es_c50_all);
+    /* empty and tiny masks */
+    std::vector<uint8_t> z((size_t)W * H, 0);
+    CHECK(sharp_measure_mask_u8(g.data(), W, H, W, z.data(), 1600, &fm) == SHARP_E_SMALL, "empty mask rc");
+    CHECK(std::isnan(fm.es_c50_best) && fm.zone[0] == -1, "empty mask: features not reset");
+    z[(size_t)400 * W + 400] = 1;
+    CHECK(sharp_measure_mask_u8(g.data(), W, H, W, z.data(), 1600, &fm) == SHARP_E_SMALL, "one-pixel mask rc");
+}
+
+static void test_mask_blur_monotone()
+{
+    const int W = 1000, H = 800;
+    std::vector<uint8_t> m = disc_mask(W, H, 500, 400, 300);
+    float prev = 1e9f, prev_all = 1e9f;
+    for (double s : {0.0, 1.0, 2.0, 3.0, 4.5}) {
+        std::vector<uint8_t> g = textured(W, H, s);
+        sharp_subject_features f{};
+        CHECK(sharp_measure_mask_u8(g.data(), W, H, W, m.data(), 800, &f) == SHARP_OK, "rc");
+        printf("mask blur %.1f: best %.4f all %.4f n_best %.4f ob_best %.3f ob_all %.3f tiles %d/%d\n", s, f.es_c50_best,
+               f.es_c50_all, f.es_n50_best, f.ob_q25_best, f.ob_q25_all, f.tiles_q, f.tiles_total);
+        CHECK(f.es_c50_best < prev, "blur %.1f: best %.4f not below %.4f", s, f.es_c50_best, prev);
+        CHECK(f.es_c50_all < prev_all, "blur %.1f: all %.4f not below %.4f", s, f.es_c50_all, prev_all);
+        prev = f.es_c50_best;
+        prev_all = f.es_c50_all;
+    }
+}
+
+/* sharp texture only well outside the mask, blurred inside and around it: the features equal those of
+ * the image blurred everywhere */
+static void test_mask_outside_ignored()
+{
+    const int W = 1000, H = 800;
+    const float cx = 500, cy = 400, r = 220;
+    std::vector<float> e = edges_f(W, H, 777u), eb = blur_f(e, W, H, 3.0);
+    std::vector<float> mix(e);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++)
+            if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= (r + 40) * (r + 40)) mix[(size_t)y * W + x] = eb[(size_t)y * W + x];
+    std::vector<uint8_t> gm = to_u8(mix, 3.0f, 4242u), gb = to_u8(eb, 3.0f, 4242u), gs = to_u8(e, 3.0f, 4242u);
+    std::vector<uint8_t> m = disc_mask(W, H, cx, cy, r);
+    sharp_subject_features fm{}, fb{}, fs{};
+    CHECK(sharp_measure_mask_u8(gm.data(), W, H, W, m.data(), 800, &fm) == SHARP_OK, "rc");
+    CHECK(sharp_measure_mask_u8(gb.data(), W, H, W, m.data(), 800, &fb) == SHARP_OK, "rc");
+    CHECK(sharp_measure_mask_u8(gs.data(), W, H, W, m.data(), 800, &fs) == SHARP_OK, "rc");
+    printf("mask outside: mixed %.4f / %.4f, all blurred %.4f / %.4f, all sharp %.4f / %.4f (all / best)\n", fm.es_c50_all,
+           fm.es_c50_best, fb.es_c50_all, fb.es_c50_best, fs.es_c50_all, fs.es_c50_best);
+    CHECK(rel(fm.es_c50_all, fb.es_c50_all) < 0.05, "all: mixed %.4f vs blurred %.4f", fm.es_c50_all, fb.es_c50_all);
+    CHECK(rel(fm.es_c50_best, fb.es_c50_best) < 0.05, "best: mixed %.4f vs blurred %.4f", fm.es_c50_best, fb.es_c50_best);
+    CHECK(fs.es_c50_all > 1.3 * fb.es_c50_all, "sharp %.4f not above blurred %.4f", fs.es_c50_all, fb.es_c50_all);
+    /* the box call on the disc's bounding box does see the sharp surroundings */
+    int box[4] = {(int)(cx - r), (int)(cy - r), (int)(cx + r), (int)(cy + r)};
+    sharp_features f{};
+    CHECK(sharp_measure_u8(gm.data(), W, H, W, box, 800, &f) == SHARP_OK, "box rc");
+    printf("mask outside: box call on the mixed image %.4f\n", f.es_c50);
+}
+
+static void test_mask_isa_and_debug()
+{
+    const int W = 1000, H = 800;
+    std::vector<uint8_t> g = textured(W, H, 1.0);
+    std::vector<uint8_t> m = disc_mask(W, H, 470, 380, 260);
+    sharp_subject_features ref{};
+    bool have_ref = false;
+    for (int isa = 0; isa <= 2; isa++) {
+        if (!sharp_isa_available(isa)) continue;
+        sharp_set_isa(isa);
+        sharp_subject_features f{}, fd{};
+        CHECK(sharp_measure_mask_u8(g.data(), W, H, W, m.data(), 1600, &f) == SHARP_OK, "rc");
+        sharp_debug d;
+        CHECK(sharp_measure_mask_debug_u8(g.data(), W, H, W, m.data(), 1600, &fd, &d) == SHARP_OK, "debug rc");
+        CHECK(std::memcmp(&f, &fd, offsetof(sharp_subject_features, ms)) == 0, "isa %d: debug features differ", isa);
+        printf("mask isa %s: best %.5f all %.5f n %.5f ob %.4f zone %d %d %d %d, debug tiles %d points %d\n", sharp_isa_name(isa),
+               f.es_c50_best, f.es_c50_all, f.es_n50_best, f.ob_q25_best, f.zone[0], f.zone[1], f.zone[2], f.zone[3], d.n_tiles,
+               d.n_points);
+        /* every debug tile holds at least half band (mask dilated 8 px, square), counted on the half-res samples */
+        int bad = 0;
+        for (int i = 0; i < d.n_tiles; i++) {
+            const sharp_debug_tile &t = d.tiles[i];
+            long in = 0, all = 0;
+            for (int y = t.y0 + ((t.y0 + d.y0) & 1); y < t.y1; y += 2)
+                for (int x = t.x0 + ((t.x0 + d.x0) & 1); x < t.x1; x += 2) {
+                    const int ix = x + d.x0 - ((x + d.x0) & 1), iy = y + d.y0 - ((y + d.y0) & 1);
+                    bool hit = false;
+                    for (int yy = std::max(0, iy - 8); yy <= std::min(H - 1, iy + 9) && !hit; yy++)
+                        for (int xx = std::max(0, ix - 8); xx <= std::min(W - 1, ix + 9); xx++)
+                            if (m[(size_t)yy * W + xx]) { hit = true; break; }
+                    in += hit; all++;
+                }
+            if (all == 0 || in < 0.5 * all - 2) bad++;
+        }
+        CHECK(bad == 0, "isa %d: %d debug tiles under half band", isa, bad);
+        CHECK(d.n_tiles > 0 && d.n_points > 0, "isa %d: empty debug capture", isa);
+        sharp_debug_free(&d);
+        if (!have_ref) { ref = f; have_ref = true; continue; }
+        CHECK(rel(f.es_c50_best, ref.es_c50_best) < 0.02, "isa %d: best %.5f vs scalar %.5f", isa, f.es_c50_best, ref.es_c50_best);
+        CHECK(rel(f.es_c50_all, ref.es_c50_all) < 0.02, "isa %d: all %.5f vs scalar %.5f", isa, f.es_c50_all, ref.es_c50_all);
+        CHECK(std::memcmp(f.zone, ref.zone, sizeof f.zone) == 0, "isa %d: zone differs from scalar", isa);
+    }
+    sharp_set_isa(-1);
+}
+
+/* ------------------------------------------------------------------------------------------------------
  * main
  * ---------------------------------------------------------------------------------------------------- */
 int main()
 {
     test_seed_null_identical();
     test_seed_occluder();
+    test_mask_box_equivalence();
+    test_mask_blur_monotone();
+    test_mask_outside_ignored();
+    test_mask_isa_and_debug();
     if (fails) { printf("%d failure(s)\n", fails); return 1; }
     printf("subject_mode_test: all passed\n");
     return 0;
