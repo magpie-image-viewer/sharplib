@@ -175,6 +175,37 @@ class RawFeat(ctypes.Structure):
         return 'RawFeat(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
 
 
+_DN_PARAMS = [('est', ctypes.c_int), ('gain', ctypes.c_int), ('mono', ctypes.c_int), ('smooth', ctypes.c_int),
+              ('calib', ctypes.c_int), ('dc', ctypes.c_int), ('sectors', ctypes.c_int),
+              ('reserved_i', ctypes.c_int * 5), ('k_sig', ctypes.c_double), ('nscale', ctypes.c_double),
+              ('taper', ctypes.c_double), ('wmin', ctypes.c_double), ('reserved_d', ctypes.c_double * 4)]
+DENOISE_VERSION = 1   # SHARP_DENOISE_VERSION the structures below match
+DN_EST = {'grb': 0, 'g1g2': 1, 'max': 2, 'psub': 3}
+DN_GAIN = {'model': 0, 'emp': 1, 'mix': 2, 'one': 3, 'id': 4}
+
+
+class DnParams(ctypes.Structure):
+    """sharp_dn_params: parameters of the RAW denoiser (experimental)"""
+    _fields_ = _DN_PARAMS
+
+
+_DN_INFO = [('version', ctypes.c_int), ('width', ctypes.c_int), ('height', ctypes.c_int), ('tiles_x', ctypes.c_int),
+            ('tiles_y', ctypes.c_int), ('threads', ctypes.c_int), ('kappa', ctypes.c_double),
+            ('kappa_used', ctypes.c_double), ('ring_p', ctypes.c_double * 16), ('ring_c', ctypes.c_double * 16),
+            ('ring_c12', ctypes.c_double * 16), ('ring_w', ctypes.c_double * 16), ('a', ctypes.c_double),
+            ('stats_ms', ctypes.c_double), ('filter_ms', ctypes.c_double), ('total_ms', ctypes.c_double),
+            ('reserved', ctypes.c_double * 8)]
+
+
+class DnInfo(ctypes.Structure):
+    """sharp_dn_info: diagnostics of one denoiser call"""
+    _fields_ = _DN_INFO
+
+    def as_dict(self):
+        return {n: (list(getattr(self, n)) if n.startswith('ring_') else getattr(self, n))
+                for n, _ in _DN_INFO if n != 'reserved'}
+
+
 class SharpError(RuntimeError):
     pass
 
@@ -270,6 +301,14 @@ def load():
         lib.sharp_raw_ob_variance.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4]
         lib.sharp_raw_lum_features.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4, d4,
                                                ctypes.c_double, P(RawNoise), ctypes.c_int, P(RawFeat)]
+    if hasattr(lib, 'sharp_denoise_version'):   # RAW denoiser (experimental; absent in older libraries)
+        u16, d4 = P(ctypes.c_uint16), ctypes.c_double * 4
+        lib.sharp_denoise_version.restype = ctypes.c_int
+        lib.sharp_dn_params_default.restype = None
+        lib.sharp_dn_params_default.argtypes = [P(DnParams)]
+        lib.sharp_raw_denoise_grey.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4, d4,
+                                               d4, ctypes.c_double, P(RawNoise), P(DnParams), ctypes.c_int,
+                                               P(ctypes.c_float), ctypes.c_ssize_t, P(DnInfo)]
     _lib = lib
     return lib
 
@@ -712,6 +751,42 @@ def raw_lum_features(win, cfa, black, ob_var, iso, table=None, threads=1):
         raise SharpError('sharp_raw_lum_features: %s' % ERRORS.get(rc, rc))
     return rc, out
 
+
+
+def raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table=None, threads=1, **params):
+    """RAW denoiser (experimental): Bayer window (2-D uint16 array, at least 64 x 64; cfa of its top-left pixel)
+    -> (float32 grey mosaic above black times gain, DnInfo). black, gain and ob_var per plane R, G1, G2, B.
+    params: fields of sharp_dn_params (est and gain may be given by name, see DN_EST, DN_GAIN; the filter's
+    gain form is `form=`, since `gain` is the white-balance gain)."""
+    import numpy as np
+    lib = load()
+    if not hasattr(lib, 'sharp_denoise_version') or lib.sharp_denoise_version() != DENOISE_VERSION:
+        raise SharpError('this libsharp has no RAW denoiser of version %d' % DENOISE_VERSION)
+    ptr, w, h, st, _keep = _u16_ptr(win, 'win')
+    if isinstance(black, (int, float)):
+        black = (black,) * 4
+    par = DnParams()
+    lib.sharp_dn_params_default(ctypes.byref(par))
+    for k, v in params.items():
+        if k == 'form':
+            k = 'gain'
+            v = DN_GAIN.get(v, v)
+        elif k == 'est':
+            v = DN_EST.get(v, v)
+        if not hasattr(par, k) or k.startswith('reserved'):
+            raise ValueError('unknown denoiser parameter %r' % k)
+        setattr(par, k, type(getattr(par, k))(v))
+    t, _keep2 = _noise(table)
+    out = np.empty((h, w), np.float32)
+    info = DnInfo()
+    d4 = ctypes.c_double * 4
+    rc = lib.sharp_raw_denoise_grey(ptr, w, h, st, _cfa(cfa), d4(*[float(v) for v in black]),
+                                    d4(*[float(v) for v in gain]), d4(*[float(v) for v in ob_var]), float(iso),
+                                    None if t is None else ctypes.byref(t), ctypes.byref(par), int(threads),
+                                    out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, ctypes.byref(info))
+    if rc != 0:
+        raise SharpError('sharp_raw_denoise_grey: %s' % ERRORS.get(rc, rc))
+    return out, info
 
 if __name__ == '__main__':
     import time
