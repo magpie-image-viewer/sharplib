@@ -251,8 +251,8 @@ int main()
         CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, &tbad, 1, &f) == SHARP_E_ARG, "bad table");
         CHECK(sharp_raw_lum_features(m.data(), 64, 7, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_SMALL &&
               f.width == 64 && f.height == 6 && std::isnan(f.lum_r2post) && std::isnan(f.lum_z2_log10), "small window");
-        CHECK(sharp_raw_lum_features(m.data(), 9, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG ||
-              f.width == 8, "9 px wide window uses 8");
+        CHECK(sharp_raw_lum_features(m.data(), 9, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_OK &&
+              f.width == 8 && f.height == 48 && std::isfinite(f.lum_z2_log10), "9 px wide window uses 8");
         double v[4];
         CHECK(sharp_raw_ob_variance(m.data(), 1, 48, 64, 0, v) == SHARP_E_SMALL, "ob too narrow");
         CHECK(sharp_raw_ob_variance(m.data(), 64, 48, 64, -1, v) == SHARP_E_ARG, "ob cfa");

@@ -75,6 +75,12 @@ else()
     set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "${SHARP_AVX512_OPTS}")
   endif()
 endif()
+# The vendored pocketfft header trips GCC's -Wmaybe-uninitialized (false positives in its multi-axis
+# iterators); silence that one warning for the units that include it.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_property(SOURCE src/rawfeat_scalar.cpp src/rawfeat_avx2.cpp src/rawfeat_avx512.cpp
+               APPEND PROPERTY COMPILE_OPTIONS -Wno-maybe-uninitialized)
+endif()
 
 find_package(Threads REQUIRED)
 target_link_libraries(sharp PRIVATE Threads::Threads)

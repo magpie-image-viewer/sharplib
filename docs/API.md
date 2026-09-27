@@ -139,6 +139,50 @@ The normal calls do not pay for the debug API. The recording code sits in `#if S
 define `SHARP_KERNEL_DEBUG` and include `kernels_<isa>.cpp`). The normal kernels compile from the same source
 as before, and their machine code is identical to a build without the debug API.
 
+## RAW luminance features
+
+Two noise-free fine-detail features of a RAW Bayer window, independent of the RAW decoder: the caller
+passes a `uint16` mosaic (the AF box plus a margin), its CFA phase, the black level per plane, the
+read-noise variance per plane and the ISO. They reproduce r52's `field/rawfeat.py` (the numpy reference,
+float32) to about 1e-6; the library computes in double precision.
+
+```c
+int    sharp_rawfeat_version(void);                 /* SHARP_RAWFEAT_VERSION (1); absent in older libraries */
+int    sharp_raw_noise_table(int cap, double *iso, double *a);          /* built-in a(ISO); returns its length */
+double sharp_raw_noise_a(double iso, const sharp_raw_noise *table);     /* NULL table: the built-in one */
+int    sharp_raw_ob_variance(const uint16_t *ob, int w, int h, ptrdiff_t stride, int cfa, double var[4]);
+int    sharp_raw_lum_features(const uint16_t *win, int w, int h, ptrdiff_t stride, int cfa,
+                              const double black[4], const double ob_var[4], double iso,
+                              const sharp_raw_noise *table, int threads, sharp_rawfeat *out);
+```
+
+- Planes are always in the order R, G1, G2, B, where G1 is the green on the red row. `cfa` gives the
+  position of the red photosite in the top-left 2 x 2 of the mosaic: `SHARP_CFA_RGGB` 0, `GRBG` 1,
+  `GBRG` 2, `BGGR` 3 (that is `(red_row << 1) | red_col`). Strides are in elements and may be negative.
+- Method: each plane is black-subtracted and mean-removed, zero-filled on the full-resolution grid,
+  multiplied by a separable Hann window (numpy `hanning`) and Fourier transformed. The band signal is the
+  real part of the cross-spectrum (G1 + G2) x conj(R + B), summed over the radial bands
+  REF 0.05 <= f < 0.10 and B2 0.15 <= f < 0.25 cycles per sensor pixel. Because the photon and read noise of
+  different planes is independent, the cross-spectrum carries the scene signal without a noise term.
+  The noise model of plane P is white with power `(a(ISO) max(mean_P, 0) + ob_var_P) w2 / 4` per cell;
+  `z = S / sqrt(noise variance of the band sum)`.
+- Outputs: `lum_r2post`, the posterior log10(S_B2 / S_REF) shrunk toward -1.5 (prior variance 0.25) by
+  its noise variance; `lum_z2_log10 = log10(max(z_B2, 0.3))`; and the diagnostics `z_b2`, `z_ref`, `s_b2`,
+  `s_ref`, `r2`, the band cell counts, plane means, noise powers, `a`, `w2` and timings.
+- Implementation: the four planes are transformed at half resolution with pocketfft (real-to-complex,
+  any size) and mapped to full-resolution frequencies with the half-pixel phase shift of each plane; every
+  frequency inside the bands lies in the half-resolution fundamental band, so nothing aliases. `threads`
+  1 uses the calling thread, 0 up to 4 threads (one per plane; only for planes of 32768 px or more), n up
+  to min(n, 4). The result does not depend on the thread count or the ISA path.
+- Odd last rows and columns are ignored. A window under 8 x 8 px returns `SHARP_E_SMALL` with every
+  feature NaN; invalid arguments (NULL pointers, a non-finite black, ob_var or ISO, ISO <= 0, a bad table)
+  return `SHARP_E_ARG`. Each thread keeps up to 16 MB of scratch between calls.
+- `sharp_raw_ob_variance` takes an optical-black strip: per plane, the column means are removed and the
+  population variance of the rest is returned (r52 uses sensor columns 8 to 247 of the window rows plus
+  16 rows above and below).
+- `sharp_raw_noise_a` interpolates the table linearly in ISO and clamps outside it. The built-in table
+  (ISO 400 to 12800, EOS R5 Mark II) is the one the r52 merged model was fitted with.
+
 ## Features (`sharp_features`)
 
 Version-1 features (fa4 ports; they are not noise-corrected and drift with ISO):
@@ -196,6 +240,9 @@ sf, fx, tiles = sharplib.measure_mask_ex_u8(gray_uint8_array, mask, iso, exclude
 s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, box)                 # subject finder -> (Subject, 0/255 mask)
 s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, seed_box, seed=mask) # seeded finder
 s, m, how = sharplib.subject_rgb_hybrid(rgb_uint8_hxwx3, seed_box, mask, cam)  # hybrid source
+rc, r = sharplib.raw_lum_features(bayer_uint16, 'RGGB', black4, ob_var4, iso, threads=1)  # RawFeat, r.as_dict()
+ob_var4 = sharplib.raw_ob_variance(ob_strip_uint16, 'RGGB')      # R, G1, G2, B
+sharplib.raw_noise_a(iso); sharplib.raw_noise_table()           # a(ISO) of the noise model
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires

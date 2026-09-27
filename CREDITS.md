@@ -10,6 +10,7 @@ Each entry states how the work is used and why its license is compatible with GP
 |---|---|---|---|
 | MAXFLOW 3.0x, Vladimir Kolmogorov and Yuri Boykov | `src/maxflow.h` is a translation of its algorithm code (derived work) | GNU GPL (no version stated) | Yes |
 | libjpeg `jidctint.c`, Independent JPEG Group | `idct_put` in `src/jpeg_luma.cpp` is adapted from it (derived work) | IJG License | Yes |
+| pocketfft (C++ header-only), Max-Planck-Society | `src/third_party/pocketfft/pocketfft_hdronly.h` from upstream mreineck/pocketfft (cpp branch), used by the RAW features | BSD-3-Clause | Yes |
 | libjpeg-turbo 3 | Linked at build time (optional); not included in this repository | IJG License, BSD-3-Clause, zlib | Yes |
 | GrabCut; Boykov-Kolmogorov max-flow; structure tensor and coherence; Loeffler-Ligtenberg-Moschytz IDCT | Published methods, implemented from the papers | Not applicable (algorithms) | Not applicable |
 | Canon CR3 format documentation (lclevy/canon_cr3) | Documentation of the file layout only; no code used | Not applicable | Not applicable |
@@ -52,6 +53,18 @@ acknowledgement in their documentation:
 
 The IJG License is permissive and compatible with the GPL. Anyone who distributes binaries of sharp
 must include the sentence above in the accompanying documentation.
+
+## Included library
+
+### pocketfft
+
+`src/third_party/pocketfft/pocketfft_hdronly.h` is the header-only C++ version of pocketfft
+(Copyright (C) 2010-2018 Max-Planck-Society, authors Martin Reinecke and Peter Bell). It is taken from upstream mreineck/pocketfft (cpp branch) and
+compiled into the library; the RAW luminance features (`src/rawfeat_impl.inl`) use its real-to-complex
+transforms, each ISA unit in its own namespace. Its license is the Modified (3-clause) BSD License, in
+[`src/third_party/pocketfft/LICENSE.md`](src/third_party/pocketfft/LICENSE.md). The license is permissive
+and compatible with the GPL. A binary distribution of sharp must reproduce the copyright notice, the
+conditions and the disclaimer of that file in its documentation.
 
 ## Linked library
 
