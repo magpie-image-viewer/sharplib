@@ -12,6 +12,7 @@ library; numpy arrays are accepted where an image is expected but numpy is not r
     sf, sx, tiles = sharplib.measure_mask_ex_u8(gray, mask, iso)  # ... with occluder rejection
     s, m = sharplib.subject_rgb(rgb, box, seed=None)           # CPU subject finder (seeded with a mask)
     s, m, how = sharplib.subject_rgb_hybrid(rgb, box, seed, cam) # seeded finder checked against a camera mask
+    r = sharplib.raw_lum_features(bayer_u16, 'RGGB', black4, ob_var4, iso)  # RAW fine-detail features
 
 The library is looked up in SHARP_LIB (a full path), then next to this file, in ../build,
 ../build/Release, and on the system path.
@@ -150,6 +151,30 @@ class Subject(ctypes.Structure):
         return {'box': tuple(self.box), 'conf': self.conf, 'area': self.area, 'ms': self.ms}
 
 
+class RawNoise(ctypes.Structure):
+    _fields_ = [('n', ctypes.c_int), ('iso', ctypes.POINTER(ctypes.c_double)), ('a', ctypes.POINTER(ctypes.c_double))]
+
+
+_RAWFEAT = [('version', ctypes.c_int), ('width', ctypes.c_int), ('height', ctypes.c_int)] + [
+    (n, ctypes.c_double) for n in ('lum_r2post', 'lum_z2_log10', 'z_b2', 'z_ref', 's_b2', 's_ref', 'r2', 'n_b2', 'n_ref')
+] + [('mean', ctypes.c_double * 4), ('noise', ctypes.c_double * 4), ('a', ctypes.c_double), ('w2', ctypes.c_double),
+     ('fft_ms', ctypes.c_double), ('total_ms', ctypes.c_double), ('reserved', ctypes.c_double * 8)]
+RAWFEAT_VERSION = 1   # SHARP_RAWFEAT_VERSION the RawFeat structure below matches
+CFAS = {'RGGB': 0, 'GRBG': 1, 'GBRG': 2, 'BGGR': 3}
+
+
+class RawFeat(ctypes.Structure):
+    """sharp_rawfeat: RAW luminance features of one Bayer window (planes R, G1, G2, B)"""
+    _fields_ = _RAWFEAT
+
+    def as_dict(self):
+        return {n: (tuple(getattr(self, n)) if n in ('mean', 'noise') else getattr(self, n))
+                for n, _ in _RAWFEAT if n != 'reserved'}
+
+    def __repr__(self):
+        return 'RawFeat(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
+
+
 class SharpError(RuntimeError):
     pass
 
@@ -236,6 +261,15 @@ def load():
                                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float, ctypes.c_int,
                                                  P(SubjectFeatures), P(SubjectFeaturesEx), ctypes.c_void_p, ctypes.c_int,
                                                  P(Debug)]
+    if hasattr(lib, 'sharp_rawfeat_version'):   # RAW features (absent in libraries built before them)
+        u16, d4 = P(ctypes.c_uint16), ctypes.c_double * 4
+        lib.sharp_rawfeat_version.restype = ctypes.c_int
+        lib.sharp_raw_noise_table.argtypes = [ctypes.c_int, P(ctypes.c_double), P(ctypes.c_double)]
+        lib.sharp_raw_noise_a.restype = ctypes.c_double
+        lib.sharp_raw_noise_a.argtypes = [ctypes.c_double, P(RawNoise)]
+        lib.sharp_raw_ob_variance.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4]
+        lib.sharp_raw_lum_features.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4, d4,
+                                               ctypes.c_double, P(RawNoise), ctypes.c_int, P(RawFeat)]
     _lib = lib
     return lib
 
@@ -600,6 +634,83 @@ def measure_cr3_batch(paths, boxes, isos=None, threads=0):
     rc = (ctypes.c_int * n)()
     lib.sharp_measure_cr3_batch(n, cp, cb, ci, int(threads), out, rc)
     return [(rc[i], out[i]) for i in range(n)]
+
+
+def _raw_lib():
+    lib = load()
+    if not hasattr(lib, 'sharp_rawfeat_version') or lib.sharp_rawfeat_version() != RAWFEAT_VERSION:
+        raise SharpError('this libsharp has no RAW feature API of version %d' % RAWFEAT_VERSION)
+    return lib
+
+
+def _cfa(cfa):
+    c = CFAS.get(cfa, cfa) if isinstance(cfa, str) else cfa
+    if c not in (0, 1, 2, 3):
+        raise ValueError('cfa must be one of %s or 0..3' % ', '.join(CFAS))
+    return c
+
+
+def _u16_ptr(img, what):
+    """(pointer, width, height, row stride in elements, keep-alive) of a 2-D uint16 numpy array"""
+    import numpy as np
+    a = np.asarray(img)
+    if a.ndim != 2 or a.dtype != np.uint16:
+        raise ValueError('%s must be a 2-D uint16 array' % what)
+    if a.strides[1] != 2 or a.strides[0] % 2:
+        a = np.ascontiguousarray(a)
+    return a.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)), a.shape[1], a.shape[0], a.strides[0] // 2, a
+
+
+def _noise(table):
+    if table is None:
+        return None, None
+    iso, a = [float(v) for v in table[0]], [float(v) for v in table[1]]
+    ci, ca = (ctypes.c_double * len(iso))(*iso), (ctypes.c_double * len(a))(*a)
+    return RawNoise(min(len(iso), len(a)), ci, ca), (ci, ca)
+
+
+def raw_noise_table():
+    """the built-in a(ISO) table: (iso list, a list)"""
+    lib = _raw_lib()
+    n = lib.sharp_raw_noise_table(0, None, None)
+    iso, a = (ctypes.c_double * n)(), (ctypes.c_double * n)()
+    lib.sharp_raw_noise_table(n, iso, a)
+    return list(iso), list(a)
+
+
+def raw_noise_a(iso, table=None):
+    """a(ISO) of the noise model; table = (iso list, a list) or None for the built-in one"""
+    t, _keep = _noise(table)
+    return _raw_lib().sharp_raw_noise_a(float(iso), None if t is None else ctypes.byref(t))
+
+
+def raw_ob_variance(ob, cfa):
+    """read-noise variance of the R, G1, G2, B planes of an optical-black strip (2-D uint16 array)"""
+    lib = _raw_lib()
+    ptr, w, h, st, _keep = _u16_ptr(ob, 'ob')
+    v = (ctypes.c_double * 4)()
+    rc = lib.sharp_raw_ob_variance(ptr, w, h, st, _cfa(cfa), v)
+    if rc != 0:
+        raise SharpError('sharp_raw_ob_variance: %s' % ERRORS.get(rc, rc))
+    return list(v)
+
+
+def raw_lum_features(win, cfa, black, ob_var, iso, table=None, threads=1):
+    """lum_r2post, lum_z2_log10 and diagnostics of a Bayer window (2-D uint16 array; cfa of its top-left
+    pixel, 'RGGB'.. or 0..3; black and ob_var per plane R, G1, G2, B). -> (rc, RawFeat); rc -3 (window
+    under 8 x 8) gives NaN features, other errors raise SharpError"""
+    lib = _raw_lib()
+    ptr, w, h, st, _keep = _u16_ptr(win, 'win')
+    if isinstance(black, (int, float)):
+        black = (black,) * 4
+    t, _keep2 = _noise(table)
+    out = RawFeat()
+    rc = lib.sharp_raw_lum_features(ptr, w, h, st, _cfa(cfa), (ctypes.c_double * 4)(*[float(v) for v in black]),
+                                    (ctypes.c_double * 4)(*[float(v) for v in ob_var]), float(iso),
+                                    None if t is None else ctypes.byref(t), int(threads), ctypes.byref(out))
+    if rc not in (0, -3):
+        raise SharpError('sharp_raw_lum_features: %s' % ERRORS.get(rc, rc))
+    return rc, out
 
 
 if __name__ == '__main__':

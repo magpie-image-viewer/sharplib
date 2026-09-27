@@ -33,10 +33,12 @@ endif()
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
 set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp
-    src/occluder.cpp)
-set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp)
+    src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp)
+# rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
+set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp
+    src/rawfeat_avx2.cpp)
 set(SHARP_AVX512_UNITS src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp src/kernels_avx512_mask.cpp
-    src/kernels_avx512_mask_dbg.cpp)
+    src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp)
 if(SHARP_X86)
   list(APPEND SHARP_SOURCES ${SHARP_AVX2_UNITS} ${SHARP_AVX512_UNITS})
 endif()
@@ -72,6 +74,12 @@ else()
     set(SHARP_AVX512_OPTS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mpopcnt;-mfma;-mbmi;-mbmi2" CACHE STRING "compile options of the AVX-512 unit")
     set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "${SHARP_AVX512_OPTS}")
   endif()
+endif()
+# The vendored pocketfft header trips GCC's -Wmaybe-uninitialized (false positives in its multi-axis
+# iterators); silence that one warning for the units that include it.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_property(SOURCE src/rawfeat_scalar.cpp src/rawfeat_avx2.cpp src/rawfeat_avx512.cpp
+               APPEND PROPERTY COMPILE_OPTIONS -Wno-maybe-uninitialized)
 endif()
 
 find_package(Threads REQUIRED)
@@ -145,6 +153,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(maxflow_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME maxflow_test COMMAND maxflow_test)
+  # RAW luminance features against a direct full-resolution DFT, on every ISA path
+  add_executable(rawfeat_test tests/rawfeat_test.cpp)
+  target_link_libraries(rawfeat_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(rawfeat_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME rawfeat_test COMMAND rawfeat_test)
   if(SHARP_TEST_MANIFEST AND TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     add_test(NAME debug_test_real COMMAND debug_test)
     set_tests_properties(debug_test_real PROPERTIES ENVIRONMENT "SHARP_TEST_MANIFEST=${SHARP_TEST_MANIFEST}")

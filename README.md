@@ -23,6 +23,8 @@ to one kind of photograph.
 - Subject mode: a GrabCut-style colour segmentation seeded from the AF box (or from a detector mask),
   and sharpness features measured inside a subject mask, with occluder rejection.
 - A debug API that returns every intermediate map and value the measurement used.
+- RAW luminance features: two noise-free fine-detail features (`lum_r2post`, `lum_z2_log10`) of a Bayer
+  window from any RAW decoder, from the cross-spectrum of the green and red/blue planes (pocketfft).
 - One binary with three code paths chosen at load time: AVX-512, AVX2 + FMA, and portable scalar.
 - A ctypes Python binding with no required dependencies, a command-line tool for manifests, and tests.
 - No GPU, no scipy, no pybind11.
@@ -131,6 +133,7 @@ run.
 | `sharp_test` | cross-ISA tolerance, noise robustness, box placement, blur series, models, API edge cases |
 | `debug_test` | the debug API: same results as the normal call on every available path |
 | `subject_mode_test` | subject finder and mask-aware measurement |
+| `rawfeat_test` | RAW features against a direct full-resolution DFT on synthetic mosaics (all CFA phases, odd sizes, negative stride), ISA and thread agreement, optical-black variance, noise table, argument errors |
 | `jpeg_test_chains1` to `jpeg_test_chains4` | the crop decoder against turbojpeg, with 1 to 4 interleaved Huffman skip chains (needs turbojpeg) |
 | `debug_test_real` | only with `SHARP_TEST_MANIFEST`: the debug API on real CR3 frames |
 
@@ -262,6 +265,9 @@ src/subject.cpp            subject finder (GrabCut-style colour segmentation fro
 src/occluder.cpp           occluder rejection for mask-mode measurement
 src/maxflow.h              Boykov-Kolmogorov max-flow used by the subject finder
 src/tex_prior.h            texture measure: grain prior by ISO, band and grey level (generated)
+src/rawfeat.cpp            RAW luminance features: entry points, noise model, optical-black variance
+src/rawfeat_impl.inl       RAW features: per-plane transforms and band sums, compiled once per path
+src/third_party/pocketfft  pocketfft (header-only C++ FFT, BSD-3-Clause), used by the RAW features
 cli/sharp_cli.cpp          sharp_cli: manifest CSV to feature CSV, benchmarking, single-file mode
 tests/                     sharp_test, debug_test, subject_mode_test, jpeg_test
 python/sharplib.py         ctypes binding
