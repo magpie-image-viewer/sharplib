@@ -636,7 +636,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         GrainBlocks &gb = ws.grain;
         const size_t nbk = (size_t)nb_y * nb_x;
         gb.nb_x = nb_x; gb.nb_y = nb_y;
-        gb.range.resize(nbk); gb.mean.resize(nbk);
+        gb.range.resize(nbk); gb.mean.resize(nbk); gb.ok.resize(nbk);
         for (int k = 0; k < NOP_COUNT; k++) gb.e[k].assign(nbk, NAN);
         std::vector<float> hb(nbk);
         for (int by = 0; by < nb_y; by++)
@@ -648,9 +648,15 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                     for (int xx = 0; xx < 8; xx++) { sr += ry[xx]; sm += my[xx]; }
                 }
                 strip_diff_stats(Y + bx * 16, B1 + bx * 16, W, by * 16, by * 16 + 16, s1, s2);
+                int nclip = 0;                                      /* clipped pixels (internal.h) */
+                for (int yy = by * 16; yy < by * 16 + 16; yy++) {
+                    const float *py = Y + (size_t)yy * W + bx * 16;
+                    for (int xx = 0; xx < 16; xx++) nclip += (py[xx] > CLIP_HI) | (py[xx] < CLIP_LO);
+                }
                 const size_t i = (size_t)by * nb_x + bx;
                 gb.range[i] = sr / 64.0f;
                 gb.mean[i] = sm / 64.0f;
+                gb.ok[i] = nclip <= CLIP_MAX_PX;
                 double m = s1 / 256.0;
                 hb[i] = (float)std::sqrt(std::max(0.0, s2 / 256.0 - m * m));
             }
@@ -664,7 +670,12 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
 #endif
         f.noise_sigma = NAN;
         if (nb_y >= 2 && nb_x >= 2) {
-            std::vector<float> rs(gb.range);
+            /* the flattest quarter of the unclipped blocks: clipped ones neither enter it nor move thr
+             * (every block clipped: thr NaN, no block is flat, noise_sigma and Nop stay NaN) */
+            std::vector<float> rs;
+            rs.reserve(nbk);
+            for (size_t i = 0; i < nbk; i++)
+                if (gb.ok[i]) rs.push_back(gb.range[i]);
             float thr = quantile_sorted(rs, 0.25);
 #if SHARP_KERNEL_DEBUG
             dc->range_thr = thr;
@@ -672,7 +683,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             const bool all = grain_all_blocks();
             std::vector<float> sel, ev_t2, ev_t0;
             for (size_t i = 0; i < nbk; i++) {
-                const bool flat = gb.range[i] <= thr;
+                const bool flat = gb.ok[i] && gb.range[i] <= thr;
                 if (flat) sel.push_back(hb[i]);
 #if SHARP_KERNEL_DEBUG
                 if (flat) dc->block_used[i] = 1;

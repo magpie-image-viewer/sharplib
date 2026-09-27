@@ -2,7 +2,8 @@
 /* Per-frame grain energies of the noise-robust features' operators (see kernels_impl.inl).
  *
  * Measurement: each operator's energy in the flattest quarter of the 16 px blocks (by mean local
- * range), NLF-normalised per block, median over those blocks. When the box holds sharp fine texture
+ * range) that are not clipped (internal.h, CLIP_MAX_PX), NLF-normalised per block, median over those
+ * blocks. When the box holds sharp fine texture
  * everywhere (woven fabric, print, plaster) there is no flat block and the measurement reads the
  * texture: on the second real ISO ladder it returned 3 - 6 grey levels at ISO 50 where the grain is
  * 0.4, and the features then subtracted real detail.
@@ -109,7 +110,7 @@ void grain_estimate(GrainBlocks &b, float thr, float iso, const Params &P, int W
     for (int k = 0; k < NOP_COUNT; k++) {
         v.clear();
         for (size_t i = 0; i < nbk; i++)
-            if (b.range[i] <= thr && std::isfinite(b.e[k][i])) v.push_back(b.e[k][i]);
+            if (b.ok[i] && b.range[i] <= thr && std::isfinite(b.e[k][i])) v.push_back(b.e[k][i]);
         float x = v.empty() ? NAN : std::max(median_of(v), 0.0f);
         b.measured[k] = x;
         b.limit[k] = NAN;

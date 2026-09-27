@@ -333,6 +333,72 @@ int main()
         printf("\n");
     }
 
+    /* --- clipped highlights and crushed shadows: a blown sky (255) or a crushed shadow (0) is perfectly
+     * flat and has no grain, so its blocks would win the flattest-quarter selection and pull the noise
+     * estimate to zero (NaN once they fill the quarter). They must neither be selected nor move the
+     * range threshold: the noise estimates match the ones of the clean region of the same scene
+     * measured alone, and the ISA paths agree on the clipped image --- */
+    {
+        const float noise = 4.0f;
+        auto img = scene(W, H, 1.2, noise);
+        printf("  clipped areas:");
+        /* The left `frac` of the columns is blown and the bottom eighth of the other columns crushed to 0.
+         * level 255: the sky is exactly 255 (zero sigma); frac 0.45: the clipped blocks outnumber the
+         * flattest quarter (the old estimate was NaN).
+         * level 252: a bright area whose grain is cut at 255 (about a third of its pixels at 254 - 255): low
+         * but nonzero sigma, the case of a partly blown sky (the old noise sigma was 20 % low, and the old
+         * grain energy, divided by the small noise level function near white, 3.6 times too high) */
+        struct { double frac; int level; } cases[] = {{0.45, 255}, {0.45, 252}};
+        for (const auto &cs : cases) {
+            const double frac = cs.frac;
+            auto cl = img;
+            const int xb = (int)(frac * W), yc = H - H / 8;
+            rng = 99u;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    uint8_t &v = cl[(size_t)y * W + x];
+                    if (x < xb) v = cs.level == 255 ? 255 : (uint8_t)std::min(255.0f, std::max(0.0f, cs.level + noise * gauss() + 0.5f));
+                    else if (y >= yc) v = 0;
+                }
+            sharp_features f;
+            CHECK(sharp_measure_u8(cl.data(), W, H, W, box, 0.0f, &f) == 0, "clip %g", frac);
+            /* the clean-region reference: the unclipped image cut to the blocks of the analysed region
+             * (box + 32 px, 16 px blocks from its corner) that hold no clipped pixel, measured whole */
+            const int rx = box[0] - 32, ry = box[1] - 32, rx1 = rx + (box[2] - box[0] + 64) / 16 * 16;
+            const int cx0 = rx + (xb - rx + 15) / 16 * 16, cy1 = ry + (yc - ry) / 16 * 16;
+            const int cw = rx1 - cx0, ch = cy1 - ry;
+            int cbox[4] = {32, 32, cw - 32, ch - 32};
+            sharp_features fc;
+            CHECK(sharp_measure_u8(&img[(size_t)ry * W + cx0], cw, ch, W, cbox, 0.0f, &fc) == 0, "clean region %g", frac);
+            printf(" [blown %.2f at %d: sn %.3f ref %.3f, clean region sn %.3f ref %.3f]", frac, cs.level, f.noise_sigma,
+                   f.noise_ref, fc.noise_sigma, fc.noise_ref);
+            CHECK(std::isfinite(f.noise_sigma) && std::fabs(f.noise_sigma - fc.noise_sigma) < 0.05f * fc.noise_sigma,
+                  "blown %g at %d: noise sigma %g, clean region %g", frac, cs.level, f.noise_sigma, fc.noise_sigma);
+            CHECK(std::isfinite(f.noise_ref) && std::fabs(f.noise_ref - fc.noise_ref) < 0.05f * fc.noise_ref,
+                  "blown %g at %d: noise ref %g, clean region %g", frac, cs.level, f.noise_ref, fc.noise_ref);
+            sharp_set_isa(SHARP_ISA_SCALAR);
+            sharp_features r0;
+            sharp_measure_u8(cl.data(), W, H, W, box, 800.0f, &r0);
+            for (int isa = SHARP_ISA_AVX2; isa <= SHARP_ISA_AVX512; isa++) {
+                if (!sharp_isa_available(isa)) continue;
+                sharp_set_isa(isa);
+                sharp_features r1;
+                sharp_measure_u8(cl.data(), W, H, W, box, 800.0f, &r1);
+                CHECK(close(r1.noise_sigma, r0.noise_sigma, 1e-3f) && close(r1.noise_ref, r0.noise_ref, 1e-3f),
+                      "blown %g, %s: noise %g ref %g vs scalar %g %g", frac, sharp_isa_name(isa), r1.noise_sigma, r1.noise_ref,
+                      r0.noise_sigma, r0.noise_ref);
+            }
+            sharp_set_isa(-1);
+        }
+        printf("\n");
+        /* every block clipped: no estimate, as before */
+        std::vector<uint8_t> white((size_t)W * H, 255);
+        for (size_t i = 0; i < white.size(); i += 97) white[i] = 200;   /* some range, still over 1/16 clipped per block */
+        sharp_features fw;
+        CHECK(sharp_measure_u8(white.data(), W, H, W, box, 800.0f, &fw) == 0, "white");
+        CHECK(std::isnan(fw.noise_sigma) && std::isnan(fw.noise_ref), "all clipped: noise %g ref %g", fw.noise_sigma, fw.noise_ref);
+    }
+
     /* --- API edge cases ---------------------------------------------------------------- */
     {
         auto img = scene(W, H, 1.0, 2.0f);
