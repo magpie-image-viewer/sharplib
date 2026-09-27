@@ -336,8 +336,8 @@ int main()
     /* --- clipped highlights and crushed shadows: a blown sky (255) or a crushed shadow (0) is perfectly
      * flat and has no grain, so its blocks would win the flattest-quarter selection and pull the noise
      * estimate to zero (NaN once they fill the quarter). They must neither be selected nor move the
-     * range threshold: the noise and grain estimates match the ones of the same scene without them,
-     * and the ISA paths agree on the clipped image --- */
+     * range threshold: the noise estimates match the ones of the clean region of the same scene
+     * measured alone, and the ISA paths agree on the clipped image --- */
     {
         const float noise = 4.0f;
         auto img = scene(W, H, 1.2, noise);

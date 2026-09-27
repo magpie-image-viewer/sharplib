@@ -20,6 +20,8 @@ frame's ISO (textured boxes without flat blocks no longer read their texture as 
 refits the default model on the capped features, and adds a texture measure (`tx`, `tx_ok`,
 `tx_s`, `p_tex`) that gives boxes without edge tiles a `p_sharp` instead of NaN ("Texture measure").
 The four new fields are appended to `sharp_features`, so the struct is larger than in version 2.
+Within version 3, clipped 16 px blocks were later left out of the noise and grain estimates (no
+layout change; "Clipped blocks in the noise estimate").
 
 ## Method (versions 2 and 3)
 
@@ -890,6 +892,59 @@ Speed (Zen 5, AVX-512 path): the seeded finder alone 28.0 ms median, 60.9 ms p95
 crop (flat regions cost 130 to 180 ms in the max-flow). In r52, Camera end to end (region decode,
 finder, both feature calls, Python glue) is 117.6 ms median per frame in one process and 204.8 ms at
 the viewer's `-j 2` (4 workers).
+
+## Clipped blocks in the noise estimate (clip-noise)
+
+**Problem.** `noise_sigma`, `noise_ref` and the grain energies are medians over the flattest quarter of
+the 16 px blocks of the analysed region (box + 32 px), by mean local range. A blown sky (grey 255) or a
+crushed shadow (0) has zero range and zero residual variance, so its blocks won that quarter: on frames
+with a large clipped area `noise_sigma` came out NaN (median block sigma 0) or far too low, the grain
+estimate read the wrong blocks, the NLF-normalised features were scaled wrongly, and with a NaN noise
+there were no outline points. In the r52 viewer cache 59 of 6649 frames had `noise_sigma` NaN. On one
+ISO 800 frame 738 of the 1137 selected blocks had 1/16 or more of their pixels clipped and 616 had
+sigma 0; on an ISO 1600 frame the estimate was 0.42 against 0.63 on a clean part of the same box.
+
+**Change.** A pixel is clipped when its grey level is >= 254 or <= 1 (`CLIP_HI` 253.5, `CLIP_LO` 1.5 in
+`internal.h`): JPEG coding and the camera's tone curve leave blown areas at 254 - 255 and crushed ones at
+0 - 1, and genuine mid-tone noise does not reach them. A block with more than 16 of its 256 pixels clipped
+(`CLIP_MAX_PX`; at that share its residual variance is at most about 6 % low) is left out of the
+selection before the range quantile is taken, so clipped blocks neither win the quarter nor move the
+threshold. The same `ok` flag gates the grain estimate (`grain.cpp`) and the texture blocks. When every
+block is clipped the estimate stays NaN. Regression test: `tests/sharp_test.cpp` "clipped areas" (a
+textured noisy scene with 45 % blown, at 255 or near-white noisy 252, plus a crushed strip must match the
+clean region's own estimate within 5 %; the old code gave 20 % low noise and 3.6x too much grain at 252).
+
+**Evaluation** (r52 viewer box-only batch path, embedded JPEG, old and new library on the same frames:
+the 854 frames of the labelled set used for the RAW study, the 59 NaN frames, 1000 random cached frames;
+1790 frames in all):
+
+- 264 frames change; every frame with no clipped pixel in the region (842) is bit-identical.
+- `noise_sigma` NaN: 59 -> 0.
+- Among the 199 frames with a finite estimate before and after that changed: new / old median 1.004,
+  5 - 95 % 0.999 - 1.555, 178 up and 21 down, 23 frames change by more than 10 % (up to x375, where the
+  old estimate was 0.002). Clipped blocks bias the estimate down, so the fix mostly raises it.
+- Library p (`fa_p` in r52): changed on 255 frames, median |dp| 0.0017, 95th percentile 0.146, max 0.47;
+  the band changed on 22 frames.
+- On the 854 labelled frames only 36 frames change (|dp| at most 0.0043).
+
+AUC against the author's ratings (latest rating per frame, positive = sharp, negative = slightly soft /
+soft / very soft, frames tagged no subject or wrong part dropped; 1208 frames, 754 sharp, 75 bursts;
+paired bootstrap over bursts, 2000 draws):
+
+| ISO | n | library p, old -> new | diff [95 % CI] | 5-feature LOBO model, old -> new | diff [95 % CI] |
+|---|---|---|---|---|---|
+| all | 1208 | 0.7950 -> 0.7970 | +0.0021 [-0.0002, +0.0063] | 0.8437 -> 0.8443 | +0.0006 [-0.0011, +0.0025] |
+| < 1600 | 149 | 0.9042 -> 0.9066 | +0.0024 [-0.0092, +0.0288] | 0.9699 -> 0.9727 | +0.0028 [-0.0004, +0.0102] |
+| 1600 - 5000 | 714 | 0.8070 -> 0.8087 | +0.0016 [-0.0003, +0.0053] | 0.8865 -> 0.8872 | +0.0006 [-0.0008, +0.0028] |
+| >= 6400 | 345 | 0.7281 -> 0.7282 | +0.0000 [-0.0003, +0.0006] | 0.6288 -> 0.6274 | -0.0014 [-0.0071, +0.0024] |
+
+The 5-feature model is a leave-one-burst-out L2 logistic (lambda 5) on library p, es, es_q75, the hf
+term and ob_med with an interaction with log2(ISO / 1600). The fix is neutral to slightly positive on
+ranking; no interval excludes zero. Its point is correctness on clipped frames (finite noise, outline
+points, the right grain), which the rated set holds few of.
+
+Speed (`tools/hiso/bench_crops.py`, 453 crops, 5 passes, one pinned core, machine not idle): AVX-512
+5.77 -> 5.91 ms per frame, AVX2 6.42 -> 6.54 ms per frame (the clipped-pixel count per block).
 
 ## High-ISO experiments not merged
 
