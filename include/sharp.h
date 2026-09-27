@@ -447,6 +447,83 @@ SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int heigh
                                        sharp_subject_features *out, sharp_subject_features_ex *ex,
                                        sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg);
 
+/* ------------------------------------------------------------------ RAW luminance features
+ * Noise-free fine-detail features of a RAW Bayer window (the AF box plus a margin), independent of the
+ * RAW decoder. The four CFA planes (R, G1 = the green on the red row, G2, B) are black-subtracted,
+ * mean-removed and zero-filled on the full-resolution grid, multiplied by a separable Hann window
+ * (numpy hanning) and Fourier transformed. The signal power per band is the real part of the
+ * cross-spectrum (G1 + G2) x conj(R + B): photon and read noise of different planes are independent, so
+ * it carries the scene signal without a noise term. Bands in cycles per sensor pixel, radial:
+ * REF 0.05 <= f < 0.10, B2 0.15 <= f < 0.25. The noise of each plane is white with variance
+ * a(ISO) * max(mean, 0) + ob_var, a(ISO) from a built-in table (interpolated linearly in ISO, clamped
+ * outside it) or the caller's.
+ *   lum_r2post   = posterior log10(S_B2 / S_REF), shrunk toward -1.5 (prior variance 0.25) by its noise
+ *                  variance (1 / max(z_B2, 0.3)^2 + 1 / max(z_REF, 0.3)^2) / ln(10)^2; r2 = NaN counts as -3
+ *   lum_z2_log10 = log10(max(z_B2, 0.3)), z = S / sqrt(noise variance of the band sum)
+ * These reproduce the definitions of r52's field/rawfeat.py (numpy reference) to float tolerance.
+ * The transforms are pocketfft's (src/third_party/pocketfft), on the half-resolution planes. */
+#define SHARP_RAWFEAT_VERSION 1
+
+/* cfa: position of the red photosite in the top-left 2 x 2 of a mosaic, (red_row << 1) | red_col:
+ * 0 RGGB, 1 GRBG, 2 GBRG, 3 BGGR. Blue must sit diagonally to red. */
+#define SHARP_CFA_RGGB 0
+#define SHARP_CFA_GRBG 1
+#define SHARP_CFA_GBRG 2
+#define SHARP_CFA_BGGR 3
+
+/* Noise table a(ISO): n >= 1 entries, iso strictly increasing, all finite. */
+typedef struct sharp_raw_noise {
+    int n;
+    const double *iso;
+    const double *a;      /* noise variance per DN of signal above black, DN^2 / DN */
+} sharp_raw_noise;
+
+typedef struct sharp_rawfeat {
+    int    version;       /* SHARP_RAWFEAT_VERSION */
+    int    width, height; /* analysed window: the input size rounded down to even */
+    double lum_r2post;
+    double lum_z2_log10;
+    double z_b2, z_ref;   /* band signal over the noise model's standard deviation */
+    double s_b2, s_ref;   /* cross-spectrum band sums */
+    double r2;            /* log10(max(s_b2, 1e-3 |s_ref|) / s_ref), NaN when s_ref <= 0 */
+    double n_b2, n_ref;   /* frequency cells of the full spectrum inside each band */
+    double mean[4];       /* plane means above black, R, G1, G2, B (DN) */
+    double noise[4];      /* model noise power per cell of each zero-filled plane, (a max(mean, 0) + ob_var) w2 / 4 */
+    double a;             /* a(ISO) used */
+    double w2;            /* sum of the squared window */
+    double fft_ms;        /* wall time of the plane transforms */
+    double total_ms;      /* wall time of the call */
+    double reserved[8];
+} sharp_rawfeat;
+
+SHARP_API int    sharp_rawfeat_version(void);
+/* The built-in noise table: writes min(cap, n) entries to iso and a (either may be NULL when cap is 0)
+ * and returns n. */
+SHARP_API int    sharp_raw_noise_table(int cap, double *iso, double *a);
+/* a(ISO) of table (NULL: the built-in one); NaN for a NaN iso or an invalid table. */
+SHARP_API double sharp_raw_noise_a(double iso, const sharp_raw_noise *table);
+/* Read-noise variance of the R, G1, G2, B planes of an optical-black strip (uint16 mosaic, width x height,
+ * row stride in elements, cfa of its top-left pixel): per plane, the column means are removed and the
+ * population variance of the rest is taken. width and height >= 2. */
+SHARP_API int    sharp_raw_ob_variance(const uint16_t *ob, int width, int height, ptrdiff_t stride, int cfa,
+                                       double var[4]);
+/* lum_r2post, lum_z2_log10 and diagnostics of one RAW window.
+ *   win, width, height, stride: uint16 Bayer mosaic (row stride in elements); an odd last row or column
+ *            is ignored.
+ *   cfa:     CFA phase of win's top-left pixel (SHARP_CFA_*).
+ *   black:   black level per plane, R, G1, G2, B (DN).
+ *   ob_var:  read-noise variance per plane, R, G1, G2, B (DN^2), e.g. from sharp_raw_ob_variance.
+ *   iso:     ISO speed (finite, > 0).
+ *   noise:   noise table, or NULL for the built-in one.
+ *   threads: 1 = the calling thread only; 0 = up to 4 threads (one per plane transform, only for windows
+ *            large enough to gain); n > 1 = up to min(n, 4).
+ * A window under 8 x 8 px (after rounding to even) returns SHARP_E_SMALL with out->width, height and
+ * version set and every feature NaN. Each calling thread keeps up to 16 MB of scratch between calls
+ * (larger windows free theirs on return). */
+SHARP_API int    sharp_raw_lum_features(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
+                                        const double black[4], const double ob_var[4], double iso,
+                                        const sharp_raw_noise *noise, int threads, sharp_rawfeat *out);
+
 #ifdef __cplusplus
 }
 #endif
