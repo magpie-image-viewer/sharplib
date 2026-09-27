@@ -186,11 +186,23 @@ struct Params {
  * high pass Y - G1, band pass G0.5 - G1, central-difference gradients of Y, G2 and G0.5 */
 enum { NOP_HP = 0, NOP_DOG, NOP_GY, NOP_G2, NOP_G05, NOP_COUNT };
 
-/* per-16-px-block statistics of a crop: mean local range, mean grey, and each operator's energy
+/* Clipped pixels: grey >= CLIP_HI (JPEG 254 - 255, blown highlights) or <= CLIP_LO (0 - 1, crushed
+ * shadows). The tone curve and the 8-bit range cut the grain there, so such pixels carry little or none
+ * of it; the 1-level allowance takes in the rounding of the luma conversion next to a clipped channel.
+ * A block with more than CLIP_MAX_PX of its 256 pixels clipped (1/16: its residual variance is then at
+ * most about 6 % low, its sigma 3 %) is left out of the flat-block selection of the noise and grain
+ * estimates, before the range threshold is taken, so a blown sky neither wins the flattest quarter
+ * (its zero variance gave noise_sigma NaN) nor moves the threshold. */
+constexpr float CLIP_HI = 253.5f, CLIP_LO = 1.5f;
+constexpr int CLIP_MAX_PX = 16;
+
+/* per-16-px-block statistics of a crop: mean local range, mean grey, whether the block may feed the
+ * noise and grain estimates (ok: at most CLIP_MAX_PX clipped pixels), and each operator's energy
  * divided by nlf2 at the block's grey (NaN where the block was not measured) */
 struct GrainBlocks {
     int nb_x = 0, nb_y = 0;
     std::vector<float> range, mean, e[NOP_COUNT];
+    std::vector<uint8_t> ok;
     float measured[NOP_COUNT], limit[NOP_COUNT];   /* grain_estimate: medians before the cap; the cap (NaN: none) */
 };
 
@@ -304,7 +316,7 @@ float occluder_tile_frac(const OccMaps &m, const uint8_t *band, const std::vecto
                          int x1, int y1, std::vector<float> &buf);
 
 /* grain.cpp: the per-frame grain energies Nop from the block statistics: median over the blocks with
- * range <= thr, capped by P.grain_cap x the camera's NR-off grain at iso (iso <= 0: unknown, no cap).
+ * ok set and range <= thr, capped by P.grain_cap x the camera's NR-off grain at iso (iso <= 0: unknown, no cap).
  * Also sets b.measured (the medians before the cap) and b.limit (the cap, NaN where none applies). */
 void grain_estimate(GrainBlocks &b, float thr, float iso, const Params &P, int W, int H, const int box[4],
                     float Nop[NOP_COUNT]);
