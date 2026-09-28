@@ -365,8 +365,8 @@ SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height
  * the subject (a detector's or the subject finder's mask). The same kernels as sharp_measure_u8 run on
  * the mask's band (the mask dilated by 8 px, so the outline counts): pixels outside the band feed no edge
  * and no outline point, and a 160 px tile of any of the 16 grids is measured only when at least half of
- * it lies in the band. The measured region is the band's bounding box plus the usual margin, its long
- * side capped at 2048 px around the mask's centroid.
+ * it lies in the band. The measured region is the band's bounding box plus the usual margin, clipped to
+ * the image (no size cap: the whole subject is measured).
  *   *_all:   es_c50 / es_n50 over all measured tiles (mean over the grids of the per-grid median, as
  *            sharp_features) and ob_q25 over all outline points of the band.
  *   *_best:  the sharpest zone: per grid the block of 2 x 2 adjacent tiles (at least half of them

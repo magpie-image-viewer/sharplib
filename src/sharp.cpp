@@ -790,8 +790,6 @@ static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float i
 
 /* ------------------------------------------------------------------ mask-aware features (Subject mode) */
 
-const int MASK_MAX_BOX = 2048 - 2 * MARGIN;   /* the region's long side stays within 2048 px */
-
 static float median_of(std::vector<float> &v)
 {
     if (v.empty()) return NAN;
@@ -822,7 +820,7 @@ static float weighted_q(std::vector<std::pair<float, float>> &sw, double q)
 static bool mask_region(const uint8_t *mask, int width, int height, int dil, int R[4], int bx[4], std::vector<uint8_t> &band)
 {
     int mx0 = width, my0 = height, mx1 = 0, my1 = 0;
-    double sx = 0.0, sy = 0.0, cnt = 0.0;
+    double cnt = 0.0;
     for (int y = 0; y < height; y++) {
         const uint8_t *row = mask + (size_t)y * width;
         int a = 0;
@@ -839,23 +837,14 @@ static bool mask_region(const uint8_t *mask, int width, int height, int dil, int
         while (b > a && !row[b]) b--;
         mx0 = std::min(mx0, a); mx1 = std::max(mx1, b + 1);
         my0 = std::min(my0, y); my1 = y + 1;
-        long rc = 0, rs = 0;
+        long rc = 0;
         for (int x = a; x <= b; x++)
-            if (row[x]) { rc++; rs += x; }
-        sx += (double)rs; sy += (double)rc * y; cnt += (double)rc;
+            if (row[x]) rc++;
+        cnt += (double)rc;
     }
     if (cnt == 0.0) return false;
-    /* the band's bounding box, capped around the mask's centroid */
-    double b0 = mx0 - dil, b1 = my0 - dil, b2 = mx1 + dil, b3 = my1 + dil;
-    const double cx = sx / cnt + 0.5, cy = sy / cnt + 0.5;
-    if (b2 - b0 > MASK_MAX_BOX) {
-        double a = std::min(std::max(cx - MASK_MAX_BOX / 2.0, b0), b2 - MASK_MAX_BOX);
-        b0 = a; b2 = a + MASK_MAX_BOX;
-    }
-    if (b3 - b1 > MASK_MAX_BOX) {
-        double a = std::min(std::max(cy - MASK_MAX_BOX / 2.0, b1), b3 - MASK_MAX_BOX);
-        b1 = a; b3 = a + MASK_MAX_BOX;
-    }
+    /* the band's bounding box: the whole mask, dilated, clipped to the image (no size cap) */
+    const double b0 = mx0 - dil, b1 = my0 - dil, b2 = mx1 + dil, b3 = my1 + dil;
     int b[4];
     b[0] = clampi((int)std::lround(b0), 0, width); b[2] = clampi((int)std::lround(b2), 0, width);
     b[1] = clampi((int)std::lround(b1), 0, height); b[3] = clampi((int)std::lround(b3), 0, height);
