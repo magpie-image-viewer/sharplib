@@ -679,6 +679,16 @@ SHARP_API int  sharp_defocus_map_u8(const uint8_t *gray, int width, int height, 
                                     const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
                                     sharp_defocus_info *info);
 
+/* Prototype: the Camera subject finder (sharp_subject_rgb) with a Defocus Map cue. dmap: blur sigma (px) per
+ * Defocus Map cell, dw x dh cells covering the image (NaN or <= 0: no measurement), or NULL (no cue, the same
+ * result as sharp_subject_rgb). prm: {w, a, pw, lo, hi, gate}: w weights a log-sigma histogram unary (like the
+ * texture term), a is its histogram prior, pw scales the pairwise weight by exp(-pw (d log sigma)^2) between
+ * measured cells, lo..hi is the sigma range of the histogram bins; gate > 0 scales w by
+ * min(1, (1 - Bhattacharyya coefficient of the seed and ring defocus histograms) / gate). */
+SHARP_API int  sharp_subject_dfx_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                     const int box[4], const float *dmap, int dw, int dh, const float prm[6],
+                                     sharp_subject *out, uint8_t *mask);
+
 #ifdef __cplusplus
 }
 #endif

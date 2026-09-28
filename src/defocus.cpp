@@ -6,7 +6,19 @@
  *    then the area integral of the scene over 2^l x 2^l input pixels, so an edge blurred by a Gaussian
  *    of sigma s (input px) looks, at level l, like an edge blurred by s / 2^l level px and sampled
  *    by pixel integration: the same model at every level.
- * 2. Per level: Gaussian-derivative gradients at sigma 1 and 2 (level px). Edge points are the
+ * 2. Estimator, method 1 (range ratio, the default). Per level: G = |sigma-1 Gaussian-derivative
+ *    gradient|^2, its noise power gn2 = p25(G) / ln(4/3) (the Rayleigh quantile of pure noise), sm = the
+ *    sigma-1 smoothed level and A = max - min of sm over a (2r+1)^2 window (r = rr_win / 2). For a blurred
+ *    step of contrast A the peak gradient is A / (sqrt(2 pi) S), so S = A / (sqrt(2 pi) sqrt(G - gn2)) at the
+ *    window's strongest gradient: each pixel takes S from the arg-max of G within r (van Herk / Gil-Werman
+ *    running max carrying the payload), valid where A > rr_amin and G - gn2 > 9 gn2. The kernel (sigma 1) and
+ *    the pixel aperture (1/12) are removed in quadrature: s = sqrt(max(S^2 - 1.0833, 0)) x 2^l. Each output
+ *    cell takes the finest level whose S lies in [rr_lo, rr_hi] (level px). This method measures texture and
+ *    smooth gradients as well as clean edges, is not fooled by the camera's sharpening (which pushes the
+ *    gradient ratio of method 0 past the sharp-step value) and costs about 35 ms per Mpx on one core.
+ *    Cells with no valid level stay NaN in `sparse` (callers treat them as "no evidence", usually blurred).
+ *    Steps 3 and 4 below belong to method 0; step 5 applies to both (method 1 splats log s with weight 1).
+ * 2b. Method 0 (edge ratio). Per level: Gaussian-derivative gradients at sigma 1 and 2 (level px). Edge points are the
  *    non-maximum-suppressed points of the sigma-2 gradient whose amplitude, after removing the noise
  *    bias, is at least snr_min times the noise sigma of that gradient. At each point the ratio
  *    R = |grad_1| / |grad_2| (the sigma-1 gradient taken as the maximum of 3 samples along the
