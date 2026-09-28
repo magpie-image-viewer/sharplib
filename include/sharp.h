@@ -660,6 +660,65 @@ SHARP_API int    sharp_crawl_at(const uint8_t *rgb, int width, int height, ptrdi
                                 const uint8_t *prior, int pw, int ph, const float box[4], float grow,
                                 float dilate, int max_side, sharp_crawl_res *out, uint8_t *mask, int mw, int mh);
 
+/* Defocus Map (prototype): a dense map of the blur sigma (Gaussian-equivalent PSF sigma, input pixels) of a
+ * grey image, for example the region around an AF box. Blur is measured at edge points by the multi-scale
+ * re-blur gradient ratio (sigma 1 / sigma 2 Gaussian-derivative gradients on a 2x area-mean pyramid,
+ * inverted through a table computed for pixel-integrated erf steps), with the noise bias removed; the
+ * sparse estimates are then filled by an edge-aware normalised convolution (recursive domain transform
+ * guided by the grey levels). See src/defocus.cpp. The result has its own version
+ * (sharp_defocus_version) and does not touch SHARP_VERSION. */
+#define SHARP_DEFOCUS_VERSION 1
+typedef struct sharp_defocus_params {
+    float noise_sigma;    /* grey-level noise sigma of the input (8-bit units); <= 0: estimated per level */
+    int   step;           /* output grid cell: step x step input pixels (1, 2, 4, 8 or 16) */
+    int   max_level;      /* coarsest pyramid level measured (blur up to s_max x 2^max_level input px) */
+    float snr_min;        /* edge points: sigma-2 gradient amplitude at least this many noise sigmas */
+    float fill_ss;        /* fill: spatial sigma (grid cells) */
+    float fill_sr;        /* fill: range sigma (grey levels) */
+    int   fill_iters;     /* fill: horizontal + vertical pass pairs (1..8) */
+    float conf_k;         /* conf = density / (density + conf_k) */
+    float s_max;          /* per level: blur accepted up to this (level px) */
+    float s_min_coarse;   /* levels >= 1: blur accepted from this (level px) */
+    int min_neigh;        /* an edge point needs this many 8-neighbour edge points (0: isolated points kept) */
+    float noise_q;        /* > 0: per level, the noise is also measured from the gradients themselves (their
+                             25th percentile, as a Rayleigh quantile), scaled by noise_q; the larger of the two
+                             estimates is used. JPEG noise after in-camera noise reduction is correlated and the
+                             pixel-difference estimate misses it. 0: off */
+    int method;           /* 0: edge ratio (gradient ratio at edge points); 1: range ratio (dense, default) */
+    int rr_win;           /* range ratio: window side (level px, odd) */
+    float rr_amin;        /* range ratio: minimum local grey range */
+    float rr_lo, rr_hi;   /* range ratio: accepted blur band per level (level px) */
+} sharp_defocus_params;
+
+typedef struct sharp_defocus_info {
+    int   gw, gh;           /* output grid size (= pyramid level log2(step): floor(width / step) etc.) */
+    int   points;           /* edge points used */
+    int   points_level[6];  /* per pyramid level */
+    float noise_sigma;      /* level-0 noise sigma used */
+    float noise_level[6];   /* per level */
+    float ms;               /* time taken */
+} sharp_defocus_info;
+
+SHARP_API int  sharp_defocus_version(void);
+SHARP_API void sharp_defocus_params_default(sharp_defocus_params *p);
+/* gray: 8-bit, rows `stride` bytes apart, at least 16 x 16 px after the grid scale; par may be NULL (defaults).
+ * sigma, conf, sparse: gw x gh floats each (row stride gw), any may be NULL. sigma: filled blur (NaN where no
+ * edge point reaches); conf: 0..1; sparse: the blur of the edge points in each cell (weighted geometric
+ * mean, NaN where none). info may be NULL. Returns SHARP_OK or SHARP_E_ARG. */
+SHARP_API int  sharp_defocus_map_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
+                                    const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
+                                    sharp_defocus_info *info);
+
+/* Prototype: the Camera subject finder (sharp_subject_rgb) with a Defocus Map cue. dmap: blur sigma (px) per
+ * Defocus Map cell, dw x dh cells covering the image (NaN or <= 0: no measurement), or NULL (no cue, the same
+ * result as sharp_subject_rgb). prm: {w, a, pw, lo, hi, gate}: w weights a log-sigma histogram unary (like the
+ * texture term), a is its histogram prior, pw scales the pairwise weight by exp(-pw (d log sigma)^2) between
+ * measured cells, lo..hi is the sigma range of the histogram bins; gate > 0 scales w by
+ * min(1, (1 - Bhattacharyya coefficient of the seed and ring defocus histograms) / gate). */
+SHARP_API int  sharp_subject_dfx_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                     const int box[4], const float *dmap, int dw, int dh, const float prm[6],
+                                     sharp_subject *out, uint8_t *mask);
+
 #ifdef __cplusplus
 }
 #endif
