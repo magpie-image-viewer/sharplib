@@ -242,6 +242,163 @@ void rf_pass(std::vector<float> &num, std::vector<float> &den, const std::vector
     }
 }
 
+
+/* 2-D running arg-max over a (2 r + 1)^2 window (van Herk / Gil-Werman: prefix and suffix maxima in
+   blocks of 2 r + 1, O(1) per sample), borders clipped. key: the values compared; pay: carried along
+   with the maximum (nullptr: none). Rows first, then columns, both over whole rows so that the inner
+   loops are contiguous. Ties prefer the suffix side. */
+void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
+{
+    const int w = key.w, h = key.h, L = 2 * r + 1;
+    const bool hp = pay != nullptr;
+    Img k1, p1;
+    k1.init(w, h);
+    if (hp) p1.init(w, h);
+    {
+        const int N = w + 2 * r;
+        std::vector<float> bk(N), bp(N), pk(N), pp(N), sk(N), sp(N);
+        for (int y = 0; y < h; y++) {
+            std::fill(bk.begin(), bk.end(), -INFINITY);
+            std::memcpy(&bk[r], key.row(y), sizeof(float) * w);
+            if (hp) { std::fill(bp.begin(), bp.end(), 0.0f); std::memcpy(&bp[r], pay->row(y), sizeof(float) * w); }
+            for (int j0 = 0; j0 < N; j0 += L) {
+                const int j1 = std::min(N, j0 + L);
+                pk[j0] = bk[j0]; pp[j0] = hp ? bp[j0] : 0.0f;
+                for (int j = j0 + 1; j < j1; j++) {
+                    const bool keep = pk[j - 1] >= bk[j];
+                    pk[j] = keep ? pk[j - 1] : bk[j];
+                    if (hp) pp[j] = keep ? pp[j - 1] : bp[j];
+                }
+                sk[j1 - 1] = bk[j1 - 1]; sp[j1 - 1] = hp ? bp[j1 - 1] : 0.0f;
+                for (int j = j1 - 2; j >= j0; j--) {
+                    const bool keep = sk[j + 1] > bk[j];
+                    sk[j] = keep ? sk[j + 1] : bk[j];
+                    if (hp) sp[j] = keep ? sp[j + 1] : bp[j];
+                }
+            }
+            float *ok = k1.row(y), *op = hp ? p1.row(y) : nullptr;
+            for (int i = 0; i < w; i++) {
+                const bool left = sk[i] >= pk[i + 2 * r];
+                ok[i] = left ? sk[i] : pk[i + 2 * r];
+                if (hp) op[i] = left ? sp[i] : pp[i + 2 * r];
+            }
+        }
+    }
+    /* columns: the same over padded row indices, vectorised across x */
+    const int N = h + 2 * r;
+    std::vector<float> PK((size_t)N * w), SK((size_t)N * w), PP, SP;
+    if (hp) { PP.resize((size_t)N * w); SP.resize((size_t)N * w); }
+    std::vector<float> ninf(w, -INFINITY), zero(w, 0.0f);
+    auto K = [&](int j) { int y = j - r; return (y >= 0 && y < h) ? k1.row(y) : ninf.data(); };
+    auto Pr = [&](int j) { int y = j - r; return (y >= 0 && y < h) ? p1.row(y) : zero.data(); };
+    for (int j0 = 0; j0 < N; j0 += L) {
+        const int j1 = std::min(N, j0 + L);
+        std::memcpy(&PK[(size_t)j0 * w], K(j0), sizeof(float) * w);
+        if (hp) std::memcpy(&PP[(size_t)j0 * w], Pr(j0), sizeof(float) * w);
+        for (int j = j0 + 1; j < j1; j++) {
+            const float *a = &PK[(size_t)(j - 1) * w], *b = K(j);
+            float *o = &PK[(size_t)j * w];
+            if (hp) {
+                const float *ap = &PP[(size_t)(j - 1) * w], *bpv = Pr(j);
+                float *op = &PP[(size_t)j * w];
+                for (int x = 0; x < w; x++) { const bool keep = a[x] >= b[x]; o[x] = keep ? a[x] : b[x]; op[x] = keep ? ap[x] : bpv[x]; }
+            } else
+                for (int x = 0; x < w; x++) o[x] = std::max(a[x], b[x]);
+        }
+        std::memcpy(&SK[(size_t)(j1 - 1) * w], K(j1 - 1), sizeof(float) * w);
+        if (hp) std::memcpy(&SP[(size_t)(j1 - 1) * w], Pr(j1 - 1), sizeof(float) * w);
+        for (int j = j1 - 2; j >= j0; j--) {
+            const float *a = &SK[(size_t)(j + 1) * w], *b = K(j);
+            float *o = &SK[(size_t)j * w];
+            if (hp) {
+                const float *ap = &SP[(size_t)(j + 1) * w], *bpv = Pr(j);
+                float *op = &SP[(size_t)j * w];
+                for (int x = 0; x < w; x++) { const bool keep = a[x] > b[x]; o[x] = keep ? a[x] : b[x]; op[x] = keep ? ap[x] : bpv[x]; }
+            } else
+                for (int x = 0; x < w; x++) o[x] = std::max(a[x], b[x]);
+        }
+    }
+    okey.init(w, h);
+    if (hp) opay->init(w, h);
+    for (int y = 0; y < h; y++) {
+        const float *s = &SK[(size_t)y * w], *pv = &PK[(size_t)(y + 2 * r) * w];
+        float *o = okey.row(y);
+        if (hp) {
+            const float *sp_ = &SP[(size_t)y * w], *ppv = &PP[(size_t)(y + 2 * r) * w];
+            float *op = opay->row(y);
+            for (int x = 0; x < w; x++) { const bool left = s[x] >= pv[x]; o[x] = left ? s[x] : pv[x]; op[x] = left ? sp_[x] : ppv[x]; }
+        } else
+            for (int x = 0; x < w; x++) o[x] = std::max(s[x], pv[x]);
+    }
+}
+
+/* running max (mx = true) or min over a (2 r + 1)^2 window, borders clipped */
+void run_ext(const Img &in, int r, bool mx, Img &out, Img &tmp)
+{
+    if (mx) { run_argmax(in, nullptr, r, out, nullptr); return; }
+    tmp.init(in.w, in.h);
+    for (size_t i = 0; i < in.p.size(); i++) tmp.p[i] = -in.p[i];
+    run_argmax(tmp, nullptr, r, out, nullptr);
+    for (float &v : out.p) v = -v;
+}
+
+/* Range ratio at one level: a blurred step of contrast A and Gaussian sigma s has a peak gradient
+   A / (sqrt(2 pi) s); with A the local grey range and the local peak gradient (noise power removed)
+   over a window a few sigma wide, s = A / (sqrt(2 pi) g). Valid where the range is real (rr_amin, and
+   the gradient 3 x its noise) and s lies in [rr_lo, rr_hi] level px, so that the window holds the
+   whole edge. Cells of the output grid not yet set take the estimate at their centre. */
+int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l, int step, int gw, int gh,
+             std::vector<float> &num, std::vector<float> &den, std::vector<uint8_t> &have, float *gnoise)
+{
+    Img gx, gy, tmp, sm, G, Amx, Amn;
+    grad(I, k1, gx, gy, tmp);
+    const int w = I.w, h = I.h;
+    G.init(w, h);
+    for (size_t i = 0; i < G.p.size(); i++) G.p[i] = gx.p[i] * gx.p[i] + gy.p[i] * gy.p[i];
+    float gn2;
+    {
+        std::vector<float> v;
+        const int st = (w * h > 1 << 18) ? 2 : 1;
+        for (int y = 0; y < h; y += st)
+            for (int x = 0; x < w; x += st) v.push_back(G.row(y)[x]);
+        std::nth_element(v.begin(), v.begin() + v.size() / 4, v.end());
+        gn2 = v[v.size() / 4] / (float)std::log(4.0 / 3.0);
+    }
+    if (gnoise) *gnoise = std::sqrt(gn2);
+    const int r = std::max(1, P.rr_win / 2);
+    conv_h(I, k1.g, k1.r, tmp);
+    conv_v(tmp, k1.g, k1.r, sm);
+    run_ext(sm, r, true, Amx, tmp);
+    run_ext(sm, r, false, Amn, tmp);
+    const float scl = (float)(1 << l), k = 1.0f / std::sqrt(2.0f * 3.14159265f);
+    /* per pixel: the range centred on it and its blur estimate (NaN where not measurable) */
+    Img S;
+    S.init(w, h);
+    for (size_t i = 0; i < S.p.size(); i++) {
+        const float A = Amx.p[i] - Amn.p[i], g2 = G.p[i] - gn2;
+        S.p[i] = (A > P.rr_amin && g2 > 9.0f * gn2) ? A * k / std::sqrt(g2) : NAN;
+    }
+    /* each pixel takes the estimate of the strongest gradient within r (arg-max carry) */
+    Img Gv, Sv;
+    run_argmax(G, &S, r, Gv, &Sv);
+    int n = 0;
+    for (int cy = 0; cy < gh; cy++)
+        for (int cx = 0; cx < gw; cx++) {
+            const size_t ci = (size_t)cy * gw + cx;
+            if (have[ci]) continue;
+            const int x = std::min(w - 1, (int)((cx + 0.5f) * step / scl)), y = std::min(h - 1, (int)((cy + 0.5f) * step / scl));
+            const float sm_ = Sv.p[(size_t)y * w + x];
+            if (!(sm_ >= P.rr_lo && sm_ <= P.rr_hi)) continue;
+            /* the sigma-1 derivative kernel and the pixel aperture add 1 + 1/12 level px^2 */
+            const float s = std::sqrt(std::max(sm_ * sm_ - 1.0833f, 0.0f));
+            num[ci] = std::log(std::max(s * scl, 0.25f));
+            den[ci] = 1.0f;
+            have[ci] = 1;
+            n++;
+        }
+    return n;
+}
+
 }  // namespace
 
 extern "C" {
@@ -262,6 +419,13 @@ SHARP_API void sharp_defocus_params_default(sharp_defocus_params *p)
     p->conf_k = 0.02f;
     p->s_max = 2.5f;
     p->s_min_coarse = 0.6f;
+    p->min_neigh = 1;
+    p->noise_q = 1.0f;
+    p->method = 1;
+    p->rr_win = 13;
+    p->rr_amin = 8.0f;
+    p->rr_lo = 0.3f;
+    p->rr_hi = 2.2f;
 }
 
 SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
@@ -277,7 +441,8 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
     if (P.step < 1 || P.step > 16 || (P.step & (P.step - 1))) return SHARP_E_ARG;
     while ((1 << ls) < P.step) ls++;
     if (!(P.snr_min > 0) || !(P.fill_ss > 0) || !(P.fill_sr > 0) || P.fill_iters < 1 || P.fill_iters > 8 ||
-        !(P.conf_k > 0) || !(P.s_max > 0) || P.max_level < 0 || !std::isfinite(P.noise_sigma))
+        !(P.conf_k > 0) || !(P.s_max > 0) || P.max_level < 0 || !std::isfinite(P.noise_sigma) ||
+        P.method < 0 || P.method > 1 || (P.method == 1 && (P.rr_win < 3 || P.rr_win > 63 || !(P.rr_hi > P.rr_lo))))
         return SHARP_E_ARG;
     const int maxl = std::min(P.max_level, 6);
     const Table &T = table();
@@ -314,16 +479,23 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
     inf.gw = gw; inf.gh = gh;
     Img gx1, gy1, gx2, gy2, tmp;
     const float tan225 = 0.41421356f;
-    for (int l = 0; l < nl; l++) {
+    if (P.method == 1) {
+        std::vector<uint8_t> have(gn, 0);
+        for (int l = 0; l < nl; l++) {
+            float gnz = 0;
+            int n = rr_level(L[l], T.k1, P, l, P.step, gw, gh, num, den, have, &gnz);
+            if (l < 6) { inf.points_level[l] = n; inf.noise_level[l] = gnz; }
+            inf.points += n;
+        }
+    }
+    for (int l = 0; l < (P.method == 0 ? nl : 0); l++) {
         const Img &I = L[l];
         float sn = noise_est(I);
         if (l == 0 && P.noise_sigma > 0) sn = P.noise_sigma;
         sn = std::max(sn, 0.25f / (float)(1 << l));   /* 8-bit quantisation floor */
         if (l < 6) inf.noise_level[l] = sn;
         if (l == 0) inf.noise_sigma = sn;
-        const float b1 = (float)(2.0 * sn * sn * T.k1.sd2 * T.k1.sg2), b2 = (float)(2.0 * sn * sn * T.k2.sd2 * T.k2.sg2);
-        /* the sigma-1 gradient is the noisier one: the thresholds use its noise magnitude sqrt(b1) */
-        const float nb1 = std::sqrt(b1);
+        float b1 = (float)(2.0 * sn * sn * T.k1.sd2 * T.k1.sg2), b2 = (float)(2.0 * sn * sn * T.k2.sd2 * T.k2.sg2);
         grad(I, T.k1, gx1, gy1, tmp);
         grad(I, T.k2, gx2, gy2, tmp);
         const int w = I.w, h = I.h, m = T.k2.r;
@@ -332,9 +504,28 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
             M2[i] = gx2.p[i] * gx2.p[i] + gy2.p[i] * gy2.p[i];
             M1[i] = gx1.p[i] * gx1.p[i] + gy1.p[i] * gy1.p[i];
         }
+        if (P.noise_q > 0) {
+            /* empirical noise power of each gradient: 25th percentile of |g|^2; for a Rayleigh |g| with
+               per-component sigma c, P25(|g|^2) = 2 c^2 ln(4/3), and the bias E|g|^2 = 2 c^2 */
+            auto q25 = [&](const std::vector<float> &M) {
+                std::vector<float> v;
+                const int st = (w * h > 1 << 18) ? 2 : 1;
+                v.reserve(M.size() / (st * st) + 1);
+                for (int y = m; y < h - m; y += st)
+                    for (int x = m; x < w - m; x += st) v.push_back(M[(size_t)y * w + x]);
+                if (v.empty()) return 0.0f;
+                std::nth_element(v.begin(), v.begin() + v.size() / 4, v.end());
+                return v[v.size() / 4] / (float)std::log(4.0 / 3.0);
+            };
+            const float q = P.noise_q * P.noise_q;
+            b1 = std::max(b1, q * q25(M1));
+            b2 = std::max(b2, q * q25(M2));
+        }
+        /* the sigma-1 gradient is the noisier one: the thresholds use its noise magnitude sqrt(b1) */
+        const float nb1 = std::sqrt(b1);
         const float thr2 = b2 + P.snr_min * P.snr_min * b1;
-        const float scl = (float)(1 << l);
-        int npts = 0;
+        /* edge candidates: NMS maxima of the sigma-2 gradient above the threshold */
+        std::vector<uint8_t> E((size_t)w * h, 0);
         for (int y = m; y < h - m; y++) {
             const float *p = &M2[(size_t)y * w], *pu = p - w, *pd = p + w;
             const float *cx = gx2.row(y), *cy = gy2.row(y);
@@ -342,15 +533,34 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
                 const float v = p[x];
                 if (v < thr2) continue;
                 float ax = std::fabs(cx[x]), ay = std::fabs(cy[x]);
-                int ox, oy;
                 float n1, n2;
-                if (tan225 * ax >= ay) { ox = 1; oy = 0; n1 = p[x - 1]; n2 = p[x + 1]; }
-                else if (tan225 * ay >= ax) { ox = 0; oy = 1; n1 = pu[x]; n2 = pd[x]; }
-                else if (cx[x] * cy[x] > 0.0f) { ox = 1; oy = 1; n1 = pu[x - 1]; n2 = pd[x + 1]; }
-                else { ox = -1; oy = 1; n1 = pu[x + 1]; n2 = pd[x - 1]; }
-                if (!(v >= n1 && v > n2)) continue;
-                /* sigma-1 gradient: max of 3 samples along the normal */
+                if (tan225 * ax >= ay) { n1 = p[x - 1]; n2 = p[x + 1]; }
+                else if (tan225 * ay >= ax) { n1 = pu[x]; n2 = pd[x]; }
+                else if (cx[x] * cy[x] > 0.0f) { n1 = pu[x - 1]; n2 = pd[x + 1]; }
+                else { n1 = pu[x + 1]; n2 = pd[x - 1]; }
+                if (v >= n1 && v > n2) E[(size_t)y * w + x] = 1;
+            }
+        }
+        const float scl = (float)(1 << l);
+        int npts = 0;
+        for (int y = m; y < h - m; y++) {
+            const float *p = &M2[(size_t)y * w];
+            const float *cx = gx2.row(y), *cy = gy2.row(y);
+            for (int x = m; x < w - m; x++) {
                 size_t i = (size_t)y * w + x;
+                if (!E[i]) continue;
+                if (P.min_neigh > 0) {
+                    int nn = E[i - w - 1] + E[i - w] + E[i - w + 1] + E[i - 1] + E[i + 1] + E[i + w - 1] + E[i + w] + E[i + w + 1];
+                    if (nn < P.min_neigh) continue;
+                }
+                const float v = p[x];
+                float ax = std::fabs(cx[x]), ay = std::fabs(cy[x]);
+                int ox, oy;
+                if (tan225 * ax >= ay) { ox = 1; oy = 0; }
+                else if (tan225 * ay >= ax) { ox = 0; oy = 1; }
+                else if (cx[x] * cy[x] > 0.0f) { ox = 1; oy = 1; }
+                else { ox = -1; oy = 1; }
+                /* sigma-1 gradient: max of 3 samples along the normal */
                 float g1 = std::max(M1[i], std::max(M1[i - ox - (ptrdiff_t)oy * w], M1[i + ox + (ptrdiff_t)oy * w]));
                 float g1c = std::sqrt(std::max(g1 - b1, 0.0f)), g2c = std::sqrt(std::max(v - b2, 0.0f));
                 if (!(g2c > 0)) continue;

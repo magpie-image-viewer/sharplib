@@ -649,6 +649,15 @@ typedef struct sharp_defocus_params {
     float conf_k;         /* conf = density / (density + conf_k) */
     float s_max;          /* per level: blur accepted up to this (level px) */
     float s_min_coarse;   /* levels >= 1: blur accepted from this (level px) */
+    int min_neigh;        /* an edge point needs this many 8-neighbour edge points (0: isolated points kept) */
+    float noise_q;        /* > 0: per level, the noise is also measured from the gradients themselves (their
+                             25th percentile, as a Rayleigh quantile), scaled by noise_q; the larger of the two
+                             estimates is used. JPEG noise after in-camera noise reduction is correlated and the
+                             pixel-difference estimate misses it. 0: off */
+    int method;           /* 0: edge ratio (gradient ratio at edge points); 1: range ratio (dense, default) */
+    int rr_win;           /* range ratio: window side (level px, odd) */
+    float rr_amin;        /* range ratio: minimum local grey range */
+    float rr_lo, rr_hi;   /* range ratio: accepted blur band per level (level px) */
 } sharp_defocus_params;
 
 typedef struct sharp_defocus_info {
