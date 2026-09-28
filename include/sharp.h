@@ -630,6 +630,46 @@ SHARP_API int    sharp_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t s
                                    float cx, float cy, float rx, float ry,
                                    const float *scales, int nscales, int k, float *peaks);
 
+/* Defocus Map (prototype): a dense map of the blur sigma (Gaussian-equivalent PSF sigma, input pixels) of a
+ * grey image, for example the region around an AF box. Blur is measured at edge points by the multi-scale
+ * re-blur gradient ratio (sigma 1 / sigma 2 Gaussian-derivative gradients on a 2x area-mean pyramid,
+ * inverted through a table computed for pixel-integrated erf steps), with the noise bias removed; the
+ * sparse estimates are then filled by an edge-aware normalised convolution (recursive domain transform
+ * guided by the grey levels). See src/defocus.cpp. The result has its own version
+ * (sharp_defocus_version) and does not touch SHARP_VERSION. */
+#define SHARP_DEFOCUS_VERSION 1
+typedef struct sharp_defocus_params {
+    float noise_sigma;    /* grey-level noise sigma of the input (8-bit units); <= 0: estimated per level */
+    int   step;           /* output grid cell: step x step input pixels (1, 2, 4, 8 or 16) */
+    int   max_level;      /* coarsest pyramid level measured (blur up to s_max x 2^max_level input px) */
+    float snr_min;        /* edge points: sigma-2 gradient amplitude at least this many noise sigmas */
+    float fill_ss;        /* fill: spatial sigma (grid cells) */
+    float fill_sr;        /* fill: range sigma (grey levels) */
+    int   fill_iters;     /* fill: horizontal + vertical pass pairs (1..8) */
+    float conf_k;         /* conf = density / (density + conf_k) */
+    float s_max;          /* per level: blur accepted up to this (level px) */
+    float s_min_coarse;   /* levels >= 1: blur accepted from this (level px) */
+} sharp_defocus_params;
+
+typedef struct sharp_defocus_info {
+    int   gw, gh;           /* output grid size (= pyramid level log2(step): floor(width / step) etc.) */
+    int   points;           /* edge points used */
+    int   points_level[6];  /* per pyramid level */
+    float noise_sigma;      /* level-0 noise sigma used */
+    float noise_level[6];   /* per level */
+    float ms;               /* time taken */
+} sharp_defocus_info;
+
+SHARP_API int  sharp_defocus_version(void);
+SHARP_API void sharp_defocus_params_default(sharp_defocus_params *p);
+/* gray: 8-bit, rows `stride` bytes apart, at least 16 x 16 px after the grid scale; par may be NULL (defaults).
+ * sigma, conf, sparse: gw x gh floats each (row stride gw), any may be NULL. sigma: filled blur (NaN where no
+ * edge point reaches); conf: 0..1; sparse: the blur of the edge points in each cell (weighted geometric
+ * mean, NaN where none). info may be NULL. Returns SHARP_OK or SHARP_E_ARG. */
+SHARP_API int  sharp_defocus_map_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
+                                    const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
+                                    sharp_defocus_info *info);
+
 #ifdef __cplusplus
 }
 #endif
