@@ -77,8 +77,8 @@ int label(const std::vector<uint8_t> &m, int w, int h, std::vector<int> &lab)
 }
 
 int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *prior, int pw, int ph,
-             const float box[4], float grow, float dil, int max_side, sharp_crawl_res *out, uint8_t *mask, int mw,
-             int mh)
+             const float box[4], float grow, float dil, int max_side, const sharp_defocus_cue *cue,
+             sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
 {
     auto t0 = std::chrono::steady_clock::now();
     std::memset(out, 0, sizeof(*out));
@@ -138,7 +138,20 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
             }
     std::vector<uint8_t> fm((size_t)gw * gh, 0);
     sharp_subject so;
-    int rc = sharp_subject_rgb_seeded(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &so, fm.data());
+    int rc;
+    if (cue && cue->map) {
+        /* the cue's rectangle from frame px to region px (the whole frame when its rect is all 0) */
+        sharp_defocus_cue c = *cue;
+        const float *r = cue->rect;
+        const bool whole = r[0] == 0 && r[1] == 0 && r[2] == 0 && r[3] == 0;
+        const float fr[4] = {whole ? 0.f : r[0], whole ? 0.f : r[1], whole ? (float)w : r[2], whole ? (float)h : r[3]};
+        c.rect[0] = (fr[0] - rx0) / k; c.rect[1] = (fr[1] - ry0) / k;
+        c.rect[2] = (fr[2] - rx0) / k; c.rect[3] = (fr[3] - ry0) / k;
+        if (c.rect[0] == 0 && c.rect[1] == 0 && c.rect[2] == 0 && c.rect[3] == 0) c.rect[2] = c.rect[3] = -1;
+        rc = sharp::subject_dfx(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &c, &so, fm.data(), nullptr);
+    } else {
+        rc = sharp_subject_rgb_seeded(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &so, fm.data());
+    }
     if (rc != SHARP_OK) return rc;
     out->conf = so.conf;
     if (so.conf > 0) {
@@ -203,6 +216,18 @@ extern "C" SHARP_API int sharp_crawl_at(const uint8_t *rgb, int width, int heigh
 {
     if (!sharp::image_ok(rgb, width, height, stride, 3) || stride <= 0 || !box || !out) return SHARP_E_ARG;
     return sharp::api_guard([&] {
-        return crawl_at(rgb, width, height, stride, prior, pw, ph, box, grow, dilate, max_side, out, mask, mw, mh);
+        return crawl_at(rgb, width, height, stride, prior, pw, ph, box, grow, dilate, max_side, nullptr, out, mask, mw,
+                        mh);
+    });
+}
+
+extern "C" SHARP_API int sharp_crawl_at_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                            const uint8_t *prior, int pw, int ph, const float box[4], float grow,
+                                            float dilate, int max_side, const sharp_defocus_cue *cue,
+                                            sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
+{
+    if (!sharp::image_ok(rgb, width, height, stride, 3) || stride <= 0 || !box || !out) return SHARP_E_ARG;
+    return sharp::api_guard([&] {
+        return crawl_at(rgb, width, height, stride, prior, pw, ph, box, grow, dilate, max_side, cue, out, mask, mw, mh);
     });
 }

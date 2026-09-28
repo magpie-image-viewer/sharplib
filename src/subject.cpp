@@ -27,7 +27,13 @@
  *    the region outside the mask (uniq > stuff_uniq x mask area): foliage, bark, grass, a fence.
  * 7. Back to the region grid: labels are copied, and the band of low-res cells around the boundary is
  *    cut again at the region grid (final GMMs as unaries, 8-way contrast pairwise terms, the fixed
- *    pixels outside the band as terminal costs), so the outline follows the region's own edges. */
+ *    pixels outside the band as terminal costs), so the outline follows the region's own edges.
+ *
+ * Defocus Cue (proposed; sharp_subject_dfx_rgb): a Defocus Map (blur sigma per map cell, sharp_defocus_map_u8)
+ * adds a histogram unary on the mean log sigma of each low-res cell, fitted like the texture term (the last
+ * bin holds the unmeasured cells), and lowers the pairwise weight across defocus steps (x exp(-pw (d log
+ * sigma)^2)). Unmeasured cells whose Lab L varies little around them (flat sky, plain walls) carry no defocus
+ * evidence: they stay out of both histograms and get no defocus unary. */
 #include "internal.h"
 #include "maxflow.h"
 #include <algorithm>
@@ -71,6 +77,9 @@ struct Prm {
     float nov_g = 0.5f;        /* foreground cost below the background cost per nat of novelty above nov_t */
     float tex_w = 0.0f;        /* weight of the texture term (log |Laplacian| histograms of the two sides; 0 = off) */
     float tex_a = 1.0f;
+    float dfx_w = 0.0f;        /* weight of the defocus term (log sigma histograms of the two sides; 0 = off) */
+    float dfx_a = 1.0f;
+    float dfx_pw = 0.0f;       /* pairwise weight x exp(-dfx_pw (d log sigma)^2) between measured cells (0 = off) */
     float app = 0.15f;         /* appendage cut: opening radius, share of sqrt(mask area) (0 = off) */
     float app_min = 1.0f;      /* smallest opening radius (low-res px) */
     float app_big = 0.25f;     /* unseeded thick parts stay when at least this share of the seeded parts' area ... */
@@ -357,6 +366,15 @@ static void init_gmm(GMM &g, const float *lab, const float *wt, int n, int k, do
     }
 }
 
+/* Defocus Cue input of one call: map cell (x, y) has its centre at image px (ox + (x + 0.5) sxn / sxd,
+ * oy + (y + 0.5) syn / syd); cells whose centre falls outside the image are ignored */
+struct DfxIn {
+    const float *map = nullptr;
+    int dw = 0, dh = 0;
+    double ox = 0, oy = 0, sxn = 1, sxd = 1, syn = 1, syd = 1;
+    float w = 0, a = 1, pw = 0, lo = 0.7f, hi = 25.0f, flat = 0;
+};
+
 /* shared state of one call on the low-res grid */
 struct Ctx {
     const Prm *P = nullptr;
@@ -372,6 +390,9 @@ struct Ctx {
     std::vector<float> pw;         /* 4 n pairwise weights (right, down, down-right, down-left) */
     std::vector<float> prior;      /* foreground cost from the distance to the box */
     std::vector<uint8_t> tb;       /* texture bin of each pixel (log mean |Laplacian| of the region's luma) */
+    std::vector<uint8_t> db;       /* defocus bin of each cell (TBINS - 1: no measurement) */
+    std::vector<float> dl;         /* mean log sigma of each cell (NAN: no measurement) */
+    std::vector<uint8_t> dflat;    /* unmeasured and flat (no contrast to blur): no defocus evidence */
     GMM bg0;
 };
 
@@ -510,6 +531,18 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
         for (int i = 0; i < n; i++) sw2[i] = hard[i] ? 1.0f : seedw[i];
         tex_model(C.tb, sw2.data(), n, P.tex_a, ltf);
     }
+    float ldf[TBINS], ldb[TBINS];
+    const bool dfx = P.dfx_w > 0 && !C.db.empty();
+    auto noev = [&](int i) { return !C.dflat.empty() && C.dflat[i]; };
+    if (dfx) {
+        std::vector<float> w1(wt), sw2(n);
+        for (int i = 0; i < n; i++) {
+            if (noev(i)) w1[i] = 0.0f;
+            sw2[i] = noev(i) ? 0.0f : (hard[i] ? 1.0f : seedw[i]);
+        }
+        tex_model(C.db, w1.data(), n, P.dfx_a, ldb);
+        tex_model(C.db, sw2.data(), n, P.dfx_a, ldf);
+    }
     if (P.ring_excl > 0) {
         int nk = 0;
         for (int i = 0; i < n; i++) nk += wt[i] > 0.5f;
@@ -587,6 +620,10 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                 dfg -= P.tex_w * ltf[C.tb[i]];
                 dbg -= P.tex_w * ltb[C.tb[i]];
             }
+            if (dfx && !noev(i)) {
+                dfg -= P.dfx_w * ldf[C.db[i]];
+                dbg -= P.dfx_w * ldb[C.db[i]];
+            }
             if (!nov.empty() && nov[i] > 0) dfg = std::min(dfg, dbg - P.nov_g * nov[i] + C.prior[i]);
             float m = std::min(dfg, dbg);
             set_t(i, (MaxFlow::cap_t)std::lround(std::min(1e5f, dbg - m) * SCALE),
@@ -621,6 +658,16 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
             for (int i = 0; i < n; i++) { a1[i] = lab1[i]; a0[i] = 1.0f - lab1[i]; }
             tex_model(C.tb, a1.data(), n, P.tex_a, ltf);
             tex_model(C.tb, a0.data(), n, P.tex_a, ltb);
+        }
+        if (dfx) {
+            std::vector<float> a1(n), a0(n);
+            for (int i = 0; i < n; i++) {
+                const float q = noev(i) ? 0.0f : 1.0f;
+                a1[i] = q * lab1[i];
+                a0[i] = q * (1.0f - lab1[i]);
+            }
+            tex_model(C.db, a1.data(), n, P.dfx_a, ldf);
+            tex_model(C.db, a0.data(), n, P.dfx_a, ldb);
         }
     }
 
@@ -979,7 +1026,7 @@ static const int64_t SUBJ_MAX_PIXELS = (int64_t)1 << 28;
 enum { RING_MIN = 16 };
 static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
                        const uint8_t *seed, const uint8_t *cam, sharp_subject *out, uint8_t *mask, float *feat,
-                       int *how)
+                       int *how, const DfxIn *dfx = nullptr)
 {
     if (how) *how = 0;
     if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width)
@@ -993,6 +1040,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
 #ifdef SHARP_SUBJ_TUNE
     tune(P);
 #endif
+    if (dfx && dfx->map) { P.dfx_w = dfx->w; P.dfx_a = dfx->a; P.dfx_pw = dfx->pw; }
     int bx0 = sharp::clampi(std::min(box[0], box[2]), 0, width), bx1 = sharp::clampi(std::max(box[0], box[2]), 0, width);
     int by0 = sharp::clampi(std::min(box[1], box[3]), 0, height), by1 = sharp::clampi(std::max(box[1], box[3]), 0, height);
     auto finish = [&](int rc) {
@@ -1082,6 +1130,64 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         for (int i = 0; i < n; i++)
             C.tb[i] = (uint8_t)sharp::clampi((int)((t2[i] - lo) / (hi - lo) * TBINS), 0, TBINS - 1);
         DUMP("tex", t2.data(), w, h, 255.0f / (hi - lo), -lo * 255.0f / (hi - lo));
+    }
+    /* defocus: mean log sigma of the Defocus Map cells inside each low-res cell */
+    if (dfx && dfx->map && (P.dfx_w > 0 || P.dfx_pw > 0)) {
+        const int dw = dfx->dw, dh = dfx->dh;
+        std::vector<double> acc(n, 0.0);
+        std::vector<int> cnt(n, 0);
+        for (int y = 0; y < dh; y++) {
+            const int py = (int)std::floor(dfx->oy + ((double)y + 0.5) * dfx->syn / dfx->syd);
+            if (py < 0 || py >= height) continue;
+            for (int x = 0; x < dw; x++) {
+                const float v = dfx->map[(size_t)y * dw + x];
+                if (!(v > 0) || !std::isfinite(v)) continue;
+                const int px = (int)std::floor(dfx->ox + ((double)x + 0.5) * dfx->sxn / dfx->sxd);
+                if (px < 0 || px >= width) continue;
+                const int i = std::min(h - 1, py / f) * w + std::min(w - 1, px / f);
+                acc[i] += std::log(v);
+                cnt[i]++;
+            }
+        }
+        C.dl.assign(n, NAN);
+        C.db.assign(n, (uint8_t)(TBINS - 1));
+        const float lo = std::log(dfx->lo), hi = std::log(dfx->hi);
+        for (int i = 0; i < n; i++)
+            if (cnt[i]) {
+                C.dl[i] = (float)(acc[i] / cnt[i]);
+                C.db[i] = (uint8_t)sharp::clampi((int)((C.dl[i] - lo) / (hi - lo) * (TBINS - 1)), 0, TBINS - 2);
+            }
+        if (dfx->flat > 0) {
+            /* local contrast of an unmeasured cell: standard deviation of L over the 5 x 5 cells around it */
+            C.dflat.assign(n, 0);
+            const int r = 2;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) {
+                    const int i = y * w + x;
+                    if (C.db[i] != TBINS - 1) continue;
+                    double s1 = 0, s2 = 0;
+                    int c = 0;
+                    for (int yy = std::max(0, y - r); yy <= std::min(h - 1, y + r); yy++)
+                        for (int xx = std::max(0, x - r); xx <= std::min(w - 1, x + r); xx++) {
+                            const double L = C.lab[3 * ((size_t)yy * w + xx)];
+                            s1 += L;
+                            s2 += L * L;
+                            c++;
+                        }
+                    const double m = s1 / c, v = std::max(0.0, s2 / c - m * m);
+                    C.dflat[i] = std::sqrt(v) < dfx->flat;
+                }
+        }
+        /* cells whose centre lies outside the map's rectangle carry no defocus evidence either */
+        const double mx0 = dfx->ox, my0 = dfx->oy, mx1 = dfx->ox + dw * dfx->sxn / dfx->sxd,
+                     my1 = dfx->oy + dh * dfx->syn / dfx->syd;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const double cx = (x + 0.5) * f, cy = (y + 0.5) * f;
+                if (cx >= mx0 && cx < mx1 && cy >= my0 && cy < my1) continue;
+                if (C.dflat.empty()) C.dflat.assign(n, 0);
+                C.dflat[(size_t)y * w + x] = 1;
+            }
     }
     /* box on the low-res grid */
     const float fb0 = (float)bx0 / f, fb1 = (float)bx1 / f, fc0 = (float)by0 / f, fc1 = (float)by1 / f;
@@ -1242,6 +1348,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                     size_t k = 4 * ((size_t)y * w + x) + d;
                     if (xx < 0 || xx >= w || yy >= h) { C.pw[k] = 0.0f; continue; }
                     C.pw[k] = P.gamma * (float)std::exp(-beta * C.pw[k]) * (d >= 2 ? 0.70710678f : 1.0f);
+                    if (P.dfx_pw > 0 && !C.dl.empty()) {
+                        const float a = C.dl[(size_t)y * w + x], b = C.dl[(size_t)yy * w + xx];
+                        if (std::isfinite(a) && std::isfinite(b)) C.pw[k] *= std::exp(-P.dfx_pw * (a - b) * (a - b));
+                    }
                 }
     }
     C.prior.resize(n);
@@ -1645,6 +1755,76 @@ extern "C" SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width,
     if (how) *how = 0;
     if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
     return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, seed, cam, out, mask, nullptr, how); });
+}
+
+extern "C" SHARP_API void sharp_defocus_cue_default(sharp_defocus_cue *c)
+{
+    if (!c) return;
+    std::memset(c, 0, sizeof(*c));
+    c->w = 5.0f; c->a = 1.0f; c->pw = 0.3f; c->lo = 0.7f; c->hi = 25.0f; c->flat = 0.5f; c->margin = 0.4f;
+    c->found = 0.7f;
+}
+
+/* the finder with the Defocus Cue, then (a weak cue result: conf below 1 - margin or below found) the colour-only
+ * finder: its result replaces the cue's when its conf exceeds the cue's by more than margin; when it finds no
+ * subject and the cue's conf is below found, no subject is reported (the cue alone does not create a find) */
+int sharp::subject_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
+                          const uint8_t *seed, const sharp_defocus_cue *cue, sharp_subject *out, uint8_t *mask,
+                          int *how)
+{
+    if (how) *how = 0;
+    if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
+    if (!cue || !cue->map) return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr);
+    const float *r = cue->rect;
+    const bool whole = r[0] == 0 && r[1] == 0 && r[2] == 0 && r[3] == 0;
+    if (cue->dw <= 0 || cue->dh <= 0 || !(cue->lo > 0) || !(cue->hi > cue->lo) || !std::isfinite(cue->hi) ||
+        !(cue->w >= 0) || !(cue->a > 0) || !(cue->pw >= 0) || !(cue->flat >= 0) || !(cue->margin >= 0) ||
+        !(cue->found >= 0) || !(cue->found <= 1) ||
+        !std::isfinite(cue->w) || !std::isfinite(cue->pw) || !std::isfinite(cue->margin) ||
+        (!whole && !(std::isfinite(r[0]) && std::isfinite(r[1]) && r[2] > r[0] && r[3] > r[1] &&
+                     std::isfinite(r[2]) && std::isfinite(r[3]))))
+        return SHARP_E_ARG;
+    DfxIn d;
+    d.map = cue->map; d.dw = cue->dw; d.dh = cue->dh;
+    if (whole) { d.sxn = width; d.syn = height; }
+    else { d.ox = r[0]; d.oy = r[1]; d.sxn = (double)r[2] - r[0]; d.syn = (double)r[3] - r[1]; }
+    d.sxd = cue->dw; d.syd = cue->dh;
+    d.w = cue->w; d.a = cue->a; d.pw = cue->pw; d.lo = cue->lo; d.hi = cue->hi; d.flat = cue->flat;
+    int rc = subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr, &d);
+    if (rc != SHARP_OK) return rc;
+    if (how) *how = 1;
+    const bool weak = cue->margin > 0 && out->conf < 1.0f - cue->margin;
+    const bool unsure = out->conf > 0 && out->conf < cue->found;
+    if (!weak && !unsure) return SHARP_OK;
+    sharp_subject o2;
+    std::vector<uint8_t> m2(mask ? (size_t)width * height : 0);
+    rc = subject_run(rgb, width, height, stride, box, seed, nullptr, &o2, mask ? m2.data() : nullptr, nullptr, nullptr);
+    if (rc != SHARP_OK) return rc;
+    if (unsure && !(o2.conf > 0)) {
+        /* colour finds no subject and the cue is not sure: no subject */
+        const float ms = out->ms + o2.ms;
+        *out = o2;
+        out->ms = ms;
+        if (mask) std::memcpy(mask, m2.data(), m2.size());
+        if (how) *how = 0;
+    } else if (weak && o2.conf > out->conf + cue->margin) {
+        const float ms = out->ms + o2.ms;
+        *out = o2;
+        out->ms = ms;
+        if (mask) std::memcpy(mask, m2.data(), m2.size());
+        if (how) *how = 0;
+    } else {
+        out->ms += o2.ms;
+    }
+    return SHARP_OK;
+}
+
+extern "C" SHARP_API int sharp_subject_dfx_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                               const int box[4], const uint8_t *seed, const sharp_defocus_cue *cue,
+                                               sharp_subject *out, uint8_t *mask, int *how)
+{
+    if (how) *how = 0;
+    return sharp::api_guard([&] { return sharp::subject_dfx(rgb, width, height, stride, box, seed, cue, out, mask, how); });
 }
 
 #ifdef SHARP_SUBJ_TUNE
