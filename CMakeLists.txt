@@ -32,7 +32,7 @@ endif()
 # kernels_<isa>_dbg.cpp: the debug kernel (sharp_measure_debug_*), kernels_<isa>_mask.cpp and _mask_dbg.cpp: the
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
 set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
-    src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp src/subject_defocus.cpp
+    src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp
     src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
     src/track.cpp src/crawl.cpp src/defocus.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
@@ -169,6 +169,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(crawl_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME crawl_test COMMAND crawl_test)
+  # the Defocus Cue: bit-identity without a cue, a sharp subject on a blurred same-colour background, hostile arguments
+  add_executable(defocus_cue_test tests/defocus_cue_test.cpp)
+  target_link_libraries(defocus_cue_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(defocus_cue_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME defocus_cue_test COMMAND defocus_cue_test)
   # RAW luminance features against a direct full-resolution DFT, on every ISA path
   add_executable(rawfeat_test tests/rawfeat_test.cpp)
   target_link_libraries(rawfeat_test PRIVATE sharp)

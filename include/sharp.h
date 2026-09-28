@@ -666,8 +666,10 @@ SHARP_API int    sharp_crawl_at(const uint8_t *rgb, int width, int height, ptrdi
  * inverted through a table computed for pixel-integrated erf steps), with the noise bias removed; the
  * sparse estimates are then filled by an edge-aware normalised convolution (recursive domain transform
  * guided by the grey levels). See src/defocus.cpp. The result has its own version
- * (sharp_defocus_version) and does not touch SHARP_VERSION. */
-#define SHARP_DEFOCUS_VERSION 1
+ * (sharp_defocus_version) and does not touch SHARP_VERSION. Version 2: rr_gsnr added to
+ * sharp_defocus_params (its default keeps the version-1 maps), and the Defocus Cue (sharp_defocus_cue,
+ * sharp_subject_dfx_rgb, sharp_crawl_at_dfx) replaces the prototype sharp_subject_dfx_rgb. */
+#define SHARP_DEFOCUS_VERSION 2
 typedef struct sharp_defocus_params {
     float noise_sigma;    /* grey-level noise sigma of the input (8-bit units); <= 0: estimated per level */
     int   step;           /* output grid cell: step x step input pixels (1, 2, 4, 8 or 16) */
@@ -688,6 +690,8 @@ typedef struct sharp_defocus_params {
     int rr_win;           /* range ratio: window side (level px, odd) */
     float rr_amin;        /* range ratio: minimum local grey range */
     float rr_lo, rr_hi;   /* range ratio: accepted blur band per level (level px) */
+    float rr_gsnr;        /* range ratio: texture confidence, the peak gradient must exceed its noise by this
+                             factor (amplitude; default 3); weak shading on plain surfaces stays unmeasured */
 } sharp_defocus_params;
 
 typedef struct sharp_defocus_info {
@@ -709,15 +713,46 @@ SHARP_API int  sharp_defocus_map_u8(const uint8_t *gray, int width, int height, 
                                     const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
                                     sharp_defocus_info *info);
 
-/* Prototype: the Camera subject finder (sharp_subject_rgb) with a Defocus Map cue. dmap: blur sigma (px) per
- * Defocus Map cell, dw x dh cells covering the image (NaN or <= 0: no measurement), or NULL (no cue, the same
- * result as sharp_subject_rgb). prm: {w, a, pw, lo, hi, gate}: w weights a log-sigma histogram unary (like the
- * texture term), a is its histogram prior, pw scales the pairwise weight by exp(-pw (d log sigma)^2) between
- * measured cells, lo..hi is the sigma range of the histogram bins; gate > 0 scales w by
- * min(1, (1 - Bhattacharyya coefficient of the seed and ring defocus histograms) / gate). */
+/* Defocus Cue (proposed): the subject finder with a Defocus Map as an extra cue. The subject and the
+ * background often differ more in blur than in colour (a bird in front of a blurred background of the same
+ * colours), so the finder adds a unary term on a log-sigma histogram of each side (fitted like its texture
+ * term; unmeasured cells have their own bin) and lowers its pairwise weight across defocus steps.
+ *   map, dw, dh: blur sigma per map cell, row-major dw x dh floats; NaN or <= 0: unmeasured. The unit is the
+ *                one of lo and hi (r52 passes full-resolution px);
+ *   rect:        image px the map covers (x0, y0, x1, y1); all 0: the whole image. Finder cells outside it
+ *                carry no defocus evidence;
+ *   w:           weight of the unary term; a: its histogram prior; pw: pairwise weight x exp(-pw (d log
+ *                sigma)^2) between measured cells; lo..hi: sigma range of the histogram bins;
+ *   flat:        unmeasured cells whose Lab L standard deviation over the 5 x 5 finder cells around them is
+ *                below this carry no evidence (flat sky; 0 = off);
+ *   margin:      > 0: when the cue's conf is below 1 - margin the colour-only finder runs too, and its result
+ *                replaces the cue's when its conf is higher by more than margin (a sky or a ground band in the
+ *                subject's plane, where blur cannot separate). 0 = off.
+ *   found:       0..1: when the cue's conf is below this the colour-only finder runs too, and when it finds no
+ *                subject none is reported (the cue alone does not create a find in an empty box). 0 = off.
+ * sharp_defocus_cue_default sets map NULL, rect 0 and the measured defaults (w 5, a 1, pw 0.3, lo 0.7, hi 25,
+ * flat 0.5, margin 0.4, found 0.7). */
+typedef struct sharp_defocus_cue {
+    const float *map;
+    int dw, dh;
+    float rect[4];
+    float w, a, pw, lo, hi, flat, margin, found;
+} sharp_defocus_cue;
+
+SHARP_API void sharp_defocus_cue_default(sharp_defocus_cue *c);
+/* sharp_subject_rgb (seed NULL) or sharp_subject_rgb_seeded (seed given) with the cue; cue NULL or cue->map
+ * NULL gives exactly those. *how (may be NULL) = 1 when the returned result is the cue's, 0 when it is the
+ * colour-only finder's. */
 SHARP_API int  sharp_subject_dfx_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                     const int box[4], const float *dmap, int dw, int dh, const float prm[6],
-                                     sharp_subject *out, uint8_t *mask);
+                                     const int box[4], const uint8_t *seed, const sharp_defocus_cue *cue,
+                                     sharp_subject *out, uint8_t *mask, int *how);
+/* sharp_crawl_at with the cue: cue->rect is in frame px (the map may cover any part of the frame, for example
+ * a finer decode of the region around the subject); the region's cells outside it carry no evidence.
+ * cue NULL gives exactly sharp_crawl_at. */
+SHARP_API int  sharp_crawl_at_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
+                                  const uint8_t *prior, int pw, int ph, const float box[4], float grow,
+                                  float dilate, int max_side, const sharp_defocus_cue *cue, sharp_crawl_res *out,
+                                  uint8_t *mask, int mw, int mh);
 
 #ifdef __cplusplus
 }

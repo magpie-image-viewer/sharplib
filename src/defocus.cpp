@@ -11,7 +11,7 @@
  *    sigma-1 smoothed level and A = max - min of sm over a (2r+1)^2 window (r = rr_win / 2). For a blurred
  *    step of contrast A the peak gradient is A / (sqrt(2 pi) S), so S = A / (sqrt(2 pi) sqrt(G - gn2)) at the
  *    window's strongest gradient: each pixel takes S from the arg-max of G within r (van Herk / Gil-Werman
- *    running max carrying the payload), valid where A > rr_amin and G - gn2 > 9 gn2. The kernel (sigma 1) and
+ *    running max carrying the payload), valid where A > rr_amin and G - gn2 > rr_gsnr^2 gn2 (default 9 gn2). The kernel (sigma 1) and
  *    the pixel aperture (1/12) are removed in quadrature: s = sqrt(max(S^2 - 1.0833, 0)) x 2^l. Each output
  *    cell takes the finest level whose S lies in [rr_lo, rr_hi] (level px). This method measures texture and
  *    smooth gradients as well as clean edges, is not fooled by the camera's sharpening (which pushes the
@@ -388,7 +388,7 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
     S.init(w, h);
     for (size_t i = 0; i < S.p.size(); i++) {
         const float A = Amx.p[i] - Amn.p[i], g2 = G.p[i] - gn2;
-        S.p[i] = (A > P.rr_amin && g2 > 9.0f * gn2) ? A * k / std::sqrt(g2) : NAN;
+        S.p[i] = (A > P.rr_amin && g2 > P.rr_gsnr * P.rr_gsnr * gn2) ? A * k / std::sqrt(g2) : NAN;
     }
     /* each pixel takes the estimate of the strongest gradient within r (arg-max carry) */
     Img Gv, Sv;
@@ -438,6 +438,7 @@ SHARP_API void sharp_defocus_params_default(sharp_defocus_params *p)
     p->rr_amin = 8.0f;
     p->rr_lo = 0.3f;
     p->rr_hi = 2.2f;
+    p->rr_gsnr = 3.0f;
 }
 
 SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
@@ -454,7 +455,7 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
     while ((1 << ls) < P.step) ls++;
     if (!(P.snr_min > 0) || !(P.fill_ss > 0) || !(P.fill_sr > 0) || P.fill_iters < 1 || P.fill_iters > 8 ||
         !(P.conf_k > 0) || !(P.s_max > 0) || P.max_level < 0 || !std::isfinite(P.noise_sigma) ||
-        P.method < 0 || P.method > 1 || (P.method == 1 && (P.rr_win < 3 || P.rr_win > 63 || !(P.rr_hi > P.rr_lo))))
+        P.method < 0 || P.method > 1 || (P.method == 1 && (P.rr_win < 3 || P.rr_win > 63 || !(P.rr_hi > P.rr_lo) || !(P.rr_gsnr >= 0))))
         return SHARP_E_ARG;
     const int maxl = std::min(P.max_level, 6);
     const Table &T = table();
