@@ -33,7 +33,8 @@ endif()
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
 set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp
-    src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp)
+    src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
+    src/track.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
 set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp
     src/rawfeat_avx2.cpp src/denoise_avx2.cpp)
