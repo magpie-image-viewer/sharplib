@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tests of the RAW denoiser (sharp_raw_denoise_grey, experimental): perfect reconstruction without a
+/* Tests of the RAW denoiser (sharp_raw_denoise_grey): perfect reconstruction without a
  * filter, the noise-model calibration on pure model noise (kappa near 1, cross-spectra near 0), a lower
- * error against the clean scene after filtering, agreement of the ISA paths and of the thread counts, and
- * the argument checks. */
+ * error against the clean scene after filtering, agreement of the ISA paths and of the thread counts,
+ * the documented defaults, row strides and the argument checks. */
 #include "sharp.h"
 #include <algorithm>
 #include <cmath>
@@ -177,6 +177,37 @@ int main()
                 for (float v : o2) fin = fin && std::isfinite(v);
                 CHECK(fin, "est %d gain %d rc %d", est, gn, r2);
             }
+    }
+
+    /* the documented defaults (include/sharp.h, docs/API.md): r52's display panel relies on them */
+    {
+        sharp_dn_params p;
+        sharp_dn_params_default(&p);
+        CHECK(p.est == SHARP_DN_EST_GRB && p.gain == SHARP_DN_GAIN_MODEL && p.mono == 0 && p.smooth == 1 &&
+              p.calib == 1 && p.dc == 0 && p.sectors == 8 && p.k_sig == 0 && p.nscale == 1 &&
+              std::fabs(p.taper - 0.06) < 1e-12 && p.wmin == 0, "defaults");
+    }
+
+    /* row strides: a window inside a wider mosaic, written to a wider output buffer, gives the same pixels,
+     * and the output's padding columns are left alone */
+    {
+        const int W = 256, H = 192, PW = W + 37, OW = W + 11;
+        std::vector<uint16_t> m = mosaic(W, H, 1, a, 0, nullptr);
+        std::vector<uint16_t> big((size_t)PW * H, 0);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) big[(size_t)y * PW + x] = m[(size_t)y * W + x];
+        std::vector<float> ref, o((size_t)OW * H, -7.0f);
+        CHECK(run(m, W, H, 1, iso, nullptr, 1, ref, nullptr) == SHARP_OK, "stride ref");
+        const int rc = sharp_raw_denoise_grey(big.data(), W, H, PW, 1, kBlack, kGain, kOb, iso, nullptr, nullptr, 1,
+                                              o.data(), OW, nullptr);
+        CHECK(rc == SHARP_OK, "stride rc %d", rc);
+        bool same = true, pad = true;
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) same = same && o[(size_t)y * OW + x] == ref[(size_t)y * W + x];
+            for (int x = W; x < OW; x++) pad = pad && o[(size_t)y * OW + x] == -7.0f;
+        }
+        CHECK(same, "strided output differs");
+        CHECK(pad, "output padding written");
     }
 
     /* argument checks */

@@ -183,6 +183,55 @@ int    sharp_raw_lum_features(const uint16_t *win, int w, int h, ptrdiff_t strid
 - `sharp_raw_noise_a` interpolates the table linearly in ISO and clamps outside it. The built-in table
   (ISO 400 to 12800, EOS R5 Mark II) is the one the r52 merged model was fitted with.
 
+## RAW denoiser (display aid)
+
+A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image
+at full sensor resolution. r52 uses it only to show a denoised view next to the RAW grey crop; it feeds no
+score. The API has its own version, so `sharp_version()` stays 3.
+
+```c
+int  sharp_denoise_version(void);                   /* SHARP_DENOISE_VERSION (1); absent in older libraries */
+void sharp_dn_params_default(sharp_dn_params *p);
+int  sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
+                            const double black[4], const double gain[4], const double ob_var[4], double iso,
+                            const sharp_raw_noise *noise, const sharp_dn_params *par, int threads,
+                            float *out, ptrdiff_t out_stride, sharp_dn_info *info);
+```
+
+- Inputs are as for `sharp_raw_lum_features` (planes R, G1, G2, B; `cfa` = `(red_row << 1) | red_col` of
+  the window's top-left 2 x 2; strides in elements), plus `gain`, one factor per plane (finite, > 0),
+  usually the white balance divided by its green value. The window must be at least 64 x 64 px after
+  rounding down to even sizes, else `SHARP_E_SMALL`.
+- Method: the window is black-subtracted (clipped at 0) and multiplied by `gain`, which gives the grey
+  mosaic. The mosaic is cut into 64 x 64 tiles at a hop of 32 px with a square-root periodic Hann window
+  (perfect reconstruction). Per tile, the signal power comes from the real part of the cross-spectrum of
+  the green and the red/blue photosites (`SHARP_DN_EST_GRB`, the default): the photosite noise of
+  different planes is independent, so the cross-spectrum carries the scene without a noise term. The
+  spectra are pooled in 16 rings x `sectors` angular sectors inside the green Nyquist diamond. The noise
+  power comes from the noise model `gain^2 (a(ISO) mean + ob_var)` per plane, scaled by a factor kappa
+  measured on the frame's own tiles (`calib`). The gain `W = S / (S + N)` per bin is smoothed over
+  neighbouring tiles, multiplied by a cosine taper that reaches 0 at the diamond edge (this removes the
+  Bayer chroma carriers, so no demosaic is needed), applied and overlap-added. `include/sharp.h` has the
+  full description.
+- Output: linear float (gained DN above black), `width` x `height`, row stride `out_stride`. Only pixels
+  at least 32 px from the window edge are fully reconstructed, so a caller decodes a margin of 32 px
+  around the area it shows. Flat areas keep the mean of the four plane means (`dc` 0), so their colour is
+  dropped.
+- Defaults (`sharp_dn_params_default`; `par` NULL means the same): `est` GRB, `gain` MODEL, `mono` 0,
+  `smooth` 1, `calib` 1, `dc` 0, `sectors` 8, `k_sig` 0, `nscale` 1, `taper` 0.06, `wmin` 0. The other
+  estimators and gain forms (`SHARP_DN_EST_*`, `SHARP_DN_GAIN_*`) are for experiments.
+- `threads`: 1 uses the calling thread only, 0 one thread per hardware thread (up to 64), n > 1 up to n.
+  The output is bit-identical at every thread count; the ISA paths agree to float rounding.
+- `info` (optional) returns the tile grid, the threads used, kappa, per-ring medians of P / N, C / N,
+  C12 / N and W, `a(ISO)` and timings (`stats_ms`, `filter_ms`, `total_ms`).
+- Cost: about 48 ns per pixel on one Zen 5 core with AVX-512 (about 9 ms for a window of 194 kpx),
+  about three times less with all threads.
+- Known artefacts: in flat, low-signal areas (dark backgrounds, smooth sky at high ISO) the output shows
+  directional "worm" streaks, and strong outlines can carry faint low-frequency halos at tile scale. Use
+  the output for display, not for measurements.
+- Invalid arguments (NULL pointers, a bad `cfa`, a non-finite or non-positive gain, parameters out of
+  range such as `sectors` 0) return `SHARP_E_ARG`.
+
 ## Features (`sharp_features`)
 
 Version-1 features (fa4 ports; they are not noise-corrected and drift with ISO):
@@ -243,6 +292,7 @@ s, m, how = sharplib.subject_rgb_hybrid(rgb_uint8_hxwx3, seed_box, mask, cam)  #
 rc, r = sharplib.raw_lum_features(bayer_uint16, 'RGGB', black4, ob_var4, iso, threads=1)  # RawFeat, r.as_dict()
 ob_var4 = sharplib.raw_ob_variance(ob_strip_uint16, 'RGGB')      # R, G1, G2, B
 sharplib.raw_noise_a(iso); sharplib.raw_noise_table()           # a(ISO) of the noise model
+grey, info = sharplib.raw_denoise_grey(bayer_uint16, 'RGGB', black4, gain4, ob_var4, iso, threads=1)  # float32, DnInfo
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires

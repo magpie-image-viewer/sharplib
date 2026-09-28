@@ -524,7 +524,7 @@ SHARP_API int    sharp_raw_lum_features(const uint16_t *win, int width, int heig
                                         const double black[4], const double ob_var[4], double iso,
                                         const sharp_raw_noise *noise, int threads, sharp_rawfeat *out);
 
-/* ------------------------------------------------------------------ RAW denoiser (experimental, spike)
+/* ------------------------------------------------------------------ RAW denoiser (display aid; see docs/API.md)
  * Cross-channel Wiener denoiser: a RAW Bayer window to a noise-reduced grey (luminance) mosaic at full
  * sensor resolution. The window is black-subtracted (clipped at 0) and multiplied by a gain per plane
  * (white balance), giving the grey mosaic g. g is cut into 64 x 64 tiles at a hop of 32 px with a

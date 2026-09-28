@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* RAW denoiser (experimental), compiled once per ISA. Included by denoise_<isa>.cpp with SHARP_ISA_NS and
+/* RAW denoiser, compiled once per ISA. Included by denoise_<isa>.cpp with SHARP_ISA_NS and
  * POCKETFFT_NAMESPACE set (see rawfeat_impl.inl for why each unit has its own pocketfft namespace).
  *
  * Reference: the r52 denoise spike's numpy prototype (dn.py, wiener()). Two passes over the 64 x 64 tiles

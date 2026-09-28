@@ -185,7 +185,7 @@ DN_GAIN = {'model': 0, 'emp': 1, 'mix': 2, 'one': 3, 'id': 4}
 
 
 class DnParams(ctypes.Structure):
-    """sharp_dn_params: parameters of the RAW denoiser (experimental)"""
+    """sharp_dn_params: parameters of the RAW denoiser"""
     _fields_ = _DN_PARAMS
 
 
@@ -301,7 +301,7 @@ def load():
         lib.sharp_raw_ob_variance.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4]
         lib.sharp_raw_lum_features.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4, d4,
                                                ctypes.c_double, P(RawNoise), ctypes.c_int, P(RawFeat)]
-    if hasattr(lib, 'sharp_denoise_version'):   # RAW denoiser (experimental; absent in older libraries)
+    if hasattr(lib, 'sharp_denoise_version'):   # RAW denoiser (absent in older libraries)
         u16, d4 = P(ctypes.c_uint16), ctypes.c_double * 4
         lib.sharp_denoise_version.restype = ctypes.c_int
         lib.sharp_dn_params_default.restype = None
@@ -754,7 +754,7 @@ def raw_lum_features(win, cfa, black, ob_var, iso, table=None, threads=1):
 
 
 def raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table=None, threads=1, **params):
-    """RAW denoiser (experimental): Bayer window (2-D uint16 array, at least 64 x 64; cfa of its top-left pixel)
+    """RAW denoiser (sharp_raw_denoise_grey): Bayer window (2-D uint16 array, at least 64 x 64; cfa of its top-left pixel)
     -> (float32 grey mosaic above black times gain, DnInfo). black, gain and ob_var per plane R, G1, G2, B.
     params: fields of sharp_dn_params (est and gain may be given by name, see DN_EST, DN_GAIN; the filter's
     gain form is `form=`, since `gain` is the white-balance gain)."""

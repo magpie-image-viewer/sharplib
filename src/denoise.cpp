@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* RAW denoiser (experimental, sharp_raw_denoise_grey): argument checks and the per-ISA dispatch of the
+/* RAW denoiser (sharp_raw_denoise_grey): argument checks and the per-ISA dispatch of the
  * filter (denoise_impl.inl). */
 #include "internal.h"
 #include "denoise.h"
