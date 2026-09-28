@@ -1,0 +1,232 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Burst subject tracking, prototype (sharp_track_peaks, sharp_track_match): weighted normalised
+ * cross-correlation of a template over a grey search image, coarse to fine, over a few template scales.
+ *
+ * The caller (r52 field/track.py) keeps the tracker state: the template (a grey patch of the
+ * subject on a downscaled frame), its weights (the subject mask, so background inside the box counts
+ * less), the predicted centre and the search radius. This function only does the search:
+ *
+ *   for every scale s: resample the template and its weights to s times their size (bilinear);
+ *   coarse: 2x box-downsampled image and template, exhaustive search over the centre range;
+ *   keep the best few separated peaks; fine: -2..+3 px around each at full search resolution;
+ *   result: up to k separated peaks (centre, scale, score), best first, so the caller can score them
+ *   against its own priors (sharp_track_peaks), or the best one and the runner-up's score, a
+ *   distractor measure (sharp_track_match).
+ *
+ * Weighted NCC at offset p: sum w (T - mT)(I - mI) / sqrt(sum w (T - mT)^2 * sum w (I - mI)^2), with
+ * the weighted means over the template footprint. Scalar C++; the inner loops are contiguous and
+ * vectorise. Prototype: not bit-identity critical (no model features depend on it). */
+#include "sharp.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+struct Img {
+    int w = 0, h = 0;
+    std::vector<float> p;
+    float *row(int y) { return p.data() + (size_t)y * w; }
+    const float *row(int y) const { return p.data() + (size_t)y * w; }
+};
+
+Img resample(const Img &src, int nw, int nh)
+{
+    Img o; o.w = nw; o.h = nh; o.p.assign((size_t)nw * nh, 0.f);
+    const float sx = (float)src.w / nw, sy = (float)src.h / nh;
+    for (int y = 0; y < nh; y++) {
+        float fy = (y + 0.5f) * sy - 0.5f;
+        int y0 = (int)std::floor(fy); float ay = fy - y0;
+        int ya = std::clamp(y0, 0, src.h - 1), yb = std::clamp(y0 + 1, 0, src.h - 1);
+        for (int x = 0; x < nw; x++) {
+            float fx = (x + 0.5f) * sx - 0.5f;
+            int x0 = (int)std::floor(fx); float ax = fx - x0;
+            int xa = std::clamp(x0, 0, src.w - 1), xb = std::clamp(x0 + 1, 0, src.w - 1);
+            float v = (1 - ay) * ((1 - ax) * src.row(ya)[xa] + ax * src.row(ya)[xb]) +
+                      ay * ((1 - ax) * src.row(yb)[xa] + ax * src.row(yb)[xb]);
+            o.row(y)[x] = v;
+        }
+    }
+    return o;
+}
+
+Img half(const Img &s)
+{
+    Img o; o.w = std::max(1, s.w / 2); o.h = std::max(1, s.h / 2); o.p.resize((size_t)o.w * o.h);
+    for (int y = 0; y < o.h; y++) {
+        const float *a = s.row(std::min(2 * y, s.h - 1)), *b = s.row(std::min(2 * y + 1, s.h - 1));
+        for (int x = 0; x < o.w; x++) {
+            int x0 = std::min(2 * x, s.w - 1), x1 = std::min(2 * x + 1, s.w - 1);
+            o.row(y)[x] = 0.25f * (a[x0] + a[x1] + b[x0] + b[x1]);
+        }
+    }
+    return o;
+}
+
+/* template prepared for weighted NCC: t' = w (T - mT), sw = sum w, st2 = sum w (T - mT)^2 */
+struct Tpl {
+    Img wt, w;        /* w * (T - mT) and w */
+    double sw = 0, st2 = 0;
+};
+
+Tpl prepare(const Img &t, const Img &w)
+{
+    Tpl o; o.wt = t; o.w = w;
+    double sw = 0, s = 0;
+    for (size_t i = 0; i < t.p.size(); i++) { sw += w.p[i]; s += (double)w.p[i] * t.p[i]; }
+    double m = sw > 0 ? s / sw : 0, s2 = 0;
+    for (size_t i = 0; i < t.p.size(); i++) {
+        double d = t.p[i] - m;
+        o.wt.p[i] = (float)(w.p[i] * d);
+        s2 += w.p[i] * d * d;
+    }
+    o.sw = sw; o.st2 = s2;
+    return o;
+}
+
+/* weighted NCC with the template's top-left at (x, y) of img (fully inside) */
+float ncc_at(const Img &img, const Tpl &t, int x, int y)
+{
+    double c = 0, si = 0, si2 = 0;
+    for (int j = 0; j < t.w.h; j++) {
+        const float *ir = img.row(y + j) + x, *wr = t.w.row(j), *tr = t.wt.row(j);
+        float cc = 0, s1 = 0, s2 = 0;
+        for (int i = 0; i < t.w.w; i++) {
+            float v = ir[i];
+            cc += tr[i] * v;
+            float wv = wr[i] * v;
+            s1 += wv;
+            s2 += wv * v;
+        }
+        c += cc; si += s1; si2 += s2;
+    }
+    double vi = si2 - si * si / t.sw;
+    if (vi <= 1e-6 || t.st2 <= 1e-6)
+        return -1.f;
+    return (float)(c / std::sqrt(vi * t.st2));
+}
+
+struct Peak { float score; int x, y; };
+
+/* the search; peaks (k x 4: cx, cy, scale, score) of up to k separated peaks, best first; -> count or < 0 */
+int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl, int tw, int th,
+           ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride, float cx, float cy, float rx, float ry,
+           const float *scales, int nscales, int k, float *peaks)
+{
+    if (!img || !tmpl || !peaks || k < 1 || w < 8 || h < 8 || tw < 4 || th < 4 || nscales < 1 || !scales ||
+        stride < w || tstride < tw || (weight && wstride < tw) || !(rx >= 0) || !(ry >= 0))
+        return SHARP_E_ARG;
+    Img I; I.w = w; I.h = h; I.p.resize((size_t)w * h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) I.row(y)[x] = img[y * stride + x];
+    Img T0; T0.w = tw; T0.h = th; T0.p.resize((size_t)tw * th);
+    Img W0 = T0;
+    for (int y = 0; y < th; y++)
+        for (int x = 0; x < tw; x++) {
+            T0.row(y)[x] = tmpl[y * tstride + x];
+            W0.row(y)[x] = weight ? weight[y * wstride + x] / 255.f : 1.f;
+        }
+    Img Ih = half(I);
+    struct Hit { float score, cx, cy, s; };
+    std::vector<Hit> hits;
+    const int npk = std::max(3, k);
+    for (int q = 0; q < nscales; q++) {
+        float s = scales[q];
+        int sw = std::max(4, (int)std::lround(tw * s)), sh = std::max(4, (int)std::lround(th * s));
+        if (sw >= w || sh >= h) continue;
+        Img Ts = resample(T0, sw, sh), Ws = resample(W0, sw, sh);
+        Tpl tf = prepare(Ts, Ws);
+        Img Th = half(Ts), Wh = half(Ws);
+        Tpl tc = prepare(Th, Wh);
+        if (tc.sw <= 0 || tf.sw <= 0) continue;
+        /* coarse: top-left range from the centre range */
+        int x0 = (int)std::floor((cx - rx - sw / 2.f) / 2), x1 = (int)std::ceil((cx + rx - sw / 2.f) / 2);
+        int y0 = (int)std::floor((cy - ry - sh / 2.f) / 2), y1 = (int)std::ceil((cy + ry - sh / 2.f) / 2);
+        x0 = std::max(x0, 0); y0 = std::max(y0, 0);
+        x1 = std::min(x1, Ih.w - Th.w); y1 = std::min(y1, Ih.h - Th.h);
+        if (x1 < x0 || y1 < y0) continue;
+        int gw = x1 - x0 + 1, gh = y1 - y0 + 1;
+        std::vector<float> map((size_t)gw * gh);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) map[(size_t)(y - y0) * gw + (x - x0)] = ncc_at(Ih, tc, x, y);
+        /* top peaks, non-maximum suppressed over half the coarse template */
+        std::vector<Peak> pk;
+        int sup = std::max(2, std::min(Th.w, Th.h) / 2);
+        for (int n = 0; n < npk; n++) {
+            size_t bi = std::max_element(map.begin(), map.end()) - map.begin();
+            if (map[bi] <= -1.5f) break;
+            int px = (int)(bi % gw), py = (int)(bi / gw);
+            pk.push_back({map[bi], px + x0, py + y0});
+            for (int yy = std::max(0, py - sup); yy <= std::min(gh - 1, py + sup); yy++)
+                for (int xx = std::max(0, px - sup); xx <= std::min(gw - 1, px + sup); xx++)
+                    map[(size_t)yy * gw + xx] = -2.f;
+        }
+        for (const Peak &p : pk) {
+            float fb = -2.f; int fx = 0, fy = 0;
+            for (int dy = -2; dy <= 3; dy++)
+                for (int dx = -2; dx <= 3; dx++) {
+                    int x = 2 * p.x + dx, y = 2 * p.y + dy;
+                    if (x < 0 || y < 0 || x + sw > w || y + sh > h) continue;
+                    float v = ncc_at(I, tf, x, y);
+                    if (v > fb) { fb = v; fx = x; fy = y; }
+                }
+            if (fb > -1.5f) hits.push_back({fb, fx + sw / 2.f, fy + sh / 2.f, s});
+        }
+    }
+    if (hits.empty())
+        return SHARP_E_SMALL;
+    std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
+    /* separated peaks across scales: a hit within half the template of a better one is the same peak */
+    int n = 0;
+    const float dmin = 0.5f * std::min(tw, th);
+    for (const Hit &h1 : hits) {
+        bool near = false;
+        for (int j = 0; j < n && !near; j++)
+            near = std::hypot(h1.cx - peaks[4 * j], h1.cy - peaks[4 * j + 1]) < dmin * h1.s;
+        if (near) continue;
+        peaks[4 * n] = h1.cx; peaks[4 * n + 1] = h1.cy; peaks[4 * n + 2] = h1.s; peaks[4 * n + 3] = h1.score;
+        if (++n == k) break;
+    }
+    return n;
+}
+
+} // namespace
+
+extern "C" SHARP_API int sharp_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t stride,
+                                           const uint8_t *tmpl, int tw, int th, ptrdiff_t tstride,
+                                           const uint8_t *weight, ptrdiff_t wstride,
+                                           float cx, float cy, float rx, float ry,
+                                           const float *scales, int nscales, int k, float *peaks)
+{
+    try {
+        return search(img, w, h, stride, tmpl, tw, th, tstride, weight, wstride, cx, cy, rx, ry, scales, nscales,
+                      k, peaks);
+    } catch (...) {
+        return SHARP_E_INTERNAL;
+    }
+}
+
+extern "C" SHARP_API int sharp_track_match(const uint8_t *img, int w, int h, ptrdiff_t stride,
+                                           const uint8_t *tmpl, int tw, int th, ptrdiff_t tstride,
+                                           const uint8_t *weight, ptrdiff_t wstride,
+                                           float cx, float cy, float rx, float ry,
+                                           const float *scales, int nscales, float *out8)
+{
+    if (!out8)
+        return SHARP_E_ARG;
+    try {
+        float pk[8];
+        int n = search(img, w, h, stride, tmpl, tw, th, tstride, weight, wstride, cx, cy, rx, ry, scales, nscales,
+                       2, pk);
+        if (n < 1)
+            return n < 0 ? n : SHARP_E_SMALL;
+        out8[0] = pk[0]; out8[1] = pk[1]; out8[2] = pk[2]; out8[3] = pk[3];
+        out8[4] = n > 1 ? pk[7] : -2.f;
+        out8[5] = (float)n; out8[6] = 0; out8[7] = 0;
+        return SHARP_OK;
+    } catch (...) {
+        return SHARP_E_INTERNAL;
+    }
+}
