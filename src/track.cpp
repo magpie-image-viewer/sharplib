@@ -110,14 +110,23 @@ float ncc_at(const Img &img, const Tpl &t, int x, int y)
 
 struct Peak { float score; int x, y; };
 
+/* v rounded down (up: ceil) and clamped to [lo, hi] before the cast: no float-to-int overflow for a huge
+ * or infinite v (the same float arithmetic as before, so in-range results do not change) */
+int floor_in(float v, int lo, int hi) { return (int)std::fmin((float)hi, std::fmax((float)lo, std::floor(v))); }
+int ceil_in(float v, int lo, int hi) { return (int)std::fmin((float)hi, std::fmax((float)lo, std::ceil(v))); }
+
 /* the search; peaks (k x 4: cx, cy, scale, score) of up to k separated peaks, best first; -> count or < 0 */
 int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl, int tw, int th,
            ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride, float cx, float cy, float rx, float ry,
            const float *scales, int nscales, int k, float *peaks)
 {
     if (!img || !tmpl || !peaks || k < 1 || w < 8 || h < 8 || tw < 4 || th < 4 || nscales < 1 || !scales ||
-        stride < w || tstride < tw || (weight && wstride < tw) || !(rx >= 0) || !(ry >= 0))
+        stride < w || tstride < tw || (weight && wstride < tw) || !std::isfinite(cx) || !std::isfinite(cy) ||
+        !std::isfinite(rx) || !std::isfinite(ry) || rx < 0 || ry < 0)
         return SHARP_E_ARG;
+    for (int q = 0; q < nscales; q++)
+        if (!std::isfinite(scales[q]) || !(scales[q] > 0))
+            return SHARP_E_ARG;
     Img I; I.w = w; I.h = h; I.p.resize((size_t)w * h);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) I.row(y)[x] = img[y * stride + x];
@@ -134,6 +143,7 @@ int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tm
     const int npk = std::max(3, k);
     for (int q = 0; q < nscales; q++) {
         float s = scales[q];
+        if ((double)tw * s >= w || (double)th * s >= h) continue;     /* before the cast: s may be huge */
         int sw = std::max(4, (int)std::lround(tw * s)), sh = std::max(4, (int)std::lround(th * s));
         if (sw >= w || sh >= h) continue;
         Img Ts = resample(T0, sw, sh), Ws = resample(W0, sw, sh);
@@ -141,11 +151,10 @@ int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tm
         Img Th = half(Ts), Wh = half(Ws);
         Tpl tc = prepare(Th, Wh);
         if (tc.sw <= 0 || tf.sw <= 0) continue;
-        /* coarse: top-left range from the centre range */
-        int x0 = (int)std::floor((cx - rx - sw / 2.f) / 2), x1 = (int)std::ceil((cx + rx - sw / 2.f) / 2);
-        int y0 = (int)std::floor((cy - ry - sh / 2.f) / 2), y1 = (int)std::ceil((cy + ry - sh / 2.f) / 2);
-        x0 = std::max(x0, 0); y0 = std::max(y0, 0);
-        x1 = std::min(x1, Ih.w - Th.w); y1 = std::min(y1, Ih.h - Th.h);
+        /* coarse: top-left range from the centre range, clamped to the image in double (a huge centre or
+         * radius must not overflow the int cast; a radius past the image is a whole-image search) */
+        int x0 = floor_in((cx - rx - sw / 2.f) / 2, 0, Ih.w), x1 = ceil_in((cx + rx - sw / 2.f) / 2, -1, Ih.w - Th.w);
+        int y0 = floor_in((cy - ry - sh / 2.f) / 2, 0, Ih.h), y1 = ceil_in((cy + ry - sh / 2.f) / 2, -1, Ih.h - Th.h);
         if (x1 < x0 || y1 < y0) continue;
         int gw = x1 - x0 + 1, gh = y1 - y0 + 1;
         std::vector<float> map((size_t)gw * gh);
