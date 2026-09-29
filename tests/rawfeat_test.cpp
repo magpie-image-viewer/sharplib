@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Tests of the RAW luminance features (sharp_raw_*): the band sums and features against a direct
- * full-resolution DFT of the zero-filled planes (the reference definition, r52 field/rawfeat.py) for
+ * full-resolution DFT of the zero-filled planes (the reference definition, Magpie field/rawfeat.py) for
  * every CFA phase and several window sizes (odd half-res sizes included), agreement of the ISA paths and
  * of the threaded transforms, the optical-black variance, the noise table and the argument checks. */
 #include "sharp.h"

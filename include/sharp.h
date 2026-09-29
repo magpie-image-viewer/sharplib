@@ -460,7 +460,7 @@ SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int heigh
  *   lum_r2post   = posterior log10(S_B2 / S_REF), shrunk toward -1.5 (prior variance 0.25) by its noise
  *                  variance (1 / max(z_B2, 0.3)^2 + 1 / max(z_REF, 0.3)^2) / ln(10)^2; r2 = NaN counts as -3
  *   lum_z2_log10 = log10(max(z_B2, 0.3)), z = S / sqrt(noise variance of the band sum)
- * These reproduce the definitions of r52's field/rawfeat.py (numpy reference) to float tolerance.
+ * These reproduce the definitions of Magpie's field/rawfeat.py (numpy reference) to float tolerance.
  * The transforms are pocketfft's (src/third_party/pocketfft), on the half-resolution planes. */
 #define SHARP_RAWFEAT_VERSION 1
 
@@ -718,7 +718,7 @@ SHARP_API int  sharp_defocus_map_u8(const uint8_t *gray, int width, int height, 
  * colours), so the finder adds a unary term on a log-sigma histogram of each side (fitted like its texture
  * term; unmeasured cells have their own bin) and lowers its pairwise weight across defocus steps.
  *   map, dw, dh: blur sigma per map cell, row-major dw x dh floats; NaN or <= 0: unmeasured. The unit is the
- *                one of lo and hi (r52 passes full-resolution px);
+ *                one of lo and hi (Magpie passes full-resolution px);
  *   rect:        image px the map covers (x0, y0, x1, y1); all 0: the whole image. Finder cells outside it
  *                carry no defocus evidence;
  *   w:           weight of the unary term; a: its histogram prior; pw: pairwise weight x exp(-pw (d log

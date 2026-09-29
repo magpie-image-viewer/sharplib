@@ -5,7 +5,7 @@ balanced accuracy per ISO bin on the user-rated frames (out of fold, plus the sh
 
     iso_table.py --box feat.csv [--frames frames.csv] [--spec 'name:col1,col2,...' ...]
 
-feat.csv: build/sharp_cli --out feat.csv $R52_DATA/sharplib_work/frames.csv (the library's own decode, box and default model).
+feat.csv: build/sharp_cli --out feat.csv $MAGPIE_DATA/sharplib_work/frames.csv (the library's own decode, box and default model).
 Rows:
   all frames      number of frames per bin and the share the library passes (band sharp or likely);
                   no labels involved

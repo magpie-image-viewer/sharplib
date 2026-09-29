@@ -5,7 +5,7 @@ frame is measured K times per ISA and the per-frame minimum of the library's own
 (sharp_features.ms) is kept; stage times (sharp_profile_ms) are the minimum over the K passes.
 Run single-threaded under the shared lock, pinned:
 
-    flock $R52_DATA/sharplib_work/hiso/bench.lock taskset -c 2 python3 tools/hiso/bench_crops.py [--isa avx512,avx2,scalar] [-k 7]
+    flock $MAGPIE_DATA/sharplib_work/hiso/bench.lock taskset -c 2 python3 tools/hiso/bench_crops.py [--isa avx512,avx2,scalar] [-k 7]
 """
 import argparse, ctypes, os, sys
 import numpy as np, pandas as pd

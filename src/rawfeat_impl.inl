@@ -3,7 +3,7 @@
  * with SHARP_ISA_NS and POCKETFFT_NAMESPACE set (a pocketfft namespace of its own per unit, so the
  * templates compiled for one ISA are never merged with another unit's).
  *
- * What it computes is the reference definition (r52 field/rawfeat.py): each CFA plane, black-subtracted
+ * What it computes is the reference definition (Magpie field/rawfeat.py): each CFA plane, black-subtracted
  * and mean-removed, zero-filled on the full-resolution H x W grid, times the 2-D Hann window, 2-D DFT;
  * X(f) = Re[(G1 + G2) conj(R + B)] summed over the bands REF (0.05 <= |f| < 0.10) and B2 (0.15 <= |f| < 0.25),
  * |f| = hypot(fx, fy) in cycles per sensor px with numpy's fftfreq grids.

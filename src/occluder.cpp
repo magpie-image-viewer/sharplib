@@ -13,7 +13,7 @@
  *
  * All maps are half resolution ((W/2) x (H/2) of the crop), scalar code: the maps cost a few ms per
  * subject against the kernel's tens of ms. Constants were chosen on unrated frames and synthetic
- * occluders (r52 analysis-scripts/focus_abs/subject_mode.py, docs/FOCUS-MODEL.md). */
+ * occluders (Magpie analysis-scripts/focus_abs/subject_mode.py, docs/FOCUS-MODEL.md). */
 #include "internal.h"
 
 #include <algorithm>

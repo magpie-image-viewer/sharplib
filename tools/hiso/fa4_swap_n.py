@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""fa4-swap with the noise-robust features: r52's fa4 classifier (field.focus_abs.classify, read-only
+"""fa4-swap with the noise-robust features: Magpie's fa4 classifier (field.focus_abs.classify, read-only
 import) with the library's box features in place of fa4's own, detector features unchanged.
 
 Configurations:
@@ -14,9 +14,9 @@ Configurations:
            no ISO term); the detector stage (p_bird, wrong-part and no-bird rules) is fa4's, unchanged.
            fa4's p_bird weights were fitted on fa4's box p, so this is a drop-in check, not a refit.
 
-    fa4_swap_n.py --box feat.csv [--repo <r52 checkout>]
+    fa4_swap_n.py --box feat.csv [--repo <Magpie checkout>]
 Accuracy is reported per ISO bin with a cluster-bootstrap CI over bursts. fa4's coefficients were
-fitted in r52 on these ratings, so these figures are in-sample for fa4 (not out of fold).
+fitted in Magpie on these ratings, so these figures are in-sample for fa4 (not out of fold).
 """
 import argparse, math, os, sys
 import numpy as np, pandas as pd

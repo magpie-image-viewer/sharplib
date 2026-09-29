@@ -143,7 +143,7 @@ static std::mutex g_model_mutex;
 
 static void model_legacy(sharp_model *m)
 {
-    /* The r52 fa4 box logistic (field/focus_abs.py: B0 -6.2068, B_TILE 19.9578, B_HF 0.6478,
+    /* The Magpie fa4 box logistic (field/focus_abs.py: B0 -6.2068, B_TILE 19.9578, B_HF 0.6478,
      * B_ISO 0.2835) expressed in this library's features.  es_q75 reproduces fa_tile75
      * (r 0.998).  hf_snr is a different band-pass statistic; on the 837 testsel frames the
      * affine map fa_hf ~ 1.5 * hf_snr + 0.75 gives the closest band agreement with fa4

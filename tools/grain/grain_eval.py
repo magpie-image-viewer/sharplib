@@ -7,7 +7,7 @@
     grain_eval.py measure k4all '4,31'             # cap factor 4 on every operator (bit i = NOP_i)
     grain_eval.py report TAG [TAG ...] [--parts real,ladder,full,slice]   # against TAG 'base'
 
-Outputs in $R52_DATA/sharplib_work/hiso/grain/: r2_TAG_{192,384}.csv, r1_TAG_{192,384}.csv, lad_TAG.csv, full_TAG.csv, slice_TAG.csv.
+Outputs in $MAGPIE_DATA/sharplib_work/hiso/grain/: r2_TAG_{192,384}.csv, r1_TAG_{192,384}.csv, lad_TAG.csv, full_TAG.csv, slice_TAG.csv.
 Report:
   real2 (second real ladder, F/O per scene): box384 and 192: F p_sharp at ISO <= 1600 per scene (mean, min),
     O max p at <= 1600 and over all ISO, F vs O AUC of p per scene and ISO bin, F/O p at 25600 / 51200;

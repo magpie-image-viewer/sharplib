@@ -14,9 +14,9 @@
 namespace sharp {
 namespace {
 
-/* a(ISO), DN^2 per DN above black: fitted on the 854 labelled frames of the r52 noisefree study from the
+/* a(ISO), DN^2 per DN above black: fitted on the 854 labelled frames of the Magpie noisefree study from the
  * auto-minus-cross power of the green planes in 0.175-0.25 cycles per px (full precision, as the features
- * were built with; r52 field/rawfeat.py NOISE_A) */
+ * were built with; Magpie field/rawfeat.py NOISE_A) */
 const double kIso[] = {400, 500, 800, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800};
 const double kA[] = {1.8752656274920678, 1.4940422914687657, 4.876748384538295, 6.9965342447296335,
                      9.064810625145892,  18.518557722656222, 14.484649245360378, 18.961551074159576,

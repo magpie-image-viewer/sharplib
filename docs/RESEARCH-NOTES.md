@@ -2,12 +2,12 @@
 
 These are the development notes behind the library: how each feature works, how the models were
 fitted and evaluated, speed measurements, and the experiments that were tried and not merged. They were
-written while the library was developed for the Canon EOS R5 Mark II culling tools in r52, and many
+written while the library was developed for the Canon EOS R5 Mark II culling tools in Magpie, and many
 test sets in them are bird photographs; the library itself is not specific to any subject.
 
 The figures refer to local test sets (CR3 raws and rating files) that are not part of this repository.
-Paths use the placeholders of the research tools: `$R52_RAWS` (CR3 root), `$R52_DATA` (bulk work data)
-and `$R52_BATCHES` (newer CR3 batches); see "Research tools" in the [README](../README.md).
+Paths use the placeholders of the research tools: `$MAGPIE_RAWS` (CR3 root), `$MAGPIE_DATA` (bulk work data)
+and `$MAGPIE_BATCHES` (newer CR3 batches); see "Research tools" in the [README](../README.md).
 The public interface is described in [API.md](API.md).
 
 ## Version history
@@ -368,7 +368,7 @@ binned image in the coarse stage (+0.20); AVX2 6.20 to 6.50, scalar 18.13 to 18.
 ## Accuracy
 
 Ground truth is the author's own ratings only (249 rated single-box `testsel` frames in 53
-bursts, 91 rated `sharp`; the blind-rater columns in r52 are Claude agents and were not used).
+bursts, 91 rated `sharp`; the blind-rater columns in Magpie are Claude agents and were not used).
 Pass/fail: band `sharp` or `likely` against the rating `sharp`. Out-of-fold (OOF) figures are
 leave-one-burst-out (LOBO) with the specification refitted in each fold (pass = p >= 0.5);
 10-fold x 20 grouped by burst gives 0.750 for the default (LOBO 0.755). CIs are cluster
@@ -485,7 +485,7 @@ reports quoted 0.92 - 0.95 and 0.76 - 0.84 for the same model.
 
 ### fa4b with library features swapped in (`tools/hiso/fa4_swap_n.py`)
 
-This is what the r52 viewer would compute after integration: r52's own `focus_abs.classify`
+This is what the Magpie viewer would compute after integration: Magpie's own `focus_abs.classify`
 (fa4b, with the detector's subject features unchanged) fed with library features. fa4b was
 fitted on these labels, so every row is in sample for fa4b.
 
@@ -580,7 +580,7 @@ A standalone run at load 1.5 gave 16.44 ms/frame on one core (measure 5.66) and 
 (about 300 frames/s) with 16 threads. On one core the JPEG crop decode is now the largest cost,
 10-12 ms per frame in these loaded runs; B2 measured 6.2 ms against 15.5 ms for turbojpeg's
 cropped decode on a quieter machine (d0ef181). With turbojpeg the end-to-end figures were about
-32 and 5.0 ms/frame (23d5c6e). For comparison, r52's Python `focus_abs.measure` box pass takes
+32 and 5.0 ms/frame (23d5c6e). For comparison, Magpie's Python `focus_abs.measure` box pass takes
 about 183 ms per frame for the measurement alone.
 
 ## Tests
@@ -641,18 +641,18 @@ measurable manifest frames.
 
 ## Reproducing the figures
 
-With `$R52_DATA/sharplib_work` the work directory holding `frames.csv` (the manifest from `tools/make_manifest.py`) and
+With `$MAGPIE_DATA/sharplib_work` the work directory holding `frames.csv` (the manifest from `tools/make_manifest.py`) and
 the ladder:
 
 ```
-./build/sharp_cli --isa avx512 --threads 8 --out feat.csv $R52_DATA/sharplib_work/frames.csv
+./build/sharp_cli --isa avx512 --threads 8 --out feat.csv $MAGPIE_DATA/sharplib_work/frames.csv
 python tools/hiso/iso_table.py --box feat.csv                                      # per-ISO table
 python tools/hiso/eval_b.py --box feat.csv --spec 'default:es_c50,es_n50,ob_q25'   # OOF, kf20, per bin
 python tools/hiso/fit_model.py --box feat.csv --cols es_c50,es_n50,ob_q25          # model_default() coefficients
-SHARP_LIB=build/libsharp.so python tools/ladder/ladder_eval.py --ladder $R52_DATA/sharplib_work/hiso/A/ladder/ladder.csv --out ladder_feat.csv
+SHARP_LIB=build/libsharp.so python tools/ladder/ladder_eval.py --ladder $MAGPIE_DATA/sharplib_work/hiso/A/ladder/ladder.csv --out ladder_feat.csv
 python tools/ladder/ladder_models.py --feat feat.csv --ladder-feat ladder_feat.csv --spec 'default:es_c50,es_n50,ob_q25'
-SHARP_LIB=build/libsharp.so python tools/hiso/fa4_swap_n.py                       # needs the r52 repo
-flock $R52_DATA/sharplib_work/hiso/bench.lock taskset -c 2 python tools/hiso/bench_crops.py -k 3        # timings
+SHARP_LIB=build/libsharp.so python tools/hiso/fa4_swap_n.py                       # needs the Magpie repo
+flock $MAGPIE_DATA/sharplib_work/hiso/bench.lock taskset -c 2 python tools/hiso/bench_crops.py -k 3        # timings
 ```
 
 The ladder itself is built with `tools/ladder/noise_model.py` and then
@@ -661,9 +661,9 @@ Pillow only (no scipy, no sklearn).
 
 ## Subject finder (`sharp_subject_rgb`)
 
-A CPU alternative to r52's YOLO subject mask: given an RGB region around the AF box, it grows a mask
+A CPU alternative to Magpie's YOLO subject mask: given an RGB region around the AF box, it grows a mask
 over the subject the box sits on and returns it with a confidence (0 = no subject). It is independent of
-the sharpness features, and nothing in r52 calls it yet; the viewer still uses YOLO.
+the sharpness features, and nothing in Magpie calls it yet; the viewer still uses YOLO.
 
 Method (src/subject.cpp):
 
@@ -681,7 +681,7 @@ Method (src/subject.cpp):
 
 Speed: about 27 ms per frame on one Zen 5 thread (median; p95 75 ms).
 
-Accuracy on r52's 249 rated test frames (tools/subject/eval.py; the masks feed r52's subject features
+Accuracy on Magpie's 249 rated test frames (tools/subject/eval.py; the masks feed Magpie's subject features
 and the 'fa4 + legacy p, contrast band' model, leave-one-burst-out):
 
 | mask source | accuracy [95 % CI] | vs YOLO, paired | wrongpart caught | sharp kept |
@@ -720,7 +720,7 @@ Known limits:
 Reproduce:
 
 ```
-R52_SUBJECT_CLASSES=bird <r52 detector venv>/bin/python tools/subject/prep.py    # test set + YOLO reference
+MAGPIE_SUBJECT_CLASSES=bird <Magpie detector venv>/bin/python tools/subject/prep.py    # test set + YOLO reference
 python3 tools/subject/eval.py yolo                                                 # reference OOF
 python3 tools/subject/run.py OUT --lib build/libsharp.so -j 12
 python3 tools/subject/eval.py OUT --iou-only                                        # tuning (unrated frames)
@@ -734,7 +734,7 @@ overrides and `sharp_subject_rgb_feat`.
 
 The box features rate the AF box. When the box lags a moving subject, or sits on a part of the subject
 outside the depth of field, the subject can be sharp while the box is not. Subject mode rates the
-sharpest zone of the subject instead, wherever the box sits. r52 computes it from three subject
+sharpest zone of the subject instead, wherever the box sits. Magpie computes it from three subject
 sources: the finder above seeded from the AF box ("Camera"), YOLO's mask, and YOLO's mask cleaned by
 the seeded finder ("Hybrid").
 
@@ -762,7 +762,7 @@ typedef struct sharp_subject_features {
 - `*_all`: es_c50 / es_n50 as `sharp_features` (mean over the grids of the per-grid median of the
   qualifying tiles) and ob_q25 over the band's outline points.
 - `*_best`: per grid, every block of Z x Z lattice-adjacent tiles (Z = `SHARP_MASK_ZONE`, default 3, chosen
-  on unrated frames by r52's `analysis-scripts/focus_abs/subject_mode.py select`)
+  on unrated frames by Magpie's `analysis-scripts/focus_abs/subject_mode.py select`)
   with at least half its tiles qualifying for es_c; the block value is their median es_c, and the grid's
   best block wins. `es_c50_best` averages the best blocks over the grids, `es_n50_best` the medians of
   es_n over the same blocks. `zone` is the best block over all grids. `ob_q25_best` is the weighted q25
@@ -804,12 +804,12 @@ front of a soft bird) puts sharp edges into the subject's band and lifts the all
   variables `SHARP_OCC_SEED`, `_LOW`, `_RHO`, `_FRAC`, `_XSEED`, `_FLOOD`, `_GAP`, `_DANG` override the
   constants for tuning runs (`_DANG 0` gives isotropic growth, `_FLOOD 0` no growth).
 
-The constants were chosen in r52 on unrated frames only (a pseudo-label from the AF-box band on frames
+The constants were chosen in Magpie on unrated frames only (a pseudo-label from the AF-box band on frames
 whose AF box sits on the subject, and 640 synthetic sharp twigs pasted on 160 real frames, half of
-them on a blurred copy); see r52's `docs/viewer/FOCUS-MODEL.md`. `tests/subject_mode_test.cpp` checks that a sharp bar
+them on a blurred copy); see Magpie's `docs/viewer/FOCUS-MODEL.md`. `tests/subject_mode_test.cpp` checks that a sharp bar
 across a blurred subject is rejected (0.1486 before, 0.1232 after, clean 0.1219), that a clean subject
 loses no tile, that an excluded bar inside the mask is rejected, and the keep-all fallback. The
-rejection costs 3.8 ms on that 1000 x 800 test scene; in r52 the extended call takes 14.4 ms median
+rejection costs 3.8 ms on that 1000 x 800 test scene; in Magpie the extended call takes 14.4 ms median
 per subject against 7.4 ms for the plain call (0.56 Mpx median region, Zen 5, AVX-512 kernel).
 
 ### Seeded subject finder (`sharp_subject_rgb_seeded`)
@@ -831,7 +831,7 @@ seed's bounding box):
   sharp leaf beside the seed does not replace the subject.
 - The returned mask is the seed AND the finder's mask, plus finder pixels inside the seed's bounding
   box and near the seed (within 3 x 0.08 of the long side) that connect to that intersection.
-- `conf 0`: the finder separated nothing; r52 then keeps the seed.
+- `conf 0`: the finder separated nothing; Magpie then keeps the seed.
 
 On the 743 frames of the test set with a YOLO mask: conf 0 on 27; the hybrid/YOLO area ratio has
 median 0.963 (p5 0.596, p95 1.073), 9.1 % of the frames lose more than 30 % of the YOLO area, and the
@@ -842,7 +842,7 @@ because colour cannot separate them.
 ### Hybrid finder (`sharp_subject_rgb_hybrid`)
 
 `sharp_subject_rgb_hybrid(rgb, w, h, stride, box, seed, cam, out, mask, how)` is the seeded call
-checked against a second mask `cam`, in r52 the Camera source's mask (the finder seeded from the AF
+checked against a second mask `cam`, in Magpie the Camera source's mask (the finder seeded from the AF
 box). The seeded finder sometimes keeps a thin in-focus occluder (a grass blade, a leaf strip) that
 lies inside the YOLO mask and has the subject's colour; the AF-box finder, seeded differently, often
 cuts it out. The colour models and `conf` are those of the seeded call.
@@ -857,7 +857,7 @@ cuts it out. The colour models and `conf` are those of the seeded call.
   near rule does not add them back. Thicker parts stay, so a multi-coloured subject that the AF-box
   finder under-segments keeps its coverage.
 
-Measured on r52's 840 test crops (836 plus R52_6464-6467): the camera mask was used on 502 and not on
+Measured on Magpie's 840 test crops (836 plus R52_6464-6467): the camera mask was used on 502 and not on
 245 (the rest have no seed or no camera mask). On the 520 unrated frames with a seed, IoU with the
 seeded mask has median 1.000, 51 frames under 0.99 and none under 0.9; on 53 frames where YOLO is clean
 and the camera mask under-segments, none loses more than 10 % of the mask. Literal intersection of the
@@ -865,9 +865,9 @@ seed core with the camera mask was rejected: 7 of those 53 lost more than 10 %, 
 mask spread onto the leaves. Cost over the seeded call: +1.3 ms median per crop (71.6 vs 70.3 ms,
 single thread on a loaded machine).
 
-### Accuracy and speed in r52
+### Accuracy and speed in Magpie
 
-r52 (branch `subject-mode`, `analysis-scripts/focus_abs/subject_mode.py eval`) rates the Subject mode
+Magpie (branch `subject-mode`, `analysis-scripts/focus_abs/subject_mode.py eval`) rates the Subject mode
 with `p = logistic(b0 + b_c es_c50_best + b_n es_n50_best + b_ob ob_q25_best)` per source, on the 249
 frames the author rated (91 sharp; leave one burst out, 95 % intervals from 2000 burst-cluster bootstrap
 draws; pass = sharp or likely against the rating sharp; the all-fail classifier scores 0.635):
@@ -885,11 +885,11 @@ view for frames whose box lagged, not a replacement. The mask-aware call beats t
 baseline by 0.03 to 0.06 in accuracy and AUC for every source. `*_all` scores higher than `*_best`
 on the rated frames; the zone (3 x 3, cover 0.5) was chosen on unrated frames before the ratings
 were read (mean AUC against a pseudo-label: 1 x 1 0.699, 2 x 2 0.759, 3 x 3 0.837 at cover 0.5), and
-both are reported. The full table, the 8 lagged-box frames and the R52_6465 case are in r52's
+both are reported. The full table, the 8 lagged-box frames and the R52_6465 case are in Magpie's
 `docs/viewer/FOCUS-MODEL.md` ("Subject mode and subject sources").
 
 Speed (Zen 5, AVX-512 path): the seeded finder alone 28.0 ms median, 60.9 ms p95, 168.8 ms max per
-crop (flat regions cost 130 to 180 ms in the max-flow). In r52, Camera end to end (region decode,
+crop (flat regions cost 130 to 180 ms in the max-flow). In Magpie, Camera end to end (region decode,
 finder, both feature calls, Python glue) is 117.6 ms median per frame in one process and 204.8 ms at
 the viewer's `-j 2` (4 workers).
 
@@ -900,7 +900,7 @@ the 16 px blocks of the analysed region (box + 32 px), by mean local range. A bl
 crushed shadow (0) has zero range and zero residual variance, so its blocks won that quarter: on frames
 with a large clipped area `noise_sigma` came out NaN (median block sigma 0) or far too low, the grain
 estimate read the wrong blocks, the NLF-normalised features were scaled wrongly, and with a NaN noise
-there were no outline points. In the r52 viewer cache 59 of 6649 frames had `noise_sigma` NaN. On one
+there were no outline points. In the Magpie viewer cache 59 of 6649 frames had `noise_sigma` NaN. On one
 ISO 800 frame 738 of the 1137 selected blocks had 1/16 or more of their pixels clipped and 616 had
 sigma 0; on an ISO 1600 frame the estimate was 0.42 against 0.63 on a clean part of the same box.
 
@@ -914,7 +914,7 @@ block is clipped the estimate stays NaN. Regression test: `tests/sharp_test.cpp`
 textured noisy scene with 45 % blown, at 255 or near-white noisy 252, plus a crushed strip must match the
 clean region's own estimate within 5 %; the old code gave 20 % low noise and 3.6x too much grain at 252).
 
-**Evaluation** (r52 viewer box-only batch path, embedded JPEG, old and new library on the same frames:
+**Evaluation** (Magpie viewer box-only batch path, embedded JPEG, old and new library on the same frames:
 the 854 frames of the labelled set used for the RAW study, the 59 NaN frames, 1000 random cached frames;
 1790 frames in all):
 
@@ -923,7 +923,7 @@ the 854 frames of the labelled set used for the RAW study, the 59 NaN frames, 10
 - Among the 199 frames with a finite estimate before and after that changed: new / old median 1.004,
   5 - 95 % 0.999 - 1.555, 178 up and 21 down, 23 frames change by more than 10 % (up to x375, where the
   old estimate was 0.002). Clipped blocks bias the estimate down, so the fix mostly raises it.
-- Library p (`fa_p` in r52): changed on 255 frames, median |dp| 0.0017, 95th percentile 0.146, max 0.47;
+- Library p (`fa_p` in Magpie): changed on 255 frames, median |dp| 0.0017, 95th percentile 0.146, max 0.47;
   the band changed on 22 frames.
 - On the 854 labelled frames only 36 frames change (|dp| at most 0.0043).
 

@@ -2,7 +2,7 @@
 /* Burst subject tracking, prototype (sharp_track_peaks, sharp_track_match): weighted normalised
  * cross-correlation of a template over a grey search image, coarse to fine, over a few template scales.
  *
- * The caller (r52 field/track.py) keeps the tracker state: the template (a grey patch of the
+ * The caller (Magpie field/track.py) keeps the tracker state: the template (a grey patch of the
  * subject on a downscaled frame), its weights (the subject mask, so background inside the box counts
  * less), the predicted centre and the search radius. This function only does the search:
  *

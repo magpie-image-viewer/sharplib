@@ -6,7 +6,7 @@
  *   - without a cue (NULL, or map NULL) the results are bit-identical to sharp_subject_rgb,
  *     sharp_subject_rgb_seeded and sharp_crawl_at;
  *   - with the map the cue still finds the ellipse (IoU >= 0.9, no worse than colour alone), unseeded and in a
- *     crawl. The cue's gain on real frames is measured in r52's notes, not here (the unseeded finder's stuff
+ *     crawl. The cue's gain on real frames is measured in Magpie's notes, not here (the unseeded finder's stuff
  *     rule rejects a synthetic subject of the background's own colours with or without the cue);
  *   - a map of NaN only and a map rectangle outside the image are handled (no crash, SHARP_OK);
  *   - hostile cue arguments (bad sizes, lo / hi, negative weights, NaN, an inverted rect) return SHARP_E_ARG.

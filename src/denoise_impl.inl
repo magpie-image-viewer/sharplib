@@ -2,7 +2,7 @@
 /* RAW denoiser, compiled once per ISA. Included by denoise_<isa>.cpp with SHARP_ISA_NS and
  * POCKETFFT_NAMESPACE set (see rawfeat_impl.inl for why each unit has its own pocketfft namespace).
  *
- * Reference: the r52 denoise spike's numpy prototype (dn.py, wiener()). Two passes over the 64 x 64 tiles
+ * Reference: the Magpie denoise spike's numpy prototype (dn.py, wiener()). Two passes over the 64 x 64 tiles
  * (hop 32, sqrt periodic Hann window):
  *   1. statistics: per tile the plane means, the noise model N and the pooled P, C, C12 per bin;
  *      then kappa, the optional box average over neighbouring tiles and the gain per bin;

@@ -14,8 +14,8 @@ Reported:
   1. agreement with the YOLO mask on the frames where YOLO found a subject with conf >= 0.5 (a proxy:
      YOLO masks are not ground truth; they leak into occluders too): IoU median / mean, precision
      (share of the finder's mask inside YOLO's), recall;
-  2. the focus score with the finder's mask: its subject features (r52 focus_abs.measure_subject, the same
-     function the viewer uses, fed the finder's mask in place of YOLO's) go through r52's
+  2. the focus score with the finder's mask: its subject features (Magpie focus_abs.measure_subject, the same
+     function the viewer uses, fed the finder's mask in place of YOLO's) go through Magpie's
      analysis-scripts/focus_abs/cpp_model.py, leave-one-burst-out on the user's ratings; the model row
      that matches the viewer is 'fa4 + legacy p, contrast band' (p_bird refitted per fold). Its accuracy
      is compared with the YOLO reference, paired, with a cluster bootstrap over bursts.
@@ -30,8 +30,8 @@ for _v in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
-R52 = _paths.repo()
-sys.path.insert(0, R52)
+MAGPIE = _paths.repo()
+sys.path.insert(0, MAGPIE)
 import numpy as np                              # noqa: E402
 import pandas as pd                             # noqa: E402
 from PIL import Image                           # noqa: E402
@@ -127,7 +127,7 @@ def main():
     if len(ag):
         summ.update(yolo_frames=len(ag), iou_median=float(np.median(ag[:, 0])), iou_mean=float(ag[:, 0].mean()),
                     precision=float(np.nanmean(ag[:, 1])), recall=float(ag[:, 2].mean()))
-    txt = subprocess.run([sys.executable, f'{R52}/analysis-scripts/focus_abs/cpp_model.py', '--box', BOX, '--det',
+    txt = subprocess.run([sys.executable, f'{MAGPIE}/analysis-scripts/focus_abs/cpp_model.py', '--box', BOX, '--det',
                           f'{out}/det.csv', '--out', f'{out}/oof.csv', '--boot', str(a.boot)],
                          capture_output=True, text=True)
     open(f'{out}/cpp_model.txt', 'w').write(txt.stdout + txt.stderr)

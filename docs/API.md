@@ -72,7 +72,7 @@ embedded JPEG: unknown or damaged layout), `SHARP_E_HEVC -7` (an HDR PQ CR3).
 CR3 bodies: the front end reads the first track's sample (the full-size JPEG) of CR3s from every
 Canon body that writes one. It was checked on 66 JPEG-bearing CR3s from 28 bodies (EOS R-series,
 M-series, DSLRs from the 250D to the 1D X Mark III and four PowerShots; RAW and C-RAW, full frame and
-crop; the list is in the r52 repository's docs/CR3-COMPATIBILITY.md): the JPEG bytes
+crop; the list is in the Magpie repository's docs/CR3-COMPATIBILITY.md): the JPEG bytes
 equal `field/cr3.read_cr3` and `sharp_measure_cr3` equals `sharp_measure_jpeg` on those bytes and the
 turbojpeg path (`SHARP_JPEG=turbo`) bit for bit. In HDR PQ mode (seen on EOS R5 Mark II and R8
 samples) the first track, the preview and the thumbnail are HEVC and there is no JPEG: the CRAW
@@ -143,7 +143,7 @@ as before, and their machine code is identical to a build without the debug API.
 
 Two noise-free fine-detail features of a RAW Bayer window, independent of the RAW decoder: the caller
 passes a `uint16` mosaic (the AF box plus a margin), its CFA phase, the black level per plane, the
-read-noise variance per plane and the ISO. They reproduce r52's `field/rawfeat.py` (the numpy reference,
+read-noise variance per plane and the ISO. They reproduce Magpie's `field/rawfeat.py` (the numpy reference,
 float32) to about 1e-6; the library computes in double precision.
 
 ```c
@@ -178,15 +178,15 @@ int    sharp_raw_lum_features(const uint16_t *win, int w, int h, ptrdiff_t strid
   feature NaN; invalid arguments (NULL pointers, a non-finite black, ob_var or ISO, ISO <= 0, a bad table)
   return `SHARP_E_ARG`. Each thread keeps up to 16 MB of scratch between calls.
 - `sharp_raw_ob_variance` takes an optical-black strip: per plane, the column means are removed and the
-  population variance of the rest is returned (r52 uses sensor columns 8 to 247 of the window rows plus
+  population variance of the rest is returned (Magpie uses sensor columns 8 to 247 of the window rows plus
   16 rows above and below).
 - `sharp_raw_noise_a` interpolates the table linearly in ISO and clamps outside it. The built-in table
-  (ISO 400 to 12800, EOS R5 Mark II) is the one the r52 merged model was fitted with.
+  (ISO 400 to 12800, EOS R5 Mark II) is the one the Magpie merged model was fitted with.
 
 ## RAW denoiser (display aid)
 
 A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image
-at full sensor resolution. r52 uses it only to show a denoised view next to the RAW grey crop; it feeds no
+at full sensor resolution. Magpie uses it only to show a denoised view next to the RAW grey crop; it feeds no
 score. The API has its own version, so `sharp_version()` stays 3.
 
 ```c
@@ -273,7 +273,7 @@ than 50 outline candidates or 20 gated points exist.
 ## Python
 
 ```python
-import sys; sys.path.insert(0, '<r52-sharplib>/python')
+import sys; sys.path.insert(0, '<sharplib>/python')
 import sharplib                                   # finds libsharp via SHARP_LIB, ../build, ../build/Release
 f = sharplib.measure_cr3(path, (x0, y0, x1, y1), iso)     # Features, f.as_dict()
 f = sharplib.measure_jpeg(jpeg_bytes, box, iso)

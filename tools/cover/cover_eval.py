@@ -9,7 +9,7 @@
 The rejected layouts of README "Tried and rejected" were measured at commit 332d2fd, whose SHARP_TILES took
 "layout,tile_min,q50,cand_scale" (src/internal.h there): e.g. 'measure anc 1', 'measure t80s 1,80,0.5,1',
 'measure ind5 5' (the layout that became the default).
-Outputs in $R52_DATA/sharplib_work/hiso/cover/: full_TAG.csv (837 frames), shift_TAG.csv (rated frames, box moved by dx, dy in
+Outputs in $MAGPIE_DATA/sharplib_work/hiso/cover/: full_TAG.csv (837 frames), shift_TAG.csv (rated frames, box moved by dx, dy in
 {-32,-16,0,16,32}), r2s_TAG_{192,384}.csv (real2, the same shifts), r2_/r1_TAG_{192,384}.csv, lad_TAG.csv,
 pair_TAG.csv (R52_6489 / 6490, shifted), place_TAG.csv (synthetic feature placement).
 
@@ -43,7 +43,7 @@ FULL = f'{W}/frames.csv'
 CLI = os.path.join(ROOT, 'build', 'sharp_cli')
 SPEC = ['es_c50', 'es_n50', 'ob_q25']
 SHIFTS = [(dx, dy) for dy in (-32, -16, 0, 16, 32) for dx in (-32, -16, 0, 16, 32)]
-PAIR = ['park1/100EOSR5/R52_6489.CR3', 'park1/100EOSR5/R52_6490.CR3']  # under R52_RAWS
+PAIR = ['park1/100EOSR5/R52_6489.CR3', 'park1/100EOSR5/R52_6490.CR3']  # under MAGPIE_RAWS
 PAIR_BOX = (3900, 2514, 4092, 2706)
 auc2 = lambda a, b: float((np.asarray(a)[:, None] > np.asarray(b)[None, :]).mean()
                           + 0.5 * (np.asarray(a)[:, None] == np.asarray(b)[None, :]).mean())
@@ -103,7 +103,7 @@ ladder_eval.measure(lad, '').to_csv(sys.argv[2], index=False)
 PLACE_CODE = r'''
 import os, sys, io, numpy as np, pandas as pd
 sys.path.insert(0, sys.argv[2])
-RAWS = os.environ.get('R52_RAWS') or sys.exit('R52_RAWS is not set: point it at the root directory of the CR3 raws')
+RAWS = os.environ.get('MAGPIE_RAWS') or sys.exit('MAGPIE_RAWS is not set: point it at the root directory of the CR3 raws')
 import sharplib
 from PIL import Image
 rows = []

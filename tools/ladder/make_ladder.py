@@ -13,8 +13,8 @@ re-encode (calibrated on flat fields) so the output matches the measured spectru
 
 Rungs: clean, 3200, 6400, 12800 (measured) and 25600 (12800 spectrum, sigma x the 6400 -> 12800 ratio).
 
-    python3 tools/ladder/make_ladder.py --frames $R52_DATA/sharplib_work/hiso/frames_lowiso_clean.csv \
-        --model $R52_DATA/sharplib_work/hiso/A/ladder/noise_model.npz --out $R52_DATA/sharplib_work/hiso/A/ladder
+    python3 tools/ladder/make_ladder.py --frames $MAGPIE_DATA/sharplib_work/hiso/frames_lowiso_clean.csv \
+        --model $MAGPIE_DATA/sharplib_work/hiso/A/ladder/noise_model.npz --out $MAGPIE_DATA/sharplib_work/hiso/A/ladder
 
 Writes OUT/rungs/<rung>/<nnn>_<file>.jpg and OUT/ladder.csv with columns
     idx, rung, iso_equiv, jpg, src_path, burst, rating, iso_src, crop_x0, crop_y0, box (x0,y0,x1,y1 in

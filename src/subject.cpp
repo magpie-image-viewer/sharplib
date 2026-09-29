@@ -1242,7 +1242,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
          * hx_in of the camera mask's cells in the seed, at least hx_cov of the seed core's weight covered, on
          * this grid with a cell = camera when at least half its pixels are). Otherwise (the camera mask empty,
          * mostly outside the seed, or a small part of it) the call is exactly the seeded call. Measured and
-         * rejected (r52 subject_mode/hybrid_x, 520 unrated set frames): the seed core AND the camera mask as the
+         * rejected (Magpie subject_mode/hybrid_x, 520 unrated set frames): the seed core AND the camera mask as the
          * colour seed (the literal seed intersection) loses subject parts of other colours that the camera
          * finder missed (7 of 53 frames with a clean detector mask and an under-segmented camera mask lose over
          * 10 % of the mask; 17 of 53 when those parts also give no first-model weight) and, on R52_6465, lets the

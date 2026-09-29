@@ -6,7 +6,7 @@ camera's AF point. It returns a set of sharpness features, a probability that th
 and a band (`sharp`, `likely`, `soft`, ...). It also contains a CPU subject finder that turns an AF box
 into a subject mask, and mask-aware versions of the measurements.
 
-The library was written for the Canon EOS R5 Mark II culling tools in the r52 repository, where it replaces a Python + numpy implementation that took about
+The library was written for the Canon EOS R5 Mark II culling tools in the Magpie repository, where it replaces a Python + numpy implementation that took about
 183 ms per frame. It works on any subject (people, animals, sport, products); nothing in it is specific
 to one kind of photograph.
 
@@ -180,7 +180,7 @@ including every feature field, the debug structure and the CR3 bodies checked, i
 accepted where it makes sense, and the debug functions return numpy arrays).
 
 ```python
-import sys; sys.path.insert(0, '<r52-sharplib>/python')
+import sys; sys.path.insert(0, '<sharplib>/python')
 import sharplib
 f = sharplib.measure_cr3(path, (x0, y0, x1, y1), iso)       # Features; f.p_sharp, f.as_dict()
 res = sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)
@@ -233,9 +233,9 @@ variables change the results and are not needed in normal use. `SHARP_SUBJ`, `SH
 `SHARP_SUBJ_V` exist only in a `SHARP_SUBJ_TUNE` build. The tests read `SHARP_TEST_MANIFEST` and
 `SHARP_TEST_EVERY` (default 120: test every 120th manifest frame).
 
-## How r52 uses the library
+## How Magpie uses the library
 
-r52 loads the library through ctypes:
+Magpie loads the library through ctypes:
 
 - `field/cppbox.py` mirrors `sharp_features` and the debug structure of library version 3, and refuses
   any other version;
@@ -245,11 +245,11 @@ r52 loads the library through ctypes:
   `sharp_measure_mask_u8`, `sharp_measure_mask_debug_u8`). Without them, the viewer's Camera subject
   source is off and everything else works.
 
-r52 finds the library through its `R52_SHARPLIB` environment variable (a library file or a folder), or
-else in `build/` or `build/Release/` of an r52-sharplib checkout next to the r52 checkout. On the 837-frame evaluation manifest, the Python path in r52 and the library
+Magpie finds the library through its `MAGPIE_SHARPLIB` environment variable (a library file or a folder), or
+else in `build/` or `build/Release/` of a sharplib checkout next to the Magpie checkout. On the 837-frame evaluation manifest, the Python path in Magpie and the library
 agree on the AF box, the band and `p_sharp` (within 2 float32 ulp) on every measurable frame.
 
-For a caller that needs r52's older "fa4" box features, the mapping is: `fa_tile75 = f.es_q75`,
+For a caller that needs Magpie's older "fa4" box features, the mapping is: `fa_tile75 = f.es_q75`,
 `fa_tiles = f.tiles`, `fa_hf = 1.5 * f.hf_snr + 0.75`, `fa_sn = f.noise_sigma`, `fa_ob = f.ob_med`,
 `fa_obn = round(f.ob_n / 0.45)`.
 
@@ -290,16 +290,16 @@ the texture measure (`tex/`, including the generator of `src/tex_prior.h`), the 
 (`subject/`) and `bench.sh`. They are not needed to build or use the library.
 
 They need Python 3 with numpy, pandas and Pillow; a few scripts in `tools/hiso` and `tools/tex` also
-need opencv-python. Several scripts import modules from an r52 checkout. The tools find their data
+need opencv-python. Several scripts import modules from a Magpie checkout. The tools find their data
 through environment variables (`tools/_paths.py`):
 
 | Variable | Meaning |
 |---|---|
-| `R52_REPO` | the r52 checkout (default: `../r52` next to this checkout) |
-| `R52_RAWS` | root of the CR3 raws (read only) |
-| `R52_DATA` | bulk work data: `sharplib_work/`, `testsel_work/`, `subject_cpu/`, ... |
-| `R52_BATCHES` | root of newer CR3 batches (read only) |
-| `R52_SCRATCH` | scratch directory (default: the system temporary directory) |
+| `MAGPIE_REPO` | the Magpie checkout (default: `../magpie` next to this checkout) |
+| `MAGPIE_RAWS` | root of the CR3 raws (read only) |
+| `MAGPIE_DATA` | bulk work data: `sharplib_work/`, `testsel_work/`, `subject_cpu/`, ... |
+| `MAGPIE_BATCHES` | root of newer CR3 batches (read only) |
+| `MAGPIE_SCRATCH` | scratch directory (default: the system temporary directory) |
 
 A script that needs an unset variable stops with a message naming it. The test sets themselves (raw
 files and ratings) are not part of this repository, so the figures in the research notes cannot be

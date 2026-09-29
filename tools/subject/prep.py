@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build the subject-finder test set: for every single-box frame of the r52 test selection, the
+"""Build the subject-finder test set: for every single-box frame of the Magpie test selection, the
 detector's search region in colour plus the YOLO reference subject (box, confidence, mask).
 
-    R52_SUBJECT_CLASSES=bird <r52 detector venv>/bin/python tools/subject/prep.py [--out DIR] [-j 8]
+    MAGPIE_SUBJECT_CLASSES=bird <Magpie detector venv>/bin/python tools/subject/prep.py [--out DIR] [-j 8]
 
 Per frame (id = dir__file stem) DIR gets:
   <id>.png       the search region (field/subject.search_region: the AF box grown and shifted along its
@@ -15,8 +15,8 @@ box / prev (AF box and the previous frame's box, full-res px), frozen, and yolo 
 A CPU subject finder reads <id>.png and the AF box in region pixels ((box - R[:2]) / sc) and writes a
 mask on the same grid; tools/subject/eval.py scores it.
 
-The frame list, the burst geometry (previous box, frozen flag) and the detector come from the r52
-checkout (R52_REPO, default: the sibling checkout ../r52): the same frames as
+The frame list, the burst geometry (previous box, frozen flag) and the detector come from the Magpie
+checkout (MAGPIE_REPO, default: the sibling checkout ../magpie): the same frames as
 analysis-scripts/focus_abs/cpp_model.py rates. The raws are only read. For a small extra set of hand-picked
 frames from another shoot, pass its --cache, --raw, --out and --only STEM ...
 """
@@ -27,9 +27,9 @@ for _v in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
-R52 = _paths.repo()
-sys.path.insert(0, R52)
-sys.path.insert(0, os.path.join(R52, 'analysis-scripts', 'park1-work', 'focus_abs'))
+MAGPIE = _paths.repo()
+sys.path.insert(0, MAGPIE)
+sys.path.insert(0, os.path.join(MAGPIE, 'analysis-scripts', 'park1-work', 'focus_abs'))
 import numpy as np                              # noqa: E402
 from PIL import Image                           # noqa: E402
 from field import cr3, subject, tjdec           # noqa: E402
@@ -87,7 +87,7 @@ def main():
     a = ap.parse_args()
     import subject_park1
     if not subject.available():
-        sys.exit('no detector (run with the r52 detector venv)')
+        sys.exit('no detector (run with the Magpie detector venv)')
     from field import det_backend
     det_backend.serve_in_thread(subject.session())
     os.makedirs(a.out, exist_ok=True)

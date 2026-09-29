@@ -15,7 +15,7 @@ Each entry states how the work is used and why its license is compatible with GP
 | GrabCut; Boykov-Kolmogorov max-flow; structure tensor and coherence; Loeffler-Ligtenberg-Moschytz IDCT | Published methods, implemented from the papers | Not applicable (algorithms) | Not applicable |
 | Canon CR3 format documentation (lclevy/canon_cr3) | Documentation of the file layout only; no code used | Not applicable | Not applicable |
 | numpy, pandas, Pillow, opencv-python | Used by the Python research tools in `tools/`; not needed by the library | BSD-3-Clause, BSD-3-Clause, MIT-CMU, Apache-2.0 and MIT | Yes |
-| r52 (`field` package and scripts) | Imported by some research tools from a separate checkout | GPL-3.0-or-later (same author) | Yes |
+| Magpie (`field` package and scripts) | Imported by some research tools from a separate checkout | GPL-3.0-or-later (same author) | Yes |
 
 ## Derived code
 
@@ -114,5 +114,5 @@ are installed separately and not included in this repository:
 | Pillow | MIT-CMU (a Historical Permission Notice and Disclaimer variant) |
 | opencv-python | Apache-2.0 for OpenCV 4.5 and later; MIT for the packaging scripts. The binary wheels bundle further libraries under their own licenses. |
 
-All four are compatible with GPL-3.0-or-later. Some tools also import modules from the r52 repository,
+All four are compatible with GPL-3.0-or-later. Some tools also import modules from the Magpie repository,
 which is by the same author and licensed under GPL-3.0-or-later.

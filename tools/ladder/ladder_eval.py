@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Measure every rung of the ISO ladder with the library and report invariance against the clean rung.
 
-    SHARP_LIB=build/libsharp.so python3 tools/ladder/ladder_eval.py --ladder $R52_DATA/sharplib_work/hiso/A/ladder/ladder.csv \
-        --out $R52_DATA/sharplib_work/hiso/A/r1_ladder_feats.csv [--isa avx512] [--r52 <r52 checkout>]
+    SHARP_LIB=build/libsharp.so python3 tools/ladder/ladder_eval.py --ladder $MAGPIE_DATA/sharplib_work/hiso/A/ladder/ladder.csv \
+        --out $MAGPIE_DATA/sharplib_work/hiso/A/r1_ladder_feats.csv [--isa avx512] [--magpie <Magpie checkout>]
 
 Per rung it prints, for each feature, the median difference to the clean rung of the same frame
 (bias) and the half inter-quartile range of that difference (spread, robust), plus the share of frames
 where the feature became or stopped being available (NaN changes); then the band agreement with the
 clean rung and the pass/fail flips (pass = band sharp or likely), for the library's own model and,
-with --r52, for r52's fa4 classifier with the library box features swapped in (fa4_swap.py mapping,
+with --magpie, for Magpie's fa4 classifier with the library box features swapped in (fa4_swap.py mapping,
 detector features unchanged). The ISO passed to the model is the rung's equivalent ISO (clean: the
 frame's own ISO), as in production.
 """
@@ -53,8 +53,8 @@ def measure(lad, isa):
     return pd.DataFrame(rows)
 
 
-def fa4_bands(m, r52, frames, det_path):
-    sys.path.insert(0, r52)
+def fa4_bands(m, magpie, frames, det_path):
+    sys.path.insert(0, magpie)
     from field import focus_abs
     det = pd.read_csv(det_path)
     det = det.set_index(det.dir + '/' + det.file)
@@ -118,7 +118,7 @@ def main():
     ap.add_argument('--ladder', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--isa', default='')
-    ap.add_argument('--r52', default='')
+    ap.add_argument('--magpie', default='')
     ap.add_argument('--frames', default=f'{SSD}/sharplib_work/hiso/frames_lowiso_clean.csv')
     ap.add_argument('--det', default=f'{SSD}/testsel_work/det_ncnn32.csv')
     ap.add_argument('--reuse', action='store_true', help='report from an existing --out CSV')
@@ -129,8 +129,8 @@ def main():
         lad = pd.read_csv(a.ladder, dtype={'rating': str})
         m = measure(lad, a.isa)
         m['lib'] = m.band_name
-        if a.r52:
-            m['fa4swap'] = fa4_bands(m, a.r52, a.frames, a.det)
+        if a.magpie:
+            m['fa4swap'] = fa4_bands(m, a.magpie, a.frames, a.det)
         m.to_csv(a.out, index=False)
     cols = ['lib'] + (['fa4swap'] if 'fa4swap' in m.columns else [])
     print(report(m, cols))

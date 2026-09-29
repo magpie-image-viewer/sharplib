@@ -9,7 +9,7 @@ their mean residual variance gives sigma(brightness), and their Hann-windowed po
 noise power spectrum (NPS). The NPS shape is stored normalised to mean 1 (so it integrates to a
 unit variance), per ISO, from the mid-tone bins.
 
-    python3 tools/ladder/noise_model.py --frames $R52_DATA/sharplib_work/frames.csv --out $R52_DATA/sharplib_work/hiso/A/ladder/noise_model.npz
+    python3 tools/ladder/noise_model.py --frames $MAGPIE_DATA/sharplib_work/frames.csv --out $MAGPIE_DATA/sharplib_work/hiso/A/ladder/noise_model.npz
 
 Writes the .npz (iso, bin_lo, bin_hi, sigma[iso, bin], count[iso, bin], nps[iso, 64, 64] fftshifted,
 nps_by_bright[iso, 3, 64, 64], hp_sigma[iso, bin]: the library's noise statistic (median std of Y - G1(Y)

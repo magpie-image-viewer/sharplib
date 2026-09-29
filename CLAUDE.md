@@ -9,7 +9,7 @@ repository. Read [README.md](README.md) first; [docs/API.md](docs/API.md) is the
 `sharp` is a C++17 library with a C ABI that rates focus sharpness around an autofocus box in camera
 JPEGs and Canon CR3 files. It also has a CPU subject finder (a GrabCut-style segmentation seeded from
 the AF box) and a crop-only JPEG luma decoder. A ctypes binding lives in `python/sharplib.py`. The
-main consumer is the r52 project (a separate repository), which loads the library through its
+main consumer is the Magpie project (a separate repository), which loads the library through its
 `field/cppbox.py` wrapper.
 
 ## Layout
@@ -61,7 +61,7 @@ Run every test after any change to `src/`, and force each ISA path when a kernel
 - **Debug and mask units must not change the normal path.** The `_dbg` and `_mask` units are
   separate instantiations of the same template; the plain kernels must compile to the same code
   whether or not the debug or mask features exist.
-- **C ABI stability.** `include/sharp.h` is the contract with `python/sharplib.py` and with r52's
+- **C ABI stability.** `include/sharp.h` is the contract with `python/sharplib.py` and with Magpie's
   `field/cppbox.py`. Append fields to the end of structs only. When a struct layout changes, bump
   `SHARP_VERSION` (or `SHARP_DEBUG_VERSION` for the debug structs) and update both bindings in the
   same change.
@@ -94,15 +94,15 @@ repository. The tools find them through environment variables, resolved in `tool
 
 | Variable | Meaning |
 |---|---|
-| `R52_REPO` | The r52 checkout (default: the sibling directory `../r52`). |
-| `R52_RAWS` | Root of the CR3 raws. Read only. |
-| `R52_DATA` | Bulk work data (`sharplib_work/`, `testsel/`, `subject_cpu/`, ...). |
-| `R52_BATCHES` | Root of newer CR3 batches. Read only. |
-| `R52_SCRATCH` | Scratch directory (default: the system temporary directory). |
+| `MAGPIE_REPO` | The Magpie checkout (default: the sibling directory `../magpie`). |
+| `MAGPIE_RAWS` | Root of the CR3 raws. Read only. |
+| `MAGPIE_DATA` | Bulk work data (`sharplib_work/`, `testsel/`, `subject_cpu/`, ...). |
+| `MAGPIE_BATCHES` | Root of newer CR3 batches. Read only. |
+| `MAGPIE_SCRATCH` | Scratch directory (default: the system temporary directory). |
 
 A tool stops with a message naming the variable when one it needs is unset. Never hard-code absolute
-paths in tracked files; in documentation use the placeholders `<repo>/`, `<r52-sharplib>/`,
-`$R52_RAWS/`, `$R52_DATA/`, `$R52_BATCHES/` and `<scratch>/`. Never write into the raw directories.
+paths in tracked files; in documentation use the placeholders `<repo>/`, `<sharplib>/`,
+`$MAGPIE_RAWS/`, `$MAGPIE_DATA/`, `$MAGPIE_BATCHES/` and `<scratch>/`. Never write into the raw directories.
 
 ## Style
 

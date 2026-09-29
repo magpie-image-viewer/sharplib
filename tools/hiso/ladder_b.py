@@ -4,7 +4,7 @@
 JPEG crop per frame and rung) with this library and report invariance against the clean rung for any
 feature columns (tools/ladder/ladder_eval.py is the main ladder report).
 
-    SHARP_LIB=build/libsharp.so ladder_b.py --ladder $R52_DATA/sharplib_work/hiso/A/ladder/ladder.csv --out feats.csv [--feats a,b,...]
+    SHARP_LIB=build/libsharp.so ladder_b.py --ladder $MAGPIE_DATA/sharplib_work/hiso/A/ladder/ladder.csv --out feats.csv [--feats a,b,...]
 """
 import argparse, os, sys
 import numpy as np, pandas as pd

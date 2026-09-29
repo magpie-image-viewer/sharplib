@@ -4,9 +4,9 @@
 
 Joins the box-only frame cache (AF box, ISO, image size, fa4 box features), the testsel map
 (user rating, reason, burst), the detector CSV (subject box, fa_s_* features) and the current
-model's band computed as the viewer does (field.focus_abs.classify, imported from the r52 repo).
+model's band computed as the viewer does (field.focus_abs.classify, imported from the Magpie repo).
 
-    python3 tools/make_manifest.py --repo /path/to/r52 --out $R52_DATA/sharplib_work/frames.csv
+    python3 tools/make_manifest.py --repo /path/to/magpie --out $MAGPIE_DATA/sharplib_work/frames.csv
 
 The manifest holds one row per single-box frame with a finite fa_hf: path, dir, file, burst,
 reason, rating, iso, img_w, img_h, af_box, subj_box, the fa4 features, fa4 p and band.

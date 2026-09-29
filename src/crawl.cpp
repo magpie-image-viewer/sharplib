@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Burst subject tracking, prototype: one Crawl Tracker step at a candidate box (sharp_crawl_at).
  *
- * The r52 Crawl Tracker (field/track.py) follows the subject by crawling it with the Region Crawler (the
+ * The Magpie Crawl Tracker (field/track.py) follows the subject by crawling it with the Region Crawler (the
  * seeded subject finder, sharp_subject_rgb_seeded) at the predicted or NCC-matched box on every frame. This
  * function does one such crawl:
  *

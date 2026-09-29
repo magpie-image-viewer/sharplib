@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Score the library's features against the user's ratings and the fa4 baseline.
 
-    python3 tools/evaluate.py --frames $R52_DATA/sharplib_work/frames.csv \
-        --box $R52_DATA/sharplib_work/v2/feat_avx512.csv [--subj $R52_DATA/sharplib_work/v2/feat_subj.csv]
+    python3 tools/evaluate.py --frames $MAGPIE_DATA/sharplib_work/frames.csv \
+        --box $MAGPIE_DATA/sharplib_work/v2/feat_avx512.csv [--subj $MAGPIE_DATA/sharplib_work/v2/feat_subj.csv]
 
 frames.csv comes from tools/make_manifest.py (user rating, burst, ISO, fa4 features and band);
 the feature CSVs from sharp_cli (AF box run, and optionally the run on the detector's subject box).

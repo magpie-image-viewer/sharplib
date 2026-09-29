@@ -179,7 +179,7 @@ int main()
             }
     }
 
-    /* the documented defaults (include/sharp.h, docs/API.md): r52's display panel relies on them */
+    /* the documented defaults (include/sharp.h, docs/API.md): Magpie's display panel relies on them */
     {
         sharp_dn_params p;
         sharp_dn_params_default(&p);

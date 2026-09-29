@@ -117,7 +117,7 @@ struct Params {
     /* mask-aware features (sharp_measure_mask_*): a tile is measured when at least mask_cover of it lies in
      * the band (the mask dilated by mask_band px); the sharpest zone is a mask_zone x mask_zone block of
      * tiles. Environment overrides SHARP_MASK_ZONE (1-4) and SHARP_MASK_COVER (0-1) for tuning runs. */
-    int mask_zone = 3;              /* chosen on unrated frames, r52 subject_mode.py select */
+    int mask_zone = 3;              /* chosen on unrated frames, Magpie subject_mode.py select */
     float mask_cover = 0.5f;
     int mask_band = 8;
     /* occluder rejection (occluder.cpp, sharp_measure_mask_ex_u8 with SHARP_MASK_REJECT): seeds are gated
@@ -125,7 +125,7 @@ struct Params {
      * (full res) of a seed; the ring is occ_ring px (full res) wide beyond the band. The flags then grow
      * along the occluder's edge line (occ_flood, occ_gap, occ_dang). A tile is rejected when at least
      * occ_frac of its strongest candidates are flagged. Chosen on unrated frames and synthetic occluders
-     * (r52 .scratch cxeval/cxan, docs/viewer/FOCUS-MODEL.md). Environment overrides SHARP_OCC_SEED,
+     * (Magpie .scratch cxeval/cxan, docs/viewer/FOCUS-MODEL.md). Environment overrides SHARP_OCC_SEED,
      * SHARP_OCC_LOW, SHARP_OCC_RHO, SHARP_OCC_FRAC, SHARP_OCC_XSEED, SHARP_OCC_FLOOD, SHARP_OCC_GAP and
      * SHARP_OCC_DANG for tuning runs. */
     float occ_seed = 0.32f, occ_low = 0.30f, occ_frac = 0.25f;

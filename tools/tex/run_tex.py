@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compute the texture measure (texlib) on crop sets, on the library's region (box + 32 px margin).
 
-    run_tex.py real2  --tex $R52_DATA/sharplib_work/hiso/tex --prior prior2_real1.npz --out real2_tx.csv
+    run_tex.py real2  --tex $MAGPIE_DATA/sharplib_work/hiso/tex --prior prior2_real1.npz --out real2_tx.csv
     run_tex.py crops  --crops DIR (extract_crops.py index) --prior ... --out rated_tx.csv
 Variants per row: grain = min(frame, prior) (tx), prior only (tx_p), frame only (tx_f).
 """
