@@ -63,6 +63,7 @@ endif()
 # which also runs on Zen 4 and Intel AVX-512 CPUs.
 if(MSVC)
   target_compile_options(sharp PRIVATE /O2 /fp:precise /EHsc)
+  target_compile_options(sharp PRIVATE /Zc:lambda)
   if(SHARP_X86)
     set_source_files_properties(${SHARP_AVX2_UNITS} PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
