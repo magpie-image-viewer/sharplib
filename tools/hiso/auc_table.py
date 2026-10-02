@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Univariate AUC (rated sharp vs not) of feature columns, by ISO bin. auc_table.py FEAT.csv col ..."""
+
 import sys, os
 import numpy as np
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..')); sys.path.insert(0, os.path.dirname(__file__))
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.dirname(__file__))
 import evaluate as ev, eval_b
+
 d, r = eval_b.load(eval_b.W + '/frames.csv', sys.argv[1])
 y = (r.rating == 'sharp').to_numpy(int)
 bins = [(0, 1600), (1600, 6400), (6400, 1e9), (0, 1e9)]

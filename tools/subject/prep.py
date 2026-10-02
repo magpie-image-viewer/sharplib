@@ -20,19 +20,22 @@ checkout (MAGPIE_REPO, default: the sibling checkout ../magpie): the same frames
 analysis-scripts/focus_abs/cpp_model.py rates. The raws are only read. For a small extra set of hand-picked
 frames from another shoot, pass its --cache, --raw, --out and --only STEM ...
 """
+
 import argparse, json, os, sys, time
 from concurrent.futures import ProcessPoolExecutor
+
 for _v in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(_v, '1')
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
+
 MAGPIE = _paths.repo()
 sys.path.insert(0, MAGPIE)
 sys.path.insert(0, os.path.join(MAGPIE, 'analysis-scripts', 'park1-work', 'focus_abs'))
-import numpy as np                              # noqa: E402
-from PIL import Image                           # noqa: E402
-from field import cr3, subject, tjdec           # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image  # noqa: E402
+from field import cr3, subject, tjdec  # noqa: E402
 
 SSD = _paths.data()
 LONG_MIN = 512
@@ -71,10 +74,22 @@ def work(a):
             mm = np.asarray(Image.fromarray(res['mask'].astype(np.uint8) * 255).resize((w, h), Image.BILINEAR)) >= 128
             xa, ya = int(round(x0)), int(round(y0))
             xs, ys = slice(max(0, xa), min(m.shape[1], xa + w)), slice(max(0, ya), min(m.shape[0], ya + h))
-            m[ys, xs] = mm[ys.start - ya:ys.stop - ya, xs.start - xa:xs.stop - xa] * 255
+            m[ys, xs] = mm[ys.start - ya : ys.stop - ya, xs.start - xa : xs.stop - xa] * 255
             Image.fromarray(m).save(f'{out}/{i}.yolo.png')
-    return dict(id=i, dir=f['dir'], file=f['file'], path=f['path'], W=W, H=H, R=R, sc=sc, box=box,
-                prev=None if prev is None else [float(v) for v in prev], frozen=bool(f['frozen']), yolo=y)
+    return dict(
+        id=i,
+        dir=f['dir'],
+        file=f['file'],
+        path=f['path'],
+        W=W,
+        H=H,
+        R=R,
+        sc=sc,
+        box=box,
+        prev=None if prev is None else [float(v) for v in prev],
+        frozen=bool(f['frozen']),
+        yolo=y,
+    )
 
 
 def main():
@@ -86,9 +101,11 @@ def main():
     ap.add_argument('--only', nargs='*', help='only these file stems (e.g. R52_6465), for a small extra set')
     a = ap.parse_args()
     import subject_park1
+
     if not subject.available():
         sys.exit('no detector (run with the Magpie detector venv)')
     from field import det_backend
+
     det_backend.serve_in_thread(subject.session())
     os.makedirs(a.out, exist_ok=True)
     frames = subject_park1.geometry(a.cache, a.raw)

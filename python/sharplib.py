@@ -17,30 +17,62 @@ library; numpy arrays are accepted where an image is expected but numpy is not r
 The library is looked up in SHARP_LIB (a full path), then next to this file, in ../build,
 ../build/Release, and on the system path.
 """
+
 import ctypes, ctypes.util, os, sys
 
 _FIELDS = [
-    ('version', ctypes.c_int), ('crop_w', ctypes.c_int), ('crop_h', ctypes.c_int), ('box', ctypes.c_int * 4),
+    ('version', ctypes.c_int),
+    ('crop_w', ctypes.c_int),
+    ('crop_h', ctypes.c_int),
+    ('box', ctypes.c_int * 4),
     ('noise_sigma', ctypes.c_float),
-    ('es_q50', ctypes.c_float), ('es_q75', ctypes.c_float), ('es_max', ctypes.c_float),
-    ('tiles', ctypes.c_int), ('tiles_total', ctypes.c_int), ('edge_px', ctypes.c_int),
-    ('hf_snr', ctypes.c_float), ('hp_snr', ctypes.c_float), ('band_energy', ctypes.c_float), ('hp_energy', ctypes.c_float),
-    ('ob_med', ctypes.c_float), ('ob_q25', ctypes.c_float), ('ob_q75', ctypes.c_float),
-    ('ob_n', ctypes.c_int), ('ob_cand', ctypes.c_int),
-    ('p_sharp', ctypes.c_float), ('band', ctypes.c_int), ('ms', ctypes.c_float),
-    ('noise_ref', ctypes.c_float), ('es_n50', ctypes.c_float), ('es_n75', ctypes.c_float), ('tiles_n', ctypes.c_int),
-    ('hf_n', ctypes.c_float), ('hp_n', ctypes.c_float),
-    ('es_c50', ctypes.c_float), ('es_c75', ctypes.c_float), ('tiles_c', ctypes.c_int),
-    ('tx', ctypes.c_float), ('tx_ok', ctypes.c_int), ('tx_s', ctypes.c_float), ('p_tex', ctypes.c_float),
+    ('es_q50', ctypes.c_float),
+    ('es_q75', ctypes.c_float),
+    ('es_max', ctypes.c_float),
+    ('tiles', ctypes.c_int),
+    ('tiles_total', ctypes.c_int),
+    ('edge_px', ctypes.c_int),
+    ('hf_snr', ctypes.c_float),
+    ('hp_snr', ctypes.c_float),
+    ('band_energy', ctypes.c_float),
+    ('hp_energy', ctypes.c_float),
+    ('ob_med', ctypes.c_float),
+    ('ob_q25', ctypes.c_float),
+    ('ob_q75', ctypes.c_float),
+    ('ob_n', ctypes.c_int),
+    ('ob_cand', ctypes.c_int),
+    ('p_sharp', ctypes.c_float),
+    ('band', ctypes.c_int),
+    ('ms', ctypes.c_float),
+    ('noise_ref', ctypes.c_float),
+    ('es_n50', ctypes.c_float),
+    ('es_n75', ctypes.c_float),
+    ('tiles_n', ctypes.c_int),
+    ('hf_n', ctypes.c_float),
+    ('hp_n', ctypes.c_float),
+    ('es_c50', ctypes.c_float),
+    ('es_c75', ctypes.c_float),
+    ('tiles_c', ctypes.c_int),
+    ('tx', ctypes.c_float),
+    ('tx_ok', ctypes.c_int),
+    ('tx_s', ctypes.c_float),
+    ('p_tex', ctypes.c_float),
 ]
 MODEL_LEGACY, MODEL_NOISE_ROBUST, MODEL_CONTRAST = 0, 1, 2
-DEBUG_VERSION = 3   # SHARP_DEBUG_VERSION the Debug structure below matches
+DEBUG_VERSION = 3  # SHARP_DEBUG_VERSION the Debug structure below matches
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
 ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
-ERRORS = {0: 'ok', -1: 'bad argument', -2: 'out of memory', -3: 'box too small', -4: 'jpeg decode failed',
-          -5: 'file read failed', -6: 'not a CR3 with an embedded JPEG',
-          -7: 'HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG',
-          -8: 'internal error (a C++ exception inside the library)'}
+ERRORS = {
+    0: 'ok',
+    -1: 'bad argument',
+    -2: 'out of memory',
+    -3: 'box too small',
+    -4: 'jpeg decode failed',
+    -5: 'file read failed',
+    -6: 'not a CR3 with an embedded JPEG',
+    -7: 'HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG',
+    -8: 'internal error (a C++ exception inside the library)',
+}
 
 
 class Features(ctypes.Structure):
@@ -59,63 +91,143 @@ class Features(ctypes.Structure):
 
 
 class Model(ctypes.Structure):
-    _fields_ = [('b0', ctypes.c_float), ('b_es', ctypes.c_float), ('b_hf', ctypes.c_float), ('b_hp', ctypes.c_float),
-                ('b_ob', ctypes.c_float), ('b_iso', ctypes.c_float), ('ob_missing', ctypes.c_float),
-                ('t_sharp', ctypes.c_float), ('t_likely', ctypes.c_float), ('t_unsure', ctypes.c_float),
-                ('ob_soft', ctypes.c_float), ('ob_min_n', ctypes.c_int), ('kind', ctypes.c_int), ('b_es2', ctypes.c_float)]
+    _fields_ = [
+        ('b0', ctypes.c_float),
+        ('b_es', ctypes.c_float),
+        ('b_hf', ctypes.c_float),
+        ('b_hp', ctypes.c_float),
+        ('b_ob', ctypes.c_float),
+        ('b_iso', ctypes.c_float),
+        ('ob_missing', ctypes.c_float),
+        ('t_sharp', ctypes.c_float),
+        ('t_likely', ctypes.c_float),
+        ('t_unsure', ctypes.c_float),
+        ('ob_soft', ctypes.c_float),
+        ('ob_min_n', ctypes.c_int),
+        ('kind', ctypes.c_int),
+        ('b_es2', ctypes.c_float),
+    ]
 
     def as_dict(self):
         return {n: getattr(self, n) for n, _ in self._fields_}
 
 
 class DebugTile(ctypes.Structure):
-    _fields_ = [('offset', ctypes.c_int), ('x0', ctypes.c_int), ('y0', ctypes.c_int), ('x1', ctypes.c_int),
-                ('y1', ctypes.c_int), ('cand_c', ctypes.c_int), ('cand_n', ctypes.c_int),
-                ('es_c', ctypes.c_float), ('es_n', ctypes.c_float)]
+    _fields_ = [
+        ('offset', ctypes.c_int),
+        ('x0', ctypes.c_int),
+        ('y0', ctypes.c_int),
+        ('x1', ctypes.c_int),
+        ('y1', ctypes.c_int),
+        ('cand_c', ctypes.c_int),
+        ('cand_n', ctypes.c_int),
+        ('es_c', ctypes.c_float),
+        ('es_n', ctypes.c_float),
+    ]
 
 
 class DebugPoint(ctypes.Structure):
-    _fields_ = [('x', ctypes.c_float), ('y', ctypes.c_float), ('sigma', ctypes.c_float), ('weight', ctypes.c_float),
-                ('ratio', ctypes.c_float), ('amp', ctypes.c_float), ('pass_', ctypes.c_int)]
+    _fields_ = [
+        ('x', ctypes.c_float),
+        ('y', ctypes.c_float),
+        ('sigma', ctypes.c_float),
+        ('weight', ctypes.c_float),
+        ('ratio', ctypes.c_float),
+        ('amp', ctypes.c_float),
+        ('pass_', ctypes.c_int),
+    ]
 
 
 class Debug(ctypes.Structure):
     """sharp_debug (include/sharp.h): buffers owned by the library, released by sharp_debug_free"""
+
     _P = ctypes.POINTER
     _fields_ = [
-        ('version', ctypes.c_int), ('isa', ctypes.c_int),
-        ('x0', ctypes.c_int), ('y0', ctypes.c_int), ('w', ctypes.c_int), ('h', ctypes.c_int), ('box', ctypes.c_int * 4),
+        ('version', ctypes.c_int),
+        ('isa', ctypes.c_int),
+        ('x0', ctypes.c_int),
+        ('y0', ctypes.c_int),
+        ('w', ctypes.c_int),
+        ('h', ctypes.c_int),
+        ('box', ctypes.c_int * 4),
         ('crop', _P(ctypes.c_float)),
-        ('noise_ref', ctypes.c_float), ('noise_sigma', ctypes.c_float), ('grain_energy', ctypes.c_float * 5),
-        ('grain_measured', ctypes.c_float * 5), ('grain_limit', ctypes.c_float * 5),
-        ('block', ctypes.c_int), ('blocks_x', ctypes.c_int), ('blocks_y', ctypes.c_int),
-        ('block_sigma', _P(ctypes.c_float)), ('block_range', _P(ctypes.c_float)), ('block_grey', _P(ctypes.c_float)),
-        ('block_used', _P(ctypes.c_uint8)), ('block_range_thr', ctypes.c_float),
-        ('grain_w', ctypes.c_int), ('grain_h', ctypes.c_int), ('grain_sigma', _P(ctypes.c_float)),
-        ('tile', ctypes.c_int), ('cell', ctypes.c_int), ('n_off', ctypes.c_int), ('offsets', ctypes.c_int * 8),
-        ('es_c50_off', ctypes.c_float * 8), ('es_n50_off', ctypes.c_float * 8),
-        ('tiles_c_off', ctypes.c_int * 8), ('tiles_n_off', ctypes.c_int * 8),
-        ('n_tiles', ctypes.c_int), ('tiles', _P(DebugTile)), ('edge_c', _P(ctypes.c_uint8)), ('edge_n', _P(ctypes.c_uint8)),
-        ('n_points', ctypes.c_int), ('points', _P(DebugPoint)), ('ob_amin', ctypes.c_float), ('ob_rstep', ctypes.c_float),
-        ('tex_energy', ctypes.c_float * 3), ('tex_grain', ctypes.c_float * 3), ('tex_fallback', ctypes.c_int),
-        ('model', Model), ('iso', ctypes.c_float), ('z', ctypes.c_float),
-        ('t_b0', ctypes.c_float), ('t_es', ctypes.c_float), ('t_es2', ctypes.c_float), ('t_hf', ctypes.c_float),
-        ('t_hp', ctypes.c_float), ('t_ob', ctypes.c_float), ('t_iso', ctypes.c_float),
-        ('ob_imputed', ctypes.c_int), ('es', ctypes.c_float), ('es2', ctypes.c_float), ('hf', ctypes.c_float),
+        ('noise_ref', ctypes.c_float),
+        ('noise_sigma', ctypes.c_float),
+        ('grain_energy', ctypes.c_float * 5),
+        ('grain_measured', ctypes.c_float * 5),
+        ('grain_limit', ctypes.c_float * 5),
+        ('block', ctypes.c_int),
+        ('blocks_x', ctypes.c_int),
+        ('blocks_y', ctypes.c_int),
+        ('block_sigma', _P(ctypes.c_float)),
+        ('block_range', _P(ctypes.c_float)),
+        ('block_grey', _P(ctypes.c_float)),
+        ('block_used', _P(ctypes.c_uint8)),
+        ('block_range_thr', ctypes.c_float),
+        ('grain_w', ctypes.c_int),
+        ('grain_h', ctypes.c_int),
+        ('grain_sigma', _P(ctypes.c_float)),
+        ('tile', ctypes.c_int),
+        ('cell', ctypes.c_int),
+        ('n_off', ctypes.c_int),
+        ('offsets', ctypes.c_int * 8),
+        ('es_c50_off', ctypes.c_float * 8),
+        ('es_n50_off', ctypes.c_float * 8),
+        ('tiles_c_off', ctypes.c_int * 8),
+        ('tiles_n_off', ctypes.c_int * 8),
+        ('n_tiles', ctypes.c_int),
+        ('tiles', _P(DebugTile)),
+        ('edge_c', _P(ctypes.c_uint8)),
+        ('edge_n', _P(ctypes.c_uint8)),
+        ('n_points', ctypes.c_int),
+        ('points', _P(DebugPoint)),
+        ('ob_amin', ctypes.c_float),
+        ('ob_rstep', ctypes.c_float),
+        ('tex_energy', ctypes.c_float * 3),
+        ('tex_grain', ctypes.c_float * 3),
+        ('tex_fallback', ctypes.c_int),
+        ('model', Model),
+        ('iso', ctypes.c_float),
+        ('z', ctypes.c_float),
+        ('t_b0', ctypes.c_float),
+        ('t_es', ctypes.c_float),
+        ('t_es2', ctypes.c_float),
+        ('t_hf', ctypes.c_float),
+        ('t_hp', ctypes.c_float),
+        ('t_ob', ctypes.c_float),
+        ('t_iso', ctypes.c_float),
+        ('ob_imputed', ctypes.c_int),
+        ('es', ctypes.c_float),
+        ('es2', ctypes.c_float),
+        ('hf', ctypes.c_float),
         ('hp', ctypes.c_float),
         ('features', Features),
         # debug version 3
-        ('n_grid', ctypes.c_int), ('grid_x', ctypes.c_int * 16), ('grid_y', ctypes.c_int * 16),
-        ('grid_es_c50', ctypes.c_float * 16), ('grid_es_n50', ctypes.c_float * 16),
-        ('grid_tiles_c', ctypes.c_int * 16), ('grid_tiles_n', ctypes.c_int * 16),
+        ('n_grid', ctypes.c_int),
+        ('grid_x', ctypes.c_int * 16),
+        ('grid_y', ctypes.c_int * 16),
+        ('grid_es_c50', ctypes.c_float * 16),
+        ('grid_es_n50', ctypes.c_float * 16),
+        ('grid_tiles_c', ctypes.c_int * 16),
+        ('grid_tiles_n', ctypes.c_int * 16),
     ]
 
 
 class SubjectFeatures(ctypes.Structure):
     """sharp_subject_features (include/sharp.h): mask-aware features of sharp_measure_mask_u8"""
-    _fields_ = [('es_c50_best', ctypes.c_float), ('es_n50_best', ctypes.c_float), ('ob_q25_best', ctypes.c_float),
-                ('es_c50_all', ctypes.c_float), ('es_n50_all', ctypes.c_float), ('ob_q25_all', ctypes.c_float),
-                ('tiles_q', ctypes.c_int), ('tiles_total', ctypes.c_int), ('zone', ctypes.c_int * 4), ('ms', ctypes.c_float)]
+
+    _fields_ = [
+        ('es_c50_best', ctypes.c_float),
+        ('es_n50_best', ctypes.c_float),
+        ('ob_q25_best', ctypes.c_float),
+        ('es_c50_all', ctypes.c_float),
+        ('es_n50_all', ctypes.c_float),
+        ('ob_q25_all', ctypes.c_float),
+        ('tiles_q', ctypes.c_int),
+        ('tiles_total', ctypes.c_int),
+        ('zone', ctypes.c_int * 4),
+        ('ms', ctypes.c_float),
+    ]
 
     def as_dict(self):
         return {n: (tuple(getattr(self, n)) if n == 'zone' else getattr(self, n)) for n, _ in self._fields_}
@@ -126,9 +238,18 @@ class SubjectFeatures(ctypes.Structure):
 
 class SubjectFeaturesEx(ctypes.Structure):
     """sharp_subject_features_ex (include/sharp.h): occluder rejection of sharp_measure_mask_ex_u8"""
-    _fields_ = [('es_c50_all_raw', ctypes.c_float), ('es_n50_all_raw', ctypes.c_float), ('ob_q25_all_raw', ctypes.c_float),
-                ('tiles_q_raw', ctypes.c_int), ('tiles_measured', ctypes.c_int), ('tiles_rejected', ctypes.c_int),
-                ('n_tiles', ctypes.c_int), ('reject_ms', ctypes.c_float), ('reserved', ctypes.c_int * 8)]
+
+    _fields_ = [
+        ('es_c50_all_raw', ctypes.c_float),
+        ('es_n50_all_raw', ctypes.c_float),
+        ('ob_q25_all_raw', ctypes.c_float),
+        ('tiles_q_raw', ctypes.c_int),
+        ('tiles_measured', ctypes.c_int),
+        ('tiles_rejected', ctypes.c_int),
+        ('n_tiles', ctypes.c_int),
+        ('reject_ms', ctypes.c_float),
+        ('reserved', ctypes.c_int * 8),
+    ]
 
     def as_dict(self):
         return {n: getattr(self, n) for n, _ in self._fields_ if n != 'reserved'}
@@ -136,15 +257,24 @@ class SubjectFeaturesEx(ctypes.Structure):
 
 class MaskTile(ctypes.Structure):
     """sharp_mask_tile (include/sharp.h): one tile of sharp_measure_mask_ex_u8"""
-    _fields_ = [('grid', ctypes.c_int), ('box', ctypes.c_int * 4), ('es_c', ctypes.c_float), ('es_n', ctypes.c_float),
-                ('cover', ctypes.c_float), ('occ_frac', ctypes.c_float), ('rejected', ctypes.c_int)]
+
+    _fields_ = [
+        ('grid', ctypes.c_int),
+        ('box', ctypes.c_int * 4),
+        ('es_c', ctypes.c_float),
+        ('es_n', ctypes.c_float),
+        ('cover', ctypes.c_float),
+        ('occ_frac', ctypes.c_float),
+        ('rejected', ctypes.c_int),
+    ]
 
 
-MASK_REJECT, MASK_KEEP_ALL = 1, 2      # SHARP_MASK_REJECT, SHARP_MASK_KEEP_ALL
+MASK_REJECT, MASK_KEEP_ALL = 1, 2  # SHARP_MASK_REJECT, SHARP_MASK_KEEP_ALL
 
 
 class Subject(ctypes.Structure):
     """sharp_subject (include/sharp.h): result of the subject finder"""
+
     _fields_ = [('box', ctypes.c_int * 4), ('conf', ctypes.c_float), ('area', ctypes.c_int), ('ms', ctypes.c_float)]
 
     def as_dict(self):
@@ -155,55 +285,100 @@ class RawNoise(ctypes.Structure):
     _fields_ = [('n', ctypes.c_int), ('iso', ctypes.POINTER(ctypes.c_double)), ('a', ctypes.POINTER(ctypes.c_double))]
 
 
-_RAWFEAT = [('version', ctypes.c_int), ('width', ctypes.c_int), ('height', ctypes.c_int)] + [
-    (n, ctypes.c_double) for n in ('lum_r2post', 'lum_z2_log10', 'z_b2', 'z_ref', 's_b2', 's_ref', 'r2', 'n_b2', 'n_ref')
-] + [('mean', ctypes.c_double * 4), ('noise', ctypes.c_double * 4), ('a', ctypes.c_double), ('w2', ctypes.c_double),
-     ('fft_ms', ctypes.c_double), ('total_ms', ctypes.c_double), ('reserved', ctypes.c_double * 8)]
-RAWFEAT_VERSION = 1   # SHARP_RAWFEAT_VERSION the RawFeat structure below matches
+_RAWFEAT = (
+    [('version', ctypes.c_int), ('width', ctypes.c_int), ('height', ctypes.c_int)]
+    + [
+        (n, ctypes.c_double)
+        for n in ('lum_r2post', 'lum_z2_log10', 'z_b2', 'z_ref', 's_b2', 's_ref', 'r2', 'n_b2', 'n_ref')
+    ]
+    + [
+        ('mean', ctypes.c_double * 4),
+        ('noise', ctypes.c_double * 4),
+        ('a', ctypes.c_double),
+        ('w2', ctypes.c_double),
+        ('fft_ms', ctypes.c_double),
+        ('total_ms', ctypes.c_double),
+        ('reserved', ctypes.c_double * 8),
+    ]
+)
+RAWFEAT_VERSION = 1  # SHARP_RAWFEAT_VERSION the RawFeat structure below matches
 CFAS = {'RGGB': 0, 'GRBG': 1, 'GBRG': 2, 'BGGR': 3}
 
 
 class RawFeat(ctypes.Structure):
     """sharp_rawfeat: RAW luminance features of one Bayer window (planes R, G1, G2, B)"""
+
     _fields_ = _RAWFEAT
 
     def as_dict(self):
-        return {n: (tuple(getattr(self, n)) if n in ('mean', 'noise') else getattr(self, n))
-                for n, _ in _RAWFEAT if n != 'reserved'}
+        return {
+            n: (tuple(getattr(self, n)) if n in ('mean', 'noise') else getattr(self, n))
+            for n, _ in _RAWFEAT
+            if n != 'reserved'
+        }
 
     def __repr__(self):
         return 'RawFeat(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
 
 
-_DN_PARAMS = [('est', ctypes.c_int), ('gain', ctypes.c_int), ('mono', ctypes.c_int), ('smooth', ctypes.c_int),
-              ('calib', ctypes.c_int), ('dc', ctypes.c_int), ('sectors', ctypes.c_int),
-              ('reserved_i', ctypes.c_int * 5), ('k_sig', ctypes.c_double), ('nscale', ctypes.c_double),
-              ('taper', ctypes.c_double), ('wmin', ctypes.c_double), ('reserved_d', ctypes.c_double * 4)]
-DENOISE_VERSION = 1   # SHARP_DENOISE_VERSION the structures below match
+_DN_PARAMS = [
+    ('est', ctypes.c_int),
+    ('gain', ctypes.c_int),
+    ('mono', ctypes.c_int),
+    ('smooth', ctypes.c_int),
+    ('calib', ctypes.c_int),
+    ('dc', ctypes.c_int),
+    ('sectors', ctypes.c_int),
+    ('reserved_i', ctypes.c_int * 5),
+    ('k_sig', ctypes.c_double),
+    ('nscale', ctypes.c_double),
+    ('taper', ctypes.c_double),
+    ('wmin', ctypes.c_double),
+    ('reserved_d', ctypes.c_double * 4),
+]
+DENOISE_VERSION = 1  # SHARP_DENOISE_VERSION the structures below match
 DN_EST = {'grb': 0, 'g1g2': 1, 'max': 2, 'psub': 3}
 DN_GAIN = {'model': 0, 'emp': 1, 'mix': 2, 'one': 3, 'id': 4}
 
 
 class DnParams(ctypes.Structure):
     """sharp_dn_params: parameters of the RAW denoiser"""
+
     _fields_ = _DN_PARAMS
 
 
-_DN_INFO = [('version', ctypes.c_int), ('width', ctypes.c_int), ('height', ctypes.c_int), ('tiles_x', ctypes.c_int),
-            ('tiles_y', ctypes.c_int), ('threads', ctypes.c_int), ('kappa', ctypes.c_double),
-            ('kappa_used', ctypes.c_double), ('ring_p', ctypes.c_double * 16), ('ring_c', ctypes.c_double * 16),
-            ('ring_c12', ctypes.c_double * 16), ('ring_w', ctypes.c_double * 16), ('a', ctypes.c_double),
-            ('stats_ms', ctypes.c_double), ('filter_ms', ctypes.c_double), ('total_ms', ctypes.c_double),
-            ('reserved', ctypes.c_double * 8)]
+_DN_INFO = [
+    ('version', ctypes.c_int),
+    ('width', ctypes.c_int),
+    ('height', ctypes.c_int),
+    ('tiles_x', ctypes.c_int),
+    ('tiles_y', ctypes.c_int),
+    ('threads', ctypes.c_int),
+    ('kappa', ctypes.c_double),
+    ('kappa_used', ctypes.c_double),
+    ('ring_p', ctypes.c_double * 16),
+    ('ring_c', ctypes.c_double * 16),
+    ('ring_c12', ctypes.c_double * 16),
+    ('ring_w', ctypes.c_double * 16),
+    ('a', ctypes.c_double),
+    ('stats_ms', ctypes.c_double),
+    ('filter_ms', ctypes.c_double),
+    ('total_ms', ctypes.c_double),
+    ('reserved', ctypes.c_double * 8),
+]
 
 
 class DnInfo(ctypes.Structure):
     """sharp_dn_info: diagnostics of one denoiser call"""
+
     _fields_ = _DN_INFO
 
     def as_dict(self):
-        return {n: (list(getattr(self, n)) if n.startswith('ring_') else getattr(self, n))
-                for n, _ in _DN_INFO if n != 'reserved'}
+        return {
+            n: (list(getattr(self, n)) if n.startswith('ring_') else getattr(self, n))
+            for n, _ in _DN_INFO
+            if n != 'reserved'
+        }
 
 
 class SharpError(RuntimeError):
@@ -255,60 +430,164 @@ def load():
     lib.sharp_model_set.argtypes = [P(Model)]
     lib.sharp_classify.argtypes = [P(Features), ctypes.c_float]
     lib.sharp_band_name.restype = ctypes.c_char_p
-    lib.sharp_measure_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int * 4,
-                                     ctypes.c_float, P(Features)]
-    lib.sharp_measure_f32.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int * 4,
-                                      ctypes.c_float, P(Features)]
+    lib.sharp_measure_u8.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_ssize_t,
+        ctypes.c_int * 4,
+        ctypes.c_float,
+        P(Features),
+    ]
+    lib.sharp_measure_f32.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_ssize_t,
+        ctypes.c_int * 4,
+        ctypes.c_float,
+        P(Features),
+    ]
     lib.sharp_measure_jpeg.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int * 4, ctypes.c_float, P(Features)]
     lib.sharp_jpeg_size.argtypes = [ctypes.c_char_p, ctypes.c_size_t, P(ctypes.c_int), P(ctypes.c_int)]
     lib.sharp_measure_cr3.argtypes = [ctypes.c_char_p, ctypes.c_int * 4, ctypes.c_float, P(Features)]
     lib.sharp_cr3_jpeg.argtypes = [ctypes.c_char_p, P(ctypes.c_uint64), P(ctypes.c_uint64), P(ctypes.c_void_p)]
     lib.sharp_free.argtypes = [ctypes.c_void_p]
-    lib.sharp_measure_cr3_batch.argtypes = [ctypes.c_int, P(ctypes.c_char_p), P(ctypes.c_int), P(ctypes.c_float),
-                                            ctypes.c_int, P(Features), P(ctypes.c_int)]
-    if hasattr(lib, 'sharp_debug_version'):   # debug API (absent in libraries built before it)
+    lib.sharp_measure_cr3_batch.argtypes = [
+        ctypes.c_int,
+        P(ctypes.c_char_p),
+        P(ctypes.c_int),
+        P(ctypes.c_float),
+        ctypes.c_int,
+        P(Features),
+        P(ctypes.c_int),
+    ]
+    if hasattr(lib, 'sharp_debug_version'):  # debug API (absent in libraries built before it)
         lib.sharp_debug_version.restype = ctypes.c_int
-        lib.sharp_measure_debug_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
-                                               ctypes.c_int * 4, ctypes.c_float, P(Features), P(Debug)]
+        lib.sharp_measure_debug_u8.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_int * 4,
+            ctypes.c_float,
+            P(Features),
+            P(Debug),
+        ]
         lib.sharp_measure_debug_f32.argtypes = lib.sharp_measure_debug_u8.argtypes
         lib.sharp_debug_free.argtypes = [P(Debug)]
     if hasattr(lib, 'sharp_subject_rgb'):
-        lib.sharp_subject_rgb.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int * 4,
-                                          P(Subject), ctypes.c_void_p]
-    if hasattr(lib, 'sharp_subject_rgb_seeded'):   # Subject-mode calls (absent in libraries built before them)
-        lib.sharp_subject_rgb_seeded.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
-                                                 ctypes.c_int * 4, ctypes.c_void_p, P(Subject), ctypes.c_void_p]
+        lib.sharp_subject_rgb.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_int * 4,
+            P(Subject),
+            ctypes.c_void_p,
+        ]
+    if hasattr(lib, 'sharp_subject_rgb_seeded'):  # Subject-mode calls (absent in libraries built before them)
+        lib.sharp_subject_rgb_seeded.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_int * 4,
+            ctypes.c_void_p,
+            P(Subject),
+            ctypes.c_void_p,
+        ]
     if hasattr(lib, 'sharp_subject_rgb_hybrid'):
-        lib.sharp_subject_rgb_hybrid.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
-                                                 ctypes.c_int * 4, ctypes.c_void_p, ctypes.c_void_p, P(Subject),
-                                                 ctypes.c_void_p, P(ctypes.c_int)]
+        lib.sharp_subject_rgb_hybrid.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_int * 4,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            P(Subject),
+            ctypes.c_void_p,
+            P(ctypes.c_int),
+        ]
     if hasattr(lib, 'sharp_measure_mask_u8'):
-        lib.sharp_measure_mask_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
-                                              ctypes.c_void_p, ctypes.c_float, P(SubjectFeatures)]
-        lib.sharp_measure_mask_debug_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
-                                                    ctypes.c_void_p, ctypes.c_float, P(SubjectFeatures), P(Debug)]
+        lib.sharp_measure_mask_u8.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_void_p,
+            ctypes.c_float,
+            P(SubjectFeatures),
+        ]
+        lib.sharp_measure_mask_debug_u8.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_void_p,
+            ctypes.c_float,
+            P(SubjectFeatures),
+            P(Debug),
+        ]
     if hasattr(lib, 'sharp_measure_mask_ex_u8'):
-        lib.sharp_measure_mask_ex_u8.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t,
-                                                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_float, ctypes.c_int,
-                                                 P(SubjectFeatures), P(SubjectFeaturesEx), ctypes.c_void_p, ctypes.c_int,
-                                                 P(Debug)]
-    if hasattr(lib, 'sharp_rawfeat_version'):   # RAW features (absent in libraries built before them)
+        lib.sharp_measure_mask_ex_u8.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_float,
+            ctypes.c_int,
+            P(SubjectFeatures),
+            P(SubjectFeaturesEx),
+            ctypes.c_void_p,
+            ctypes.c_int,
+            P(Debug),
+        ]
+    if hasattr(lib, 'sharp_rawfeat_version'):  # RAW features (absent in libraries built before them)
         u16, d4 = P(ctypes.c_uint16), ctypes.c_double * 4
         lib.sharp_rawfeat_version.restype = ctypes.c_int
         lib.sharp_raw_noise_table.argtypes = [ctypes.c_int, P(ctypes.c_double), P(ctypes.c_double)]
         lib.sharp_raw_noise_a.restype = ctypes.c_double
         lib.sharp_raw_noise_a.argtypes = [ctypes.c_double, P(RawNoise)]
         lib.sharp_raw_ob_variance.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4]
-        lib.sharp_raw_lum_features.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4, d4,
-                                               ctypes.c_double, P(RawNoise), ctypes.c_int, P(RawFeat)]
-    if hasattr(lib, 'sharp_denoise_version'):   # RAW denoiser (absent in older libraries)
+        lib.sharp_raw_lum_features.argtypes = [
+            u16,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_int,
+            d4,
+            d4,
+            ctypes.c_double,
+            P(RawNoise),
+            ctypes.c_int,
+            P(RawFeat),
+        ]
+    if hasattr(lib, 'sharp_denoise_version'):  # RAW denoiser (absent in older libraries)
         u16, d4 = P(ctypes.c_uint16), ctypes.c_double * 4
         lib.sharp_denoise_version.restype = ctypes.c_int
         lib.sharp_dn_params_default.restype = None
         lib.sharp_dn_params_default.argtypes = [P(DnParams)]
-        lib.sharp_raw_denoise_grey.argtypes = [u16, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.c_int, d4, d4,
-                                               d4, ctypes.c_double, P(RawNoise), P(DnParams), ctypes.c_int,
-                                               P(ctypes.c_float), ctypes.c_ssize_t, P(DnInfo)]
+        lib.sharp_raw_denoise_grey.argtypes = [
+            u16,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.c_int,
+            d4,
+            d4,
+            d4,
+            ctypes.c_double,
+            P(RawNoise),
+            P(DnParams),
+            ctypes.c_int,
+            P(ctypes.c_float),
+            ctypes.c_ssize_t,
+            P(DnInfo),
+        ]
     _lib = lib
     return lib
 
@@ -393,7 +672,9 @@ def measure_u8(img, box, iso=0.0, width=None, height=None, stride=None):
         rc = lib.sharp_measure_u8(ptr, width, height, stride, _box(box), float(iso), ctypes.byref(f))
         return _check(rc, f)
     buf = (ctypes.c_char * len(img)).from_buffer_copy(img)
-    rc = lib.sharp_measure_u8(ctypes.addressof(buf), width, height, stride or width, _box(box), float(iso), ctypes.byref(f))
+    rc = lib.sharp_measure_u8(
+        ctypes.addressof(buf), width, height, stride or width, _box(box), float(iso), ctypes.byref(f)
+    )
     return _check(rc, f)
 
 
@@ -428,11 +709,45 @@ def _debug_dict(d):
             return np.zeros(shape, dt)
         return np.ctypeslib.as_array(ptr, shape=(n,)).astype(dt, copy=True).reshape(shape)
 
-    out = {k: getattr(d, k) for k in ('version', 'isa', 'x0', 'y0', 'w', 'h', 'noise_ref', 'noise_sigma', 'block',
-                                      'blocks_x', 'blocks_y', 'block_range_thr', 'grain_w', 'grain_h', 'tile', 'cell',
-                                      'n_off', 'ob_amin', 'ob_rstep', 'iso', 'z', 't_b0', 't_es', 't_es2', 't_hf',
-                                      't_hp', 't_ob', 't_iso', 'ob_imputed', 'es', 'es2', 'hf', 'hp',
-                                      'tex_fallback')}
+    out = {
+        k: getattr(d, k)
+        for k in (
+            'version',
+            'isa',
+            'x0',
+            'y0',
+            'w',
+            'h',
+            'noise_ref',
+            'noise_sigma',
+            'block',
+            'blocks_x',
+            'blocks_y',
+            'block_range_thr',
+            'grain_w',
+            'grain_h',
+            'tile',
+            'cell',
+            'n_off',
+            'ob_amin',
+            'ob_rstep',
+            'iso',
+            'z',
+            't_b0',
+            't_es',
+            't_es2',
+            't_hf',
+            't_hp',
+            't_ob',
+            't_iso',
+            'ob_imputed',
+            'es',
+            'es2',
+            'hf',
+            'hp',
+            'tex_fallback',
+        )
+    }
     n = d.n_off
     out['isa_name'] = [k for k, v in ISAS.items() if v == d.isa][0] if d.isa in ISAS.values() else '?'
     out['box'] = tuple(d.box)
@@ -462,9 +777,10 @@ def _debug_dict(d):
     if d.n_points:
         raw = np.ctypeslib.as_array(ctypes.cast(d.points, ctypes.POINTER(ctypes.c_float)), shape=(d.n_points * 7,))
         pts[:] = raw.reshape(d.n_points, 7)
-        pts[:, 6] = np.ctypeslib.as_array(ctypes.cast(d.points, ctypes.POINTER(ctypes.c_int32)),
-                                          shape=(d.n_points * 7,)).reshape(d.n_points, 7)[:, 6]
-    out['points'] = pts   # columns: x, y, sigma, weight, ratio, amp, pass
+        pts[:, 6] = np.ctypeslib.as_array(
+            ctypes.cast(d.points, ctypes.POINTER(ctypes.c_int32)), shape=(d.n_points * 7,)
+        ).reshape(d.n_points, 7)[:, 6]
+    out['points'] = pts  # columns: x, y, sigma, weight, ratio, amp, pass
     return out
 
 
@@ -473,7 +789,9 @@ def _measure_debug(fn, ptr, width, height, stride, box, iso):
     if not hasattr(lib, 'sharp_debug_version'):
         raise SharpError('this libsharp has no debug API (sharp_debug_version missing)')
     if lib.sharp_debug_version() != DEBUG_VERSION:
-        raise SharpError('libsharp debug API version %d, this binding needs %d' % (lib.sharp_debug_version(), DEBUG_VERSION))
+        raise SharpError(
+            'libsharp debug API version %d, this binding needs %d' % (lib.sharp_debug_version(), DEBUG_VERSION)
+        )
     f, d = Features(), Debug()
     rc = fn(ptr, width, height, stride, _box(box), float(iso), ctypes.byref(f), ctypes.byref(d))
     try:
@@ -511,6 +829,7 @@ def _gray_ptr(img, what):
 def _mask_ptr(mask, width, height, what):
     """a C-contiguous width x height uint8 view of mask (bool or uint8; > 0 = subject) and the object holding it"""
     import numpy as np
+
     m = np.asarray(mask)
     if m.shape != (height, width):
         raise SharpError('%s: mask shape %r, image %r' % (what, m.shape, (height, width)))
@@ -560,11 +879,34 @@ def measure_mask_ex_u8(img, mask, iso=0.0, exclude=None, flags=MASK_REJECT, tile
     xp, keepx = _mask_ptr(exclude, width, height, 'measure_mask_ex_u8') if exclude is not None else (None, None)
     f, fx = SubjectFeatures(), SubjectFeaturesEx()
     tl = (MaskTile * tiles_cap)()
-    rc = lib.sharp_measure_mask_ex_u8(ptr, width, height, stride, mp, xp, float(iso), int(flags), ctypes.byref(f),
-                                      ctypes.byref(fx), ctypes.cast(tl, ctypes.c_void_p), tiles_cap, None)
+    rc = lib.sharp_measure_mask_ex_u8(
+        ptr,
+        width,
+        height,
+        stride,
+        mp,
+        xp,
+        float(iso),
+        int(flags),
+        ctypes.byref(f),
+        ctypes.byref(fx),
+        ctypes.cast(tl, ctypes.c_void_p),
+        tiles_cap,
+        None,
+    )
     _check(rc, f)
-    tiles = [dict(grid=t.grid, box=tuple(t.box), es_c=t.es_c, es_n=t.es_n, cover=t.cover, occ_frac=t.occ_frac,
-                  rejected=bool(t.rejected)) for t in tl[:min(fx.n_tiles, tiles_cap)]]
+    tiles = [
+        dict(
+            grid=t.grid,
+            box=tuple(t.box),
+            es_c=t.es_c,
+            es_n=t.es_n,
+            cover=t.cover,
+            occ_frac=t.occ_frac,
+            rejected=bool(t.rejected),
+        )
+        for t in tl[: min(fx.n_tiles, tiles_cap)]
+    ]
     return f, fx, tiles
 
 
@@ -573,6 +915,7 @@ def subject_rgb(rgb, box, seed=None):
     uint8 array, box (x0, y0, x1, y1) in its pixels, seed None or an H x W mask (> 0 = likely subject)
     -> (Subject, H x W uint8 mask: 255 subject, 0 elsewhere)"""
     import numpy as np
+
     lib = load()
     a = np.asarray(rgb)
     if a.dtype != np.uint8 or a.ndim != 3 or a.shape[2] != 3:
@@ -584,14 +927,16 @@ def subject_rgb(rgb, box, seed=None):
     m = np.zeros((height, width), np.uint8)
     mp = m.__array_interface__['data'][0]
     if seed is None:
-        rc = lib.sharp_subject_rgb(a.__array_interface__['data'][0], width, height, a.strides[0], _box(box),
-                                   ctypes.byref(out), mp)
+        rc = lib.sharp_subject_rgb(
+            a.__array_interface__['data'][0], width, height, a.strides[0], _box(box), ctypes.byref(out), mp
+        )
     else:
         if not hasattr(lib, 'sharp_subject_rgb_seeded'):
             raise SharpError('this libsharp has no seeded subject finder (sharp_subject_rgb_seeded missing)')
         sp, keep = _mask_ptr(seed, width, height, 'subject_rgb')
-        rc = lib.sharp_subject_rgb_seeded(a.__array_interface__['data'][0], width, height, a.strides[0], _box(box),
-                                          sp, ctypes.byref(out), mp)
+        rc = lib.sharp_subject_rgb_seeded(
+            a.__array_interface__['data'][0], width, height, a.strides[0], _box(box), sp, ctypes.byref(out), mp
+        )
     _check(rc, out)
     return out, m
 
@@ -600,6 +945,7 @@ def subject_rgb_hybrid(rgb, box, seed, cam=None):
     """sharp_subject_rgb_hybrid: the seeded finder with the AF-box finder's mask `cam` (None, or an H x W mask,
     > 0 = subject) as a check against thin occluders -> (Subject, H x W uint8 mask, how: 1 when cam was used)"""
     import numpy as np
+
     lib = load()
     if not hasattr(lib, 'sharp_subject_rgb_hybrid'):
         raise SharpError('this libsharp has no hybrid subject finder (sharp_subject_rgb_hybrid missing)')
@@ -614,8 +960,18 @@ def subject_rgb_hybrid(rgb, box, seed, cam=None):
     out = Subject()
     how = ctypes.c_int(0)
     m = np.zeros((height, width), np.uint8)
-    rc = lib.sharp_subject_rgb_hybrid(a.__array_interface__['data'][0], width, height, a.strides[0], _box(box),
-                                      sp, cp, ctypes.byref(out), m.__array_interface__['data'][0], ctypes.byref(how))
+    rc = lib.sharp_subject_rgb_hybrid(
+        a.__array_interface__['data'][0],
+        width,
+        height,
+        a.strides[0],
+        _box(box),
+        sp,
+        cp,
+        ctypes.byref(out),
+        m.__array_interface__['data'][0],
+        ctypes.byref(how),
+    )
     _check(rc, out)
     return out, m, how.value
 
@@ -692,6 +1048,7 @@ def _cfa(cfa):
 def _u16_ptr(img, what):
     """(pointer, width, height, row stride in elements, keep-alive) of a 2-D uint16 numpy array"""
     import numpy as np
+
     a = np.asarray(img)
     if a.ndim != 2 or a.dtype != np.uint16:
         raise ValueError('%s must be a 2-D uint16 array' % what)
@@ -744,13 +1101,22 @@ def raw_lum_features(win, cfa, black, ob_var, iso, table=None, threads=1):
         black = (black,) * 4
     t, _keep2 = _noise(table)
     out = RawFeat()
-    rc = lib.sharp_raw_lum_features(ptr, w, h, st, _cfa(cfa), (ctypes.c_double * 4)(*[float(v) for v in black]),
-                                    (ctypes.c_double * 4)(*[float(v) for v in ob_var]), float(iso),
-                                    None if t is None else ctypes.byref(t), int(threads), ctypes.byref(out))
+    rc = lib.sharp_raw_lum_features(
+        ptr,
+        w,
+        h,
+        st,
+        _cfa(cfa),
+        (ctypes.c_double * 4)(*[float(v) for v in black]),
+        (ctypes.c_double * 4)(*[float(v) for v in ob_var]),
+        float(iso),
+        None if t is None else ctypes.byref(t),
+        int(threads),
+        ctypes.byref(out),
+    )
     if rc not in (0, -3):
         raise SharpError('sharp_raw_lum_features: %s' % ERRORS.get(rc, rc))
     return rc, out
-
 
 
 def raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table=None, threads=1, **params):
@@ -759,6 +1125,7 @@ def raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table=None, threads=1, 
     params: fields of sharp_dn_params (est and gain may be given by name, see DN_EST, DN_GAIN; the filter's
     gain form is `form=`, since `gain` is the white-balance gain)."""
     import numpy as np
+
     lib = load()
     if not hasattr(lib, 'sharp_denoise_version') or lib.sharp_denoise_version() != DENOISE_VERSION:
         raise SharpError('this libsharp has no RAW denoiser of version %d' % DENOISE_VERSION)
@@ -780,16 +1147,31 @@ def raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table=None, threads=1, 
     out = np.empty((h, w), np.float32)
     info = DnInfo()
     d4 = ctypes.c_double * 4
-    rc = lib.sharp_raw_denoise_grey(ptr, w, h, st, _cfa(cfa), d4(*[float(v) for v in black]),
-                                    d4(*[float(v) for v in gain]), d4(*[float(v) for v in ob_var]), float(iso),
-                                    None if t is None else ctypes.byref(t), ctypes.byref(par), int(threads),
-                                    out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), w, ctypes.byref(info))
+    rc = lib.sharp_raw_denoise_grey(
+        ptr,
+        w,
+        h,
+        st,
+        _cfa(cfa),
+        d4(*[float(v) for v in black]),
+        d4(*[float(v) for v in gain]),
+        d4(*[float(v) for v in ob_var]),
+        float(iso),
+        None if t is None else ctypes.byref(t),
+        ctypes.byref(par),
+        int(threads),
+        out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        w,
+        ctypes.byref(info),
+    )
     if rc != 0:
         raise SharpError('sharp_raw_denoise_grey: %s' % ERRORS.get(rc, rc))
     return out, info
 
+
 if __name__ == '__main__':
     import time
+
     if len(sys.argv) < 6:
         print('usage: sharplib.py FILE.CR3 x0 y0 x1 y1 [iso]')
         sys.exit(2)

@@ -15,13 +15,13 @@
 #include <stdint.h>
 
 #if defined(_WIN32)
-#  if defined(SHARP_BUILD)
-#    define SHARP_API __declspec(dllexport)
-#  else
-#    define SHARP_API __declspec(dllimport)
-#  endif
+#if defined(SHARP_BUILD)
+#define SHARP_API __declspec(dllexport)
 #else
-#  define SHARP_API __attribute__((visibility("default")))
+#define SHARP_API __declspec(dllimport)
+#endif
+#else
+#define SHARP_API __attribute__((visibility("default")))
 #endif
 
 #ifdef __cplusplus
@@ -33,18 +33,19 @@ extern "C" {
 #define SHARP_VERSION 3
 
 #define SHARP_ISA_SCALAR 0
-#define SHARP_ISA_AVX2   1
+#define SHARP_ISA_AVX2 1
 #define SHARP_ISA_AVX512 2
 
-#define SHARP_OK          0
-#define SHARP_E_ARG      -1
-#define SHARP_E_NOMEM    -2
-#define SHARP_E_SMALL    -3   /* the box is too small to measure (< 32 px a side) */
-#define SHARP_E_JPEG     -4   /* JPEG decode failed (or the library was built without turbojpeg) */
-#define SHARP_E_IO       -5   /* file could not be read */
-#define SHARP_E_FORMAT   -6   /* not a CR3 with an embedded JPEG (unknown or damaged layout) */
-#define SHARP_E_HEVC     -7   /* an HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG */
-#define SHARP_E_INTERNAL -8   /* unexpected internal error (a C++ exception inside the library, for example
+#define SHARP_OK 0
+#define SHARP_E_ARG -1
+#define SHARP_E_NOMEM -2
+#define SHARP_E_SMALL -3   /* the box is too small to measure (< 32 px a side) */
+#define SHARP_E_JPEG -4   /* JPEG decode failed (or the library was built without turbojpeg) */
+#define SHARP_E_IO -5   /* file could not be read */
+#define SHARP_E_FORMAT -6   /* not a CR3 with an embedded JPEG (unknown or damaged layout) */
+#define SHARP_E_HEVC -7   /* an HDR PQ CR3: the embedded images are HEVC, there is no full-size JPEG */
+#define SHARP_E_INTERNAL                                                                                               \
+    -8   /* unexpected internal error (a C++ exception inside the library, for example
                                * a thread or mutex failure); no C++ exception ever leaves the library */
 
 /* Argument policy of every entry point (a violation returns SHARP_E_ARG; void functions do nothing):
@@ -60,35 +61,35 @@ extern "C" {
  * sharp_classify). The outputs of a call that failed are unspecified unless documented otherwise. */
 
 /* Band of the final decision (sharp_features.band). */
-#define SHARP_BAND_NODATA    0
-#define SHARP_BAND_SOFT      1
-#define SHARP_BAND_UNSURE    2
-#define SHARP_BAND_LIKELY    3
-#define SHARP_BAND_SHARP     4
-#define SHARP_BAND_NOEDGE    5
+#define SHARP_BAND_NODATA 0
+#define SHARP_BAND_SOFT 1
+#define SHARP_BAND_UNSURE 2
+#define SHARP_BAND_LIKELY 3
+#define SHARP_BAND_SHARP 4
+#define SHARP_BAND_NOEDGE 5
 #define SHARP_BAND_WRONGPART 6
 
 /* All measurements of one region. NaN = not available. */
 typedef struct sharp_features {
-    int   version;        /* SHARP_VERSION */
-    int   crop_w, crop_h; /* analysed crop (box + margin, clipped to the image) */
-    int   box[4];         /* measured box inside the image (x0, y0, x1, y1), after clipping / capping */
+    int version;        /* SHARP_VERSION */
+    int crop_w, crop_h; /* analysed crop (box + margin, clipped to the image) */
+    int box[4];         /* measured box inside the image (x0, y0, x1, y1), after clipping / capping */
     /* noise */
     float noise_sigma;    /* sensor-noise sigma in grey levels (high-pass residual of the flattest 16 px blocks) */
     /* coherent-edge steepness per 160 px tile: |grad| / local range at the top-10 % gradients whose
      * direction agrees with the neighbourhood (structure-tensor coherence >= 0.7), local range >= 40 */
     float es_q50, es_q75, es_max;  /* quantiles over the qualifying tiles; es_q75 is the fa4 "tile75" analogue */
-    int   tiles, tiles_total, edge_px;
+    int tiles, tiles_total, edge_px;
     /* fine detail over grain, natural log of (band energy / white-noise energy at noise_sigma) */
     float hf_snr;         /* band-pass G(0.5) - G(1), roughly 0.15 - 0.35 cycles/px (matches fa4's FFT band) */
     float hp_snr;         /* high-pass Y - G(1) */
     float band_energy, hp_energy;
     /* outline blur: blur sigma (px) of the major step edges from the fine/coarse (sigma 2 / 4) gradient ratio */
     float ob_med, ob_q25, ob_q75;  /* weighted quantiles of the per-point blur sigma */
-    int   ob_n, ob_cand;           /* points that passed the gates / NMS candidate points */
+    int ob_n, ob_cand;           /* points that passed the gates / NMS candidate points */
     /* decision (sharp_model) */
     float p_sharp;        /* probability that the region is sharp */
-    int   band;           /* SHARP_BAND_* */
+    int band;           /* SHARP_BAND_* */
     float ms;             /* wall time of the measurement, milliseconds (0 when not measured) */
     /* --- noise-robust features (version 2); the default model uses these ---------------------
      * The grain's energy in each operator is measured in the flattest quarter of the 16 px blocks,
@@ -100,7 +101,7 @@ typedef struct sharp_features {
                              (sigma ~4) structure-tensor coherence >= 0.7 and the pre-smoothed local range
                              >= 40, top 10 % by the G1 gradient, value sqrt(mean((|grad G0.5|^2 - its grain
                              energy) / range^2)) with grad G0.5 the central difference of the G(0.5) image */
-    int   tiles_n;        /* tiles that qualified for es_n (the most at any grid offset) */
+    int tiles_n;        /* tiles that qualified for es_n (the most at any grid offset) */
     float hf_n, hp_n;     /* natural log of the band-pass (G0.5 - G1) / high-pass (Y - G1) energy over the box
                              minus the grain's energy in that band, floored at 0.05 grey levels^2 */
     float es_c50, es_c75; /* noise-corrected coherent-edge steepness per 160 px tile: gate on the coherence of
@@ -109,7 +110,7 @@ typedef struct sharp_features {
                              value as es_n (A's es_c, hiso-a).
                              es_n and es_c are the tile quantiles averaged over four grid offsets (0, 40, 80,
                              120 px on both axes), so they do not depend on where the tile grid falls */
-    int   tiles_c;        /* tiles that qualified for es_c (the most at any grid offset) */
+    int tiles_c;        /* tiles that qualified for es_c (the most at any grid offset) */
     /* --- texture measure (hiso-tex): sharpness of fine texture without strong edges -------------
      * Energy over the box of two band-passes, b2 = G1 - G2 of Y (~0.07-0.15 cycles/px) and b3 =
      * G1 - G2 of the 2x2-binned image (half that frequency), each minus 1.1 x its expected grain.
@@ -120,7 +121,7 @@ typedef struct sharp_features {
      * on defocused texture. Without an ISO (iso <= 0) only the frame's estimate is used. See README,
      * "Texture measure". */
     float tx;             /* max(T2, 0) / T3; NaN when tx_ok is 0 */
-    int   tx_ok;          /* 1 when the coarse band holds texture: T3 > 0 and T3 >= 0.25 x its grain */
+    int tx_ok;          /* 1 when the coarse band holds texture: T3 > 0 and T3 >= 0.25 x its grain */
     float tx_s;           /* grain self-check factor, 1..2 */
     float p_tex;          /* sigmoid(4 ln(tx / 0.22)); 0 when tx = 0; NaN when tx_ok is 0. When no edge
                              tile qualified (band 'noedge') and tx_ok, p_sharp = p_tex and the band follows
@@ -137,29 +138,30 @@ typedef struct sharp_features {
  * ob_missing is added). Bands: p >= t_sharp sharp, >= t_likely likely, >= t_unsure unsure, else
  * soft; 'noedge' when no tile qualified (tiles_c, tiles_n resp. tiles); 'wrongpart' when a
  * sharp/likely region has ob_n >= ob_min_n and ob_med >= ob_soft. */
-#define SHARP_MODEL_LEGACY       0
+#define SHARP_MODEL_LEGACY 0
 #define SHARP_MODEL_NOISE_ROBUST 1
-#define SHARP_MODEL_CONTRAST     2
+#define SHARP_MODEL_CONTRAST 2
 typedef struct sharp_model {
     float b0, b_es, b_hf, b_hp, b_ob, b_iso, ob_missing;
     float t_sharp, t_likely, t_unsure;
-    float ob_soft; int ob_min_n;
+    float ob_soft;
+    int ob_min_n;
     int kind;             /* SHARP_MODEL_* (version 2) */
     float b_es2;          /* coefficient of the second steepness (es_n50 in kind SHARP_MODEL_CONTRAST) */
 } sharp_model;
 
-SHARP_API int         sharp_version(void);
+SHARP_API int sharp_version(void);
 /* Debug: cumulative per-stage measurement time of the calling thread (16 doubles, ms); reset clears.
  * Stages of the measurement, in execution order: 6 binning and local range, 7 pre-smoothed binned
  * image and its range, 8 full-res blurs (G1, G0.5, G2), 0 noise blocks, 1 gradients and fine
  * structure tensor, 4 coarse scale, 2 steepness tiles (es and es_n), 3 hf band energies, 5 outline
  * blur. Outside the measurement: 9 JPEG crop decode, 10 reading the embedded JPEG from the CR3.
  * (Version 1 had stages 0-5 only; its stage 0 covered 6, 7, 8 and 0.) */
-SHARP_API void        sharp_profile_ms(double *out16, int reset);
+SHARP_API void sharp_profile_ms(double *out16, int reset);
 SHARP_API const char *sharp_isa_name(int isa);
-SHARP_API int         sharp_isa_available(int isa);     /* 1 when the CPU can run that path */
-SHARP_API int         sharp_get_isa(void);              /* the path in use (SHARP_E_INTERNAL on a mutex failure) */
-SHARP_API int         sharp_set_isa(int isa);           /* -1 = auto; returns the path now in use, SHARP_E_ARG if unsupported */
+SHARP_API int sharp_isa_available(int isa);     /* 1 when the CPU can run that path */
+SHARP_API int sharp_get_isa(void);              /* the path in use (SHARP_E_INTERNAL on a mutex failure) */
+SHARP_API int sharp_set_isa(int isa); /* -1 = auto; returns the path now in use, SHARP_E_ARG if unsupported */
 
 /* Default model (noise-robust features, coefficients fitted on the user's ratings), the version-1
  * model (legacy features with an ISO term), and the current one. */
@@ -174,12 +176,12 @@ SHARP_API const char *sharp_band_name(int band);
 /* Measure a box of an 8-bit grey image (row stride in bytes). The box is (x0, y0, x1, y1) in
  * image pixels, clipped to the image and capped to its central 1200 px per side; the crop
  * analysed is the box plus a 32 px margin. iso: the frame's ISO for the decision (<= 0 = none). */
-SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
-                               const int box[4], float iso, sharp_features *out);
+SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
+                               sharp_features *out);
 /* same, from a float grey image (grey levels 0-255 scale); stride in floats. Every value in the
  * analysed crop (box + 32 px margin, clipped) must be finite; NaN or +-inf there gives SHARP_E_ARG. */
-SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
-                                const int box[4], float iso, sharp_features *out);
+SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
+                                sharp_features *out);
 
 /* The same on a JPEG in memory: only the needed crop is decoded (libjpeg-turbo 3, grey plane).
  * Returns SHARP_E_JPEG if the library was built without turbojpeg. */
@@ -197,8 +199,8 @@ SHARP_API void sharp_free(void *p);
 /* Multi-frame helper for shoots: measures n CR3 files with `threads` worker threads (0 = all
  * cores). boxes: n * 4 ints, isos: n floats (may be NULL), out: n feature structs; rc: n return
  * codes (may be NULL). Returns the number of frames that succeeded. */
-SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int *boxes, const float *isos,
-                                      int threads, sharp_features *out, int *rc);
+SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int *boxes, const float *isos, int threads,
+                                      sharp_features *out, int *rc);
 
 /* ---------------------------------------------------------------- "what the library sees" (debug API)
  *
@@ -224,93 +226,96 @@ SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int
 /* one steepness tile at one grid offset (es_c / es_n tile values; NaN when the tile did not qualify:
  * fewer than 400 gated candidates, or fewer than 40 in the top 10 %) */
 typedef struct sharp_debug_tile {
-    int   offset;            /* index of the grid (0 .. n_grid - 1): grid_x[offset], grid_y[offset]; grids 0 .. n_off - 1
+    int offset; /* index of the grid (0 .. n_grid - 1): grid_x[offset], grid_y[offset]; grids 0 .. n_off - 1
                                 are the diagonal grids of offsets[] */
-    int   x0, y0, x1, y1;    /* tile rectangle in crop pixels (clipped to the box) */
-    int   cand_c, cand_n;    /* gated candidate pixels of es_c / es_n in the tile */
-    float es_c, es_n;        /* tile values (the per-offset medians are taken over these) */
+    int x0, y0, x1, y1; /* tile rectangle in crop pixels (clipped to the box) */
+    int cand_c, cand_n; /* gated candidate pixels of es_c / es_n in the tile */
+    float es_c, es_n; /* tile values (the per-offset medians are taken over these) */
 } sharp_debug_tile;
 
 /* one outline-blur candidate: an NMS point of the coarse gradient inside the box */
 typedef struct sharp_debug_point {
-    float x, y;              /* centre of the half-resolution sample, crop pixel-edge coordinates */
-    float sigma;             /* estimated blur sigma (px) */
-    float weight;            /* coarse gradient magnitude: the point's weight in the ob quantiles */
-    float ratio;             /* fine / coarse gradient ratio (step edges <= 2.1) */
-    float amp;               /* estimated step amplitude (grey levels) */
-    int   pass;              /* 1 when the point passed the gates (amp >= ob_amin, ratio <= ob_rstep): it is one of ob_n */
+    float x, y; /* centre of the half-resolution sample, crop pixel-edge coordinates */
+    float sigma; /* estimated blur sigma (px) */
+    float weight; /* coarse gradient magnitude: the point's weight in the ob quantiles */
+    float ratio; /* fine / coarse gradient ratio (step edges <= 2.1) */
+    float amp; /* estimated step amplitude (grey levels) */
+    int pass; /* 1 when the point passed the gates (amp >= ob_amin, ratio <= ob_rstep): it is one of ob_n */
 } sharp_debug_point;
 
 typedef struct sharp_debug {
-    int   version;           /* SHARP_DEBUG_VERSION */
-    int   isa;               /* SHARP_ISA_* path that ran */
+    int version; /* SHARP_DEBUG_VERSION */
+    int isa; /* SHARP_ISA_* path that ran */
     /* analysed region (box + 32 px margin, clipped, origin rounded down to even) in input image pixels */
-    int   x0, y0, w, h;
-    int   box[4];            /* measured box (x0, y0, x1, y1) in crop pixels (sharp_features.box is in image pixels) */
-    float *crop;             /* w * h grey levels as analysed (row stride w) */
+    int x0, y0, w, h;
+    int box[4]; /* measured box (x0, y0, x1, y1) in crop pixels (sharp_features.box is in image pixels) */
+    float *crop; /* w * h grey levels as analysed (row stride w) */
     /* noise */
-    float noise_ref, noise_sigma;   /* = the features */
-    float grain_energy[5];   /* grain energy per operator at relative noise variance 1: high pass Y - G1, band pass
+    float noise_ref, noise_sigma; /* = the features */
+    float grain_energy[5]; /* grain energy per operator at relative noise variance 1: high pass Y - G1, band pass
                                 G0.5 - G1, gradient of Y, gradient of G2, gradient of G0.5 (NaN = not measured) */
     float grain_measured[5]; /* the same energies as measured (median over the flattest blocks), before the grain cap */
-    float grain_limit[5];    /* the grain cap per operator: grain_cap x the R5 II's NR-off grain at iso (src/grain.cpp);
+    float grain_limit[5]; /* the grain cap per operator: grain_cap x the R5 II's NR-off grain at iso (src/grain.cpp);
                                 NaN = no cap (unknown iso, cap off, the G2 gradient). grain_energy = min(measured, limit) */
-    int   block;             /* noise block size (16 px); block (i, j) covers crop pixels [16 i, 16 i + 16) x [16 j, ...) */
-    int   blocks_x, blocks_y;
-    float *block_sigma;      /* blocks_x * blocks_y: high-pass (Y - G1) residual sigma of each block */
-    float *block_range;      /* mean local range of each block (grey levels) */
-    float *block_grey;       /* mean grey of each block */
-    uint8_t *block_used;     /* 1: the block is in the flattest quarter (range <= block_range_thr) and fed the noise estimate */
+    int block; /* noise block size (16 px); block (i, j) covers crop pixels [16 i, 16 i + 16) x [16 j, ...) */
+    int blocks_x, blocks_y;
+    float *block_sigma; /* blocks_x * blocks_y: high-pass (Y - G1) residual sigma of each block */
+    float *block_range; /* mean local range of each block (grey levels) */
+    float *block_grey; /* mean grey of each block */
+    uint8_t
+        *block_used; /* 1: the block is in the flattest quarter (range <= block_range_thr) and fed the noise estimate */
     float block_range_thr;
-    int   grain_w, grain_h;  /* w / 2, h / 2 */
-    float *grain_sigma;      /* grain_w * grain_h (each sample covers 2 x 2 crop pixels): expected high-pass grain sigma
+    int grain_w, grain_h; /* w / 2, h / 2 */
+    float *grain_sigma; /* grain_w * grain_h (each sample covers 2 x 2 crop pixels): expected high-pass grain sigma
                                 at that grey level, noise_ref * sqrt(nlf(grey)); NaN when noise_ref is not measured */
     /* coherent-edge steepness (es_c50 / es_n50) */
-    int   tile, cell;        /* tile size (160 px) and the cell size the tiles are built from (40 px) */
-    int   n_off;             /* grid offsets per axis (4) */
-    int   offsets[8];        /* the offsets in px (0, 40, 80, 120) relative to the box corner, tiles start at -offset */
-    float es_c50_off[8], es_n50_off[8];   /* median tile value of diagonal grid k (x and y offset offsets[k]; NaN when
+    int tile, cell; /* tile size (160 px) and the cell size the tiles are built from (40 px) */
+    int n_off; /* grid offsets per axis (4) */
+    int offsets[8]; /* the offsets in px (0, 40, 80, 120) relative to the box corner, tiles start at -offset */
+    float es_c50_off[8], es_n50_off[8]; /* median tile value of diagonal grid k (x and y offset offsets[k]; NaN when
                                              no tile qualified); = grid_es_c50[k], grid_es_n50[k] */
-    int   tiles_c_off[8], tiles_n_off[8]; /* qualifying tiles of diagonal grid k */
-    int   n_tiles;
+    int tiles_c_off[8], tiles_n_off[8]; /* qualifying tiles of diagonal grid k */
+    int n_tiles;
     sharp_debug_tile *tiles; /* every tile of every offset */
-    uint8_t *edge_c, *edge_n;   /* w * h: 0 not a candidate, 1 gated candidate, 1 + k selected (top 10 % of its tile)
+    uint8_t *edge_c, *edge_n; /* w * h: 0 not a candidate, 1 gated candidate, 1 + k selected (top 10 % of its tile)
                                    in k of the n_grid grids (the tiles of one grid do not overlap, so k <= n_grid);
                                    es_c: fine noise-corrected coherence gate, es_n: coarse */
     /* outline blur (ob_q25 / ob_med are weighted quantiles of sigma over the passing points) */
-    int   n_points;
+    int n_points;
     sharp_debug_point *points;
     float ob_amin, ob_rstep; /* amplitude floor used (max(50, 8 noise_sigma)) and ratio ceiling */
     /* texture measure (features tx, tx_ok, tx_s, p_tex) */
-    float tex_energy[3];     /* box mean energy of b2 = G1 - G2, b3 = G1 - G2 of the half-res image, b0 = Y - G0.5 */
-    float tex_grain[3];      /* grain energy expected in each band over the box, before the tx_s scaling (the smaller of
+    float tex_energy[3]; /* box mean energy of b2 = G1 - G2, b3 = G1 - G2 of the half-res image, b0 = Y - G0.5 */
+    float tex_grain[3]; /* grain energy expected in each band over the box, before the tx_s scaling (the smaller of
                                 the frame's estimate x 1.25 and the ISO prior, per grey level); NaN when the box was not
                                 measured, infinite when there is neither a frame estimate nor an ISO */
-    int   tex_fallback;      /* 1: p_sharp is p_tex (no edge tile qualified, the box holds texture) */
+    int tex_fallback; /* 1: p_sharp is p_tex (no edge tile qualified, the box holds texture) */
     /* decision: z = t_b0 + t_es + t_es2 + t_hf + t_hp + t_ob + t_iso (float, in sharp_classify's order), p = 1/(1+e^-z) */
-    sharp_model model;       /* the model that rated the region */
+    sharp_model model; /* the model that rated the region */
     float iso;
-    float z;                 /* logit (NaN when the band is nodata or noedge, and when p_sharp = p_tex: the
+    float z; /* logit (NaN when the band is nodata or noedge, and when p_sharp = p_tex: the
                                 texture fallback of a box without edge tiles) */
-    float t_b0, t_es, t_es2, t_hf, t_hp, t_ob, t_iso;   /* terms (0 when the model does not use them) */
-    int   ob_imputed;        /* 1: t_ob is the model's ob_missing (ob_q25 not measured) */
-    float es, es2, hf, hp;   /* the feature values the terms use (depend on model.kind) */
+    float t_b0, t_es, t_es2, t_hf, t_hp, t_ob, t_iso; /* terms (0 when the model does not use them) */
+    int ob_imputed; /* 1: t_ob is the model's ob_missing (ob_q25 not measured) */
+    float es, es2, hf, hp; /* the feature values the terms use (depend on model.kind) */
     sharp_features features; /* = *out */
     /* version 3: the grids of es_c50 / es_n50, every pair (x offset, y offset) of offsets[], the diagonal grids first
        (grid k < n_off has x = y = offsets[k]); es_c50 / es_n50 are the means of grid_es_c50 / grid_es_n50 over the
        grids that had a qualifying tile. With SHARP_TILES=legacy only the n_off diagonal grids exist. */
-    int   n_grid;
-    int   grid_x[SHARP_DEBUG_MAX_GRIDS], grid_y[SHARP_DEBUG_MAX_GRIDS];   /* offsets of grid g in px; tiles start at -offset */
-    float grid_es_c50[SHARP_DEBUG_MAX_GRIDS], grid_es_n50[SHARP_DEBUG_MAX_GRIDS];   /* median tile value (NaN: none qualified) */
-    int   grid_tiles_c[SHARP_DEBUG_MAX_GRIDS], grid_tiles_n[SHARP_DEBUG_MAX_GRIDS]; /* qualifying tiles */
+    int n_grid;
+    int grid_x[SHARP_DEBUG_MAX_GRIDS],
+        grid_y[SHARP_DEBUG_MAX_GRIDS]; /* offsets of grid g in px; tiles start at -offset */
+    float grid_es_c50[SHARP_DEBUG_MAX_GRIDS],
+        grid_es_n50[SHARP_DEBUG_MAX_GRIDS]; /* median tile value (NaN: none qualified) */
+    int grid_tiles_c[SHARP_DEBUG_MAX_GRIDS], grid_tiles_n[SHARP_DEBUG_MAX_GRIDS]; /* qualifying tiles */
 } sharp_debug;
 
-SHARP_API int  sharp_debug_version(void);
-SHARP_API int  sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
-                                      const int box[4], float iso, sharp_features *out, sharp_debug *dbg);
+SHARP_API int sharp_debug_version(void);
+SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4],
+                                     float iso, sharp_features *out, sharp_debug *dbg);
 /* the _f32 variant rejects non-finite values in the analysed crop with SHARP_E_ARG (dbg stays zeroed) */
-SHARP_API int  sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride,
-                                       const int box[4], float iso, sharp_features *out, sharp_debug *dbg);
+SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride, const int box[4],
+                                      float iso, sharp_features *out, sharp_debug *dbg);
 SHARP_API void sharp_debug_free(sharp_debug *dbg);
 
 /* Subject finder (CPU, experimental): the extent of the subject the AF box sits on, from colour.
@@ -321,14 +326,14 @@ SHARP_API void sharp_debug_free(sharp_debug *dbg);
  * when no subject could be separated from the background), or a negative SHARP_E_* code (SHARP_E_ARG
  * also for images of more than 2^28 pixels). */
 typedef struct sharp_subject {
-    int   box[4];     /* bounding box of the mask (x0, y0, x1, y1), all 0 when none */
-    float conf;       /* 0..1: how clearly the subject separates from its surroundings; 0 = none */
-    int   area;       /* subject pixels */
-    float ms;         /* time taken */
+    int box[4]; /* bounding box of the mask (x0, y0, x1, y1), all 0 when none */
+    float conf; /* 0..1: how clearly the subject separates from its surroundings; 0 = none */
+    int area; /* subject pixels */
+    float ms; /* time taken */
 } sharp_subject;
 
-SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                const int box[4], sharp_subject *out, uint8_t *mask);
+SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
+                                sharp_subject *out, uint8_t *mask);
 
 /* Seeded subject finder: as sharp_subject_rgb, with an optional prior mask.
  * seed: width x height bytes (row stride = width), > 0 = likely subject (for example a detector's mask),
@@ -341,9 +346,8 @@ SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdi
  * connect to that intersection (thin parts a detector trimmed). Finder rejection inside the seed removes
  * occluders (a branch across a bird). out->conf 0 = the finder separated nothing; the caller decides
  * whether to fall back to the seed. */
-SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                       const int box[4], const uint8_t *seed, sharp_subject *out,
-                                       uint8_t *mask);
+SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
+                                       const uint8_t *seed, sharp_subject *out, uint8_t *mask);
 
 /* Hybrid subject finder: sharp_subject_rgb_seeded with the AF-box finder's mask as a second opinion.
  * cam: width x height bytes (row stride = width), > 0 on the mask sharp_subject_rgb returned for the AF box
@@ -356,9 +360,9 @@ SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height
  * missed), and the colour models are the seeded call's. *how (may be NULL) = 1 when the camera mask was
  * used, 0 when the result is the seeded call's (camera mask absent, mostly outside the seed, or covering
  * little of it). */
-SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                       const int box[4], const uint8_t *seed, const uint8_t *cam,
-                                       sharp_subject *out, uint8_t *mask, int *how);
+SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
+                                       const uint8_t *seed, const uint8_t *cam, sharp_subject *out, uint8_t *mask,
+                                       int *how);
 
 /* Mask-aware sharpness features (Subject mode): the sharpness of the subject wherever the AF box sits.
  * gray: 8-bit luma, rows `stride` bytes apart; mask: width x height bytes (row stride = width), > 0 on
@@ -380,14 +384,14 @@ SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height
  * box is under 32 px a side (an empty mask included), or another SHARP_E_* code.
  * Environment (tuning runs only): SHARP_MASK_ZONE (block side in tiles, 1-4), SHARP_MASK_COVER (0-1). */
 typedef struct sharp_subject_features {
-    float es_c50_best, es_n50_best, ob_q25_best;   /* the sharpest zone of the subject */
-    float es_c50_all,  es_n50_all,  ob_q25_all;    /* all qualifying subject tiles */
-    int   tiles_q, tiles_total, zone[4];           /* zone: the sharpest zone, image px */
-    float ms;                                      /* time spent, ms */
+    float es_c50_best, es_n50_best, ob_q25_best; /* the sharpest zone of the subject */
+    float es_c50_all, es_n50_all, ob_q25_all; /* all qualifying subject tiles */
+    int tiles_q, tiles_total, zone[4]; /* zone: the sharpest zone, image px */
+    float ms; /* time spent, ms */
 } sharp_subject_features;
 
-SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                    const uint8_t *mask, float iso, sharp_subject_features *out);
+SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride, const uint8_t *mask,
+                                    float iso, sharp_subject_features *out);
 
 /* sharp_measure_mask_u8 with the debug kernel: the same features (bit for bit), and *dbg filled as by
  * sharp_measure_debug_u8 for the mask call's region: box = the band's bounding box (crop pixels), tiles =
@@ -421,25 +425,25 @@ SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int he
  *            written).
  *   dbg:     optional, filled as by sharp_measure_mask_debug_u8; free with sharp_debug_free.
  * flags 0 and exclude NULL give exactly sharp_measure_mask_u8's features (bit for bit). */
-#define SHARP_MASK_REJECT    1
-#define SHARP_MASK_KEEP_ALL  2
+#define SHARP_MASK_REJECT 1
+#define SHARP_MASK_KEEP_ALL 2
 
 typedef struct sharp_subject_features_ex {
-    float es_c50_all_raw, es_n50_all_raw, ob_q25_all_raw;   /* all tiles and points, before rejection */
-    int   tiles_q_raw;       /* tiles_q before rejection */
-    int   tiles_measured;    /* qualifying tiles (with es_c), summed over the grids */
-    int   tiles_rejected;    /* of those, rejected as occluded (summed over the grids) */
-    int   n_tiles;           /* tiles that met the coverage, summed over the grids (entries of tiles) */
-    float reject_ms;         /* time spent on the rejection maps, ms */
-    int   reserved[8];
+    float es_c50_all_raw, es_n50_all_raw, ob_q25_all_raw; /* all tiles and points, before rejection */
+    int tiles_q_raw; /* tiles_q before rejection */
+    int tiles_measured; /* qualifying tiles (with es_c), summed over the grids */
+    int tiles_rejected; /* of those, rejected as occluded (summed over the grids) */
+    int n_tiles; /* tiles that met the coverage, summed over the grids (entries of tiles) */
+    float reject_ms; /* time spent on the rejection maps, ms */
+    int reserved[8];
 } sharp_subject_features_ex;
 
 typedef struct sharp_mask_tile {
-    int   grid;              /* 0..15: the tile grid (x / y offset pair) */
-    int   box[4];            /* image px, x0, y0, x1, y1 */
+    int grid; /* 0..15: the tile grid (x / y offset pair) */
+    int box[4]; /* image px, x0, y0, x1, y1 */
     float es_c, es_n, cover; /* the tile's steepness (NaN: not qualifying) and band coverage */
-    float occ_frac;          /* share of flagged samples among its strongest candidates */
-    int   rejected;          /* 1: rejected as occluded */
+    float occ_frac; /* share of flagged samples among its strongest candidates */
+    int rejected; /* 1: rejected as occluded */
 } sharp_mask_tile;
 
 SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
@@ -475,38 +479,38 @@ SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int heigh
 typedef struct sharp_raw_noise {
     int n;
     const double *iso;
-    const double *a;      /* noise variance per DN of signal above black, DN^2 / DN */
+    const double *a; /* noise variance per DN of signal above black, DN^2 / DN */
 } sharp_raw_noise;
 
 typedef struct sharp_rawfeat {
-    int    version;       /* SHARP_RAWFEAT_VERSION */
-    int    width, height; /* analysed window: the input size rounded down to even */
+    int version; /* SHARP_RAWFEAT_VERSION */
+    int width, height; /* analysed window: the input size rounded down to even */
     double lum_r2post;
     double lum_z2_log10;
-    double z_b2, z_ref;   /* band signal over the noise model's standard deviation */
-    double s_b2, s_ref;   /* cross-spectrum band sums */
-    double r2;            /* log10(max(s_b2, 1e-3 |s_ref|) / s_ref), NaN when s_ref <= 0 */
-    double n_b2, n_ref;   /* frequency cells of the full spectrum inside each band */
-    double mean[4];       /* plane means above black, R, G1, G2, B (DN) */
-    double noise[4];      /* model noise power per cell of each zero-filled plane, (a max(mean, 0) + ob_var) w2 / 4 */
-    double a;             /* a(ISO) used */
-    double w2;            /* sum of the squared window */
-    double fft_ms;        /* wall time of the plane transforms */
-    double total_ms;      /* wall time of the call */
+    double z_b2, z_ref; /* band signal over the noise model's standard deviation */
+    double s_b2, s_ref; /* cross-spectrum band sums */
+    double r2; /* log10(max(s_b2, 1e-3 |s_ref|) / s_ref), NaN when s_ref <= 0 */
+    double n_b2, n_ref; /* frequency cells of the full spectrum inside each band */
+    double mean[4]; /* plane means above black, R, G1, G2, B (DN) */
+    double noise[4]; /* model noise power per cell of each zero-filled plane, (a max(mean, 0) + ob_var) w2 / 4 */
+    double a; /* a(ISO) used */
+    double w2; /* sum of the squared window */
+    double fft_ms; /* wall time of the plane transforms */
+    double total_ms; /* wall time of the call */
     double reserved[8];
 } sharp_rawfeat;
 
-SHARP_API int    sharp_rawfeat_version(void);
+SHARP_API int sharp_rawfeat_version(void);
 /* The built-in noise table: writes min(cap, n) entries to iso and a (either may be NULL when cap is 0)
  * and returns n. */
-SHARP_API int    sharp_raw_noise_table(int cap, double *iso, double *a);
+SHARP_API int sharp_raw_noise_table(int cap, double *iso, double *a);
 /* a(ISO) of table (NULL: the built-in one); NaN for a NaN iso or an invalid table. */
 SHARP_API double sharp_raw_noise_a(double iso, const sharp_raw_noise *table);
 /* Read-noise variance of the R, G1, G2, B planes of an optical-black strip (uint16 mosaic, width x height,
  * row stride in elements, cfa of its top-left pixel): per plane, the column means are removed and the
  * population variance of the rest is taken. width and height >= 2. */
-SHARP_API int    sharp_raw_ob_variance(const uint16_t *ob, int width, int height, ptrdiff_t stride, int cfa,
-                                       double var[4]);
+SHARP_API int sharp_raw_ob_variance(const uint16_t *ob, int width, int height, ptrdiff_t stride, int cfa,
+                                    double var[4]);
 /* lum_r2post, lum_z2_log10 and diagnostics of one RAW window.
  *   win, width, height, stride: uint16 Bayer mosaic (row stride in elements); an odd last row or column
  *            is ignored.
@@ -520,9 +524,9 @@ SHARP_API int    sharp_raw_ob_variance(const uint16_t *ob, int width, int height
  * A window under 8 x 8 px (after rounding to even) returns SHARP_E_SMALL with out->width, height and
  * version set and every feature NaN. Each calling thread keeps up to 16 MB of scratch between calls
  * (larger windows free theirs on return). */
-SHARP_API int    sharp_raw_lum_features(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
-                                        const double black[4], const double ob_var[4], double iso,
-                                        const sharp_raw_noise *noise, int threads, sharp_rawfeat *out);
+SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
+                                     const double black[4], const double ob_var[4], double iso,
+                                     const sharp_raw_noise *noise, int threads, sharp_rawfeat *out);
 
 /* ------------------------------------------------------------------ RAW denoiser (display aid; see docs/API.md)
  * Cross-channel Wiener denoiser: a RAW Bayer window to a noise-reduced grey (luminance) mosaic at full
@@ -546,52 +550,52 @@ SHARP_API int    sharp_raw_lum_features(const uint16_t *win, int width, int heig
  * from the window edge are fully reconstructed (pixels past the last whole tile are 0). */
 #define SHARP_DENOISE_VERSION 1
 
-#define SHARP_DN_EST_GRB  0   /* S = C */
-#define SHARP_DN_EST_G1G2 1   /* S = C12 */
-#define SHARP_DN_EST_MAX  2   /* S = max(C, C12) */
-#define SHARP_DN_EST_PSUB 3   /* S = P - N (no cross-spectrum) */
+#define SHARP_DN_EST_GRB 0 /* S = C */
+#define SHARP_DN_EST_G1G2 1 /* S = C12 */
+#define SHARP_DN_EST_MAX 2 /* S = max(C, C12) */
+#define SHARP_DN_EST_PSUB 3 /* S = P - N (no cross-spectrum) */
 #define SHARP_DN_GAIN_MODEL 0 /* W = S / (S + N) */
-#define SHARP_DN_GAIN_EMP   1 /* W = S / max(P, S) */
-#define SHARP_DN_GAIN_MIX   2 /* W = S / max(P, S + N) */
-#define SHARP_DN_GAIN_ONE   3 /* W = 1: the diamond taper only */
-#define SHARP_DN_GAIN_ID    4 /* no filter at all (the perfect-reconstruction test; keeps the chroma carriers) */
+#define SHARP_DN_GAIN_EMP 1 /* W = S / max(P, S) */
+#define SHARP_DN_GAIN_MIX 2 /* W = S / max(P, S + N) */
+#define SHARP_DN_GAIN_ONE 3 /* W = 1: the diamond taper only */
+#define SHARP_DN_GAIN_ID 4 /* no filter at all (the perfect-reconstruction test; keeps the chroma carriers) */
 
 typedef struct sharp_dn_params {
-    int    est;        /* SHARP_DN_EST_* */
-    int    gain;       /* SHARP_DN_GAIN_* */
-    int    mono;       /* 1: S made non-increasing over the rings of each sector */
-    int    smooth;     /* radius in tiles of the box average of the pooled statistics, 0..4 */
-    int    calib;      /* 1: N scaled by the measured kappa */
-    int    dc;         /* 0: tile mean = mean of the plane means; 1: plane means kept */
-    int    sectors;    /* angular sectors over 180 degrees, 1..16 */
-    int    reserved_i[5];
-    double k_sig;      /* S reduced by k_sig standard errors of a noise-only bin before clipping at 0 */
-    double nscale;     /* extra factor on N */
-    double taper;      /* width of the diamond taper in cycles per px, (0, 0.5] */
-    double wmin;       /* lower bound of W inside the diamond (0: none) */
+    int est; /* SHARP_DN_EST_* */
+    int gain; /* SHARP_DN_GAIN_* */
+    int mono; /* 1: S made non-increasing over the rings of each sector */
+    int smooth; /* radius in tiles of the box average of the pooled statistics, 0..4 */
+    int calib; /* 1: N scaled by the measured kappa */
+    int dc; /* 0: tile mean = mean of the plane means; 1: plane means kept */
+    int sectors; /* angular sectors over 180 degrees, 1..16 */
+    int reserved_i[5];
+    double k_sig; /* S reduced by k_sig standard errors of a noise-only bin before clipping at 0 */
+    double nscale; /* extra factor on N */
+    double taper; /* width of the diamond taper in cycles per px, (0, 0.5] */
+    double wmin; /* lower bound of W inside the diamond (0: none) */
     double reserved_d[4];
 } sharp_dn_params;
 
 typedef struct sharp_dn_info {
-    int    version;          /* SHARP_DENOISE_VERSION */
-    int    width, height;    /* the window (rounded down to even) */
-    int    tiles_x, tiles_y;
-    int    threads;          /* threads used */
-    double kappa;            /* median over tiles of (P - C) / N_model, rings 3-10 */
-    double kappa_used;       /* the factor applied to N_model (kappa or 1, times nscale) */
-    double ring_p[16];       /* per ring, median over tiles and sectors of P / N_model (before smoothing) */
-    double ring_c[16];       /* C / N_model */
-    double ring_c12[16];     /* C12 / N_model */
-    double ring_w[16];       /* W (final) */
-    double a;                /* a(ISO) used */
+    int version; /* SHARP_DENOISE_VERSION */
+    int width, height; /* the window (rounded down to even) */
+    int tiles_x, tiles_y;
+    int threads; /* threads used */
+    double kappa; /* median over tiles of (P - C) / N_model, rings 3-10 */
+    double kappa_used; /* the factor applied to N_model (kappa or 1, times nscale) */
+    double ring_p[16]; /* per ring, median over tiles and sectors of P / N_model (before smoothing) */
+    double ring_c[16]; /* C / N_model */
+    double ring_c12[16]; /* C12 / N_model */
+    double ring_w[16]; /* W (final) */
+    double a; /* a(ISO) used */
     double stats_ms, filter_ms, total_ms;
     double reserved[8];
 } sharp_dn_info;
 
-SHARP_API int    sharp_denoise_version(void);
+SHARP_API int sharp_denoise_version(void);
 /* The defaults: est GRB, gain MODEL, mono 0, smooth 1, calib 1, dc 0, sectors 8, k_sig 0, nscale 1,
  * taper 0.06, wmin 0. */
-SHARP_API void   sharp_dn_params_default(sharp_dn_params *p);
+SHARP_API void sharp_dn_params_default(sharp_dn_params *p);
 /* Denoise one RAW window.
  *   win, width, height, stride, cfa, black, ob_var, iso, noise: as sharp_raw_lum_features; the window must
  *            be at least 64 x 64 px (after rounding to even), else SHARP_E_SMALL.
@@ -600,10 +604,10 @@ SHARP_API void   sharp_dn_params_default(sharp_dn_params *p);
  *   threads: 1 = the calling thread only; 0 = one per hardware thread (up to 64); n > 1 = up to n.
  *   out, out_stride: float output, width x height (row stride in elements), written in full.
  *   info:    diagnostics, or NULL. */
-SHARP_API int    sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
-                                        const double black[4], const double gain[4], const double ob_var[4],
-                                        double iso, const sharp_raw_noise *noise, const sharp_dn_params *par,
-                                        int threads, float *out, ptrdiff_t out_stride, sharp_dn_info *info);
+SHARP_API int sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
+                                     const double black[4], const double gain[4], const double ob_var[4], double iso,
+                                     const sharp_raw_noise *noise, const sharp_dn_params *par, int threads, float *out,
+                                     ptrdiff_t out_stride, sharp_dn_info *info);
 
 
 /* Burst subject tracking (prototype): weighted normalised cross-correlation of a grey template over a grey
@@ -615,20 +619,16 @@ SHARP_API int    sharp_raw_denoise_grey(const uint16_t *win, int width, int heig
  *   out8: best centre x, y, its scale, its NCC score, the best score of a peak at least half a template
  *         side away (-2 when none), the number of refined candidates, 0, 0.
  * SHARP_E_SMALL when no template position fits. */
-SHARP_API int    sharp_track_match(const uint8_t *img, int w, int h, ptrdiff_t stride,
-                                   const uint8_t *tmpl, int tw, int th, ptrdiff_t tstride,
-                                   const uint8_t *weight, ptrdiff_t wstride,
-                                   float cx, float cy, float rx, float ry,
-                                   const float *scales, int nscales, float *out8);
+SHARP_API int sharp_track_match(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl, int tw, int th,
+                                ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride, float cx, float cy,
+                                float rx, float ry, const float *scales, int nscales, float *out8);
 
 /* sharp_track_peaks: the same search, returning up to k separated peaks (k x 4 floats: centre x, y, scale,
  * NCC score; best first). Returns their count (>= 1) or a negative SHARP_E_* code (SHARP_E_SMALL when no
  * template position fits). */
-SHARP_API int    sharp_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t stride,
-                                   const uint8_t *tmpl, int tw, int th, ptrdiff_t tstride,
-                                   const uint8_t *weight, ptrdiff_t wstride,
-                                   float cx, float cy, float rx, float ry,
-                                   const float *scales, int nscales, int k, float *peaks);
+SHARP_API int sharp_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl, int tw, int th,
+                                ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride, float cx, float cy,
+                                float rx, float ry, const float *scales, int nscales, int k, float *peaks);
 
 /* Crawl Tracker step (prototype): crawl the subject at a candidate box with the seeded subject finder.
  *   rgb, width, height, stride: the frame (interleaved 8-bit RGB, top-down rows `stride` bytes apart), for
@@ -645,20 +645,20 @@ SHARP_API int    sharp_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t s
  * The crawled mask is the largest connected part of the finder's mask that meets the prior. Returns SHARP_OK
  * (out->conf 0: nothing crawled) or a negative SHARP_E_* code. */
 typedef struct sharp_crawl_res {
-    float box[4];     /* bounding box of the crawled mask, frame px; all 0 when none */
-    float conf;       /* the finder's confidence, 0 = nothing separated */
-    float area;       /* crawled mask pixels, frame px */
-    float seed_area;  /* pixels of the prior placed over box (undilated), frame px */
-    float iou;        /* IoU of the crawled mask and the placed prior */
-    float cover;      /* share of the placed prior inside the crawled mask */
-    float rgb[3];     /* mean colour on the crawled mask */
-    float ring[3];    /* mean colour around it: its bounding box grown by a quarter side, outside the mask */
-    float ms;         /* time taken */
+    float box[4]; /* bounding box of the crawled mask, frame px; all 0 when none */
+    float conf; /* the finder's confidence, 0 = nothing separated */
+    float area; /* crawled mask pixels, frame px */
+    float seed_area; /* pixels of the prior placed over box (undilated), frame px */
+    float iou; /* IoU of the crawled mask and the placed prior */
+    float cover; /* share of the placed prior inside the crawled mask */
+    float rgb[3]; /* mean colour on the crawled mask */
+    float ring[3]; /* mean colour around it: its bounding box grown by a quarter side, outside the mask */
+    float ms; /* time taken */
 } sharp_crawl_res;
 
-SHARP_API int    sharp_crawl_at(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                const uint8_t *prior, int pw, int ph, const float box[4], float grow,
-                                float dilate, int max_side, sharp_crawl_res *out, uint8_t *mask, int mw, int mh);
+SHARP_API int sharp_crawl_at(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const uint8_t *prior, int pw,
+                             int ph, const float box[4], float grow, float dilate, int max_side, sharp_crawl_res *out,
+                             uint8_t *mask, int mw, int mh);
 
 /* Defocus Map (prototype): a dense map of the blur sigma (Gaussian-equivalent PSF sigma, input pixels) of a
  * grey image, for example the region around an AF box. Blur is measured at edge points by the multi-scale
@@ -671,47 +671,47 @@ SHARP_API int    sharp_crawl_at(const uint8_t *rgb, int width, int height, ptrdi
  * sharp_subject_dfx_rgb, sharp_crawl_at_dfx) replaces the prototype sharp_subject_dfx_rgb. */
 #define SHARP_DEFOCUS_VERSION 2
 typedef struct sharp_defocus_params {
-    float noise_sigma;    /* grey-level noise sigma of the input (8-bit units); <= 0: estimated per level */
-    int   step;           /* output grid cell: step x step input pixels (1, 2, 4, 8 or 16) */
-    int   max_level;      /* coarsest pyramid level measured (blur up to s_max x 2^max_level input px) */
-    float snr_min;        /* edge points: sigma-2 gradient amplitude at least this many noise sigmas */
-    float fill_ss;        /* fill: spatial sigma (grid cells) */
-    float fill_sr;        /* fill: range sigma (grey levels) */
-    int   fill_iters;     /* fill: horizontal + vertical pass pairs (1..8) */
-    float conf_k;         /* conf = density / (density + conf_k) */
-    float s_max;          /* per level: blur accepted up to this (level px) */
-    float s_min_coarse;   /* levels >= 1: blur accepted from this (level px) */
-    int min_neigh;        /* an edge point needs this many 8-neighbour edge points (0: isolated points kept) */
-    float noise_q;        /* > 0: per level, the noise is also measured from the gradients themselves (their
+    float noise_sigma; /* grey-level noise sigma of the input (8-bit units); <= 0: estimated per level */
+    int step; /* output grid cell: step x step input pixels (1, 2, 4, 8 or 16) */
+    int max_level; /* coarsest pyramid level measured (blur up to s_max x 2^max_level input px) */
+    float snr_min; /* edge points: sigma-2 gradient amplitude at least this many noise sigmas */
+    float fill_ss; /* fill: spatial sigma (grid cells) */
+    float fill_sr; /* fill: range sigma (grey levels) */
+    int fill_iters; /* fill: horizontal + vertical pass pairs (1..8) */
+    float conf_k; /* conf = density / (density + conf_k) */
+    float s_max; /* per level: blur accepted up to this (level px) */
+    float s_min_coarse; /* levels >= 1: blur accepted from this (level px) */
+    int min_neigh; /* an edge point needs this many 8-neighbour edge points (0: isolated points kept) */
+    float noise_q; /* > 0: per level, the noise is also measured from the gradients themselves (their
                              25th percentile, as a Rayleigh quantile), scaled by noise_q; the larger of the two
                              estimates is used. JPEG noise after in-camera noise reduction is correlated and the
                              pixel-difference estimate misses it. 0: off */
-    int method;           /* 0: edge ratio (gradient ratio at edge points); 1: range ratio (dense, default) */
-    int rr_win;           /* range ratio: window side (level px, odd) */
-    float rr_amin;        /* range ratio: minimum local grey range */
-    float rr_lo, rr_hi;   /* range ratio: accepted blur band per level (level px) */
-    float rr_gsnr;        /* range ratio: texture confidence, the peak gradient must exceed its noise by this
+    int method; /* 0: edge ratio (gradient ratio at edge points); 1: range ratio (dense, default) */
+    int rr_win; /* range ratio: window side (level px, odd) */
+    float rr_amin; /* range ratio: minimum local grey range */
+    float rr_lo, rr_hi; /* range ratio: accepted blur band per level (level px) */
+    float rr_gsnr; /* range ratio: texture confidence, the peak gradient must exceed its noise by this
                              factor (amplitude; default 3); weak shading on plain surfaces stays unmeasured */
 } sharp_defocus_params;
 
 typedef struct sharp_defocus_info {
-    int   gw, gh;           /* output grid size (= pyramid level log2(step): floor(width / step) etc.) */
-    int   points;           /* edge points used */
-    int   points_level[6];  /* per pyramid level */
-    float noise_sigma;      /* level-0 noise sigma used */
-    float noise_level[6];   /* per level */
-    float ms;               /* time taken */
+    int gw, gh; /* output grid size (= pyramid level log2(step): floor(width / step) etc.) */
+    int points; /* edge points used */
+    int points_level[6]; /* per pyramid level */
+    float noise_sigma; /* level-0 noise sigma used */
+    float noise_level[6]; /* per level */
+    float ms; /* time taken */
 } sharp_defocus_info;
 
-SHARP_API int  sharp_defocus_version(void);
+SHARP_API int sharp_defocus_version(void);
 SHARP_API void sharp_defocus_params_default(sharp_defocus_params *p);
 /* gray: 8-bit, rows `stride` bytes apart, at least 16 x 16 px after the grid scale; par may be NULL (defaults).
  * sigma, conf, sparse: gw x gh floats each (row stride gw), any may be NULL. sigma: filled blur (NaN where no
  * edge point reaches); conf: 0..1; sparse: the blur of the edge points in each cell (weighted geometric
  * mean, NaN where none). info may be NULL. Returns SHARP_OK or SHARP_E_ARG. */
-SHARP_API int  sharp_defocus_map_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                    const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
-                                    sharp_defocus_info *info);
+SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
+                                   const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
+                                   sharp_defocus_info *info);
 
 /* Defocus Cue (proposed): the subject finder with a Defocus Map as an extra cue. The subject and the
  * background often differ more in blur than in colour (a bird in front of a blurred background of the same
@@ -743,16 +743,15 @@ SHARP_API void sharp_defocus_cue_default(sharp_defocus_cue *c);
 /* sharp_subject_rgb (seed NULL) or sharp_subject_rgb_seeded (seed given) with the cue; cue NULL or cue->map
  * NULL gives exactly those. *how (may be NULL) = 1 when the returned result is the cue's, 0 when it is the
  * colour-only finder's. */
-SHARP_API int  sharp_subject_dfx_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                     const int box[4], const uint8_t *seed, const sharp_defocus_cue *cue,
-                                     sharp_subject *out, uint8_t *mask, int *how);
+SHARP_API int sharp_subject_dfx_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
+                                    const uint8_t *seed, const sharp_defocus_cue *cue, sharp_subject *out,
+                                    uint8_t *mask, int *how);
 /* sharp_crawl_at with the cue: cue->rect is in frame px (the map may cover any part of the frame, for example
  * a finer decode of the region around the subject); the region's cells outside it carry no evidence.
  * cue NULL gives exactly sharp_crawl_at. */
-SHARP_API int  sharp_crawl_at_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                  const uint8_t *prior, int pw, int ph, const float box[4], float grow,
-                                  float dilate, int max_side, const sharp_defocus_cue *cue, sharp_crawl_res *out,
-                                  uint8_t *mask, int mw, int mh);
+SHARP_API int sharp_crawl_at_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const uint8_t *prior,
+                                 int pw, int ph, const float box[4], float grow, float dilate, int max_side,
+                                 const sharp_defocus_cue *cue, sharp_crawl_res *out, uint8_t *mask, int mw, int mh);
 
 #ifdef __cplusplus
 }

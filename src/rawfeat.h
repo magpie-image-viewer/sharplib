@@ -32,10 +32,16 @@ static inline size_t raw_buf_doubles(int H, int W) { return 4 * (size_t)(H / 2) 
 
 typedef void (*raw_spectrum_fn)(const RawJob &job, RawSums &out);
 
-namespace isa_scalar { void raw_spectrum(const RawJob &job, RawSums &out); }
+namespace isa_scalar {
+void raw_spectrum(const RawJob &job, RawSums &out);
+}
 #if defined(SHARP_HAVE_X86)
-namespace isa_avx2 { void raw_spectrum(const RawJob &job, RawSums &out); }
-namespace isa_avx512 { void raw_spectrum(const RawJob &job, RawSums &out); }
+namespace isa_avx2 {
+void raw_spectrum(const RawJob &job, RawSums &out);
+}
+namespace isa_avx512 {
+void raw_spectrum(const RawJob &job, RawSums &out);
+}
 #endif
 
 } // namespace sharp

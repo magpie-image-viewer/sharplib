@@ -11,8 +11,10 @@ out of fold for the same specification (LOBO, 10-fold x 20 grouped by burst, clu
     SHARP_LIB=build/libsharp.so fit_model.py --box feat.csv --cols es_c50,es_n50,ob_q25
 feat.csv: build/sharp_cli --out feat.csv $MAGPIE_DATA/sharplib_work/frames.csv (the library's own decode and box).
 """
+
 import argparse, os, sys
 import numpy as np
+
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from eval_b import load, run, W

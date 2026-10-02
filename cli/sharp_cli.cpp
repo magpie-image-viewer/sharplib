@@ -23,7 +23,12 @@
 #include <thread>
 #include <vector>
 
-struct Row { std::string path; int box[4]; float iso; bool ok; };
+struct Row {
+    std::string path;
+    int box[4];
+    float iso;
+    bool ok;
+};
 
 static std::vector<std::string> split_csv(const std::string &line)
 {
@@ -33,34 +38,40 @@ static std::vector<std::string> split_csv(const std::string &line)
     for (size_t i = 0; i < line.size(); i++) {
         char c = line[i];
         if (q) {
-            if (c == '"') { if (i + 1 < line.size() && line[i + 1] == '"') { cur += '"'; i++; } else q = false; }
-            else cur += c;
+            if (c == '"') {
+                if (i + 1 < line.size() && line[i + 1] == '"') {
+                    cur += '"';
+                    i++;
+                } else q = false;
+            } else cur += c;
         } else if (c == '"') q = true;
-        else if (c == ',') { out.push_back(cur); cur.clear(); }
-        else if (c != '\r') cur += c;
+        else if (c == ',') {
+            out.push_back(cur);
+            cur.clear();
+        } else if (c != '\r') cur += c;
     }
     out.push_back(cur);
     return out;
 }
 
 static bool parse_box(const std::string &s, int b[4])
-{
-    return sscanf(s.c_str(), "%d,%d,%d,%d", &b[0], &b[1], &b[2], &b[3]) == 4;
-}
+{ return sscanf(s.c_str(), "%d,%d,%d,%d", &b[0], &b[1], &b[2], &b[3]) == 4; }
 
 static void print_row(FILE *f, const std::string &path, const sharp_features &r, int rc)
 {
-    fprintf(f, "%s,%d,%d,%d,%d,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%d,%d,%.5g,%s,%.3f",
-            path.c_str(), rc, r.crop_w, r.crop_h, r.box[0], r.box[1], r.box[2], r.box[3],
-            r.noise_sigma, r.es_q50, r.es_q75, r.es_max, r.tiles, r.tiles_total, r.edge_px,
-            r.hf_snr, r.hp_snr, r.band_energy, r.hp_energy, r.ob_med, r.ob_q25, r.ob_q75, r.ob_n, r.ob_cand,
-            r.p_sharp, sharp_band_name(r.band), r.ms);
-    fprintf(f, ",%.5g,%.5g,%.5g,%d,%.5g,%.5g,%.5g,%.5g,%d,%.5g,%d,%.5g,%.5g\n", r.noise_ref, r.es_n50, r.es_n75, r.tiles_n, r.hf_n, r.hp_n, r.es_c50, r.es_c75, r.tiles_c, r.tx, r.tx_ok, r.tx_s, r.p_tex);
+    fprintf(
+        f, "%s,%d,%d,%d,%d,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%d,%d,%.5g,%s,%.3f",
+        path.c_str(), rc, r.crop_w, r.crop_h, r.box[0], r.box[1], r.box[2], r.box[3], r.noise_sigma, r.es_q50, r.es_q75,
+        r.es_max, r.tiles, r.tiles_total, r.edge_px, r.hf_snr, r.hp_snr, r.band_energy, r.hp_energy, r.ob_med, r.ob_q25,
+        r.ob_q75, r.ob_n, r.ob_cand, r.p_sharp, sharp_band_name(r.band), r.ms);
+    fprintf(f, ",%.5g,%.5g,%.5g,%d,%.5g,%.5g,%.5g,%.5g,%d,%.5g,%d,%.5g,%.5g\n", r.noise_ref, r.es_n50, r.es_n75,
+            r.tiles_n, r.hf_n, r.hp_n, r.es_c50, r.es_c75, r.tiles_c, r.tx, r.tx_ok, r.tx_s, r.p_tex);
 }
 
-static const char *HEADER = "path,rc,crop_w,crop_h,bx0,by0,bx1,by1,noise_sigma,es_q50,es_q75,es_max,tiles,tiles_total,edge_px,"
-                            "hf_snr,hp_snr,band_energy,hp_energy,ob_med,ob_q25,ob_q75,ob_n,ob_cand,p_sharp,band,ms,"
-                            "noise_ref,es_n50,es_n75,tiles_n,hf_n,hp_n,es_c50,es_c75,tiles_c,tx,tx_ok,tx_s,p_tex\n";
+static const char *HEADER =
+    "path,rc,crop_w,crop_h,bx0,by0,bx1,by1,noise_sigma,es_q50,es_q75,es_max,tiles,tiles_total,edge_px,"
+    "hf_snr,hp_snr,band_energy,hp_energy,ob_med,ob_q25,ob_q75,ob_n,ob_cand,p_sharp,band,ms,"
+    "noise_ref,es_n50,es_n75,tiles_n,hf_n,hp_n,es_c50,es_c75,tiles_c,tx,tx_ok,tx_s,p_tex\n";
 
 int main(int argc, char **argv)
 {
@@ -72,8 +83,14 @@ int main(int argc, char **argv)
         std::string a = argv[i];
         if (a == "--isa" && i + 1 < argc) {
             std::string v = argv[++i];
-            int isa = v == "scalar" ? SHARP_ISA_SCALAR : v == "avx2" ? SHARP_ISA_AVX2 : v == "avx512" ? SHARP_ISA_AVX512 : -1;
-            if (sharp_set_isa(isa) < 0) { fprintf(stderr, "ISA %s not available on this CPU\n", v.c_str()); return 2; }
+            int isa = v == "scalar"   ? SHARP_ISA_SCALAR
+                      : v == "avx2"   ? SHARP_ISA_AVX2
+                      : v == "avx512" ? SHARP_ISA_AVX512
+                                      : -1;
+            if (sharp_set_isa(isa) < 0) {
+                fprintf(stderr, "ISA %s not available on this CPU\n", v.c_str());
+                return 2;
+            }
         } else if (a == "--threads" && i + 1 < argc) threads = atoi(argv[++i]);
         else if (a == "--repeat" && i + 1 < argc) repeat = atoi(argv[++i]);
         else if (a == "--out" && i + 1 < argc) out = argv[++i];
@@ -82,10 +99,15 @@ int main(int argc, char **argv)
         else pos.push_back(a);
     }
     int best = SHARP_ISA_SCALAR;
-    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_AVX512; i++) if (sharp_isa_available(i)) best = i;
-    fprintf(stderr, "sharp %d, isa %s (best %s)\n", sharp_version(), sharp_isa_name(sharp_get_isa()), sharp_isa_name(best));
+    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_AVX512; i++)
+        if (sharp_isa_available(i)) best = i;
+    fprintf(stderr, "sharp %d, isa %s (best %s)\n", sharp_version(), sharp_isa_name(sharp_get_isa()),
+            sharp_isa_name(best));
     if (one) {
-        if (pos.size() < 5) { fprintf(stderr, "usage: --one FILE x0 y0 x1 y1 [iso]\n"); return 2; }
+        if (pos.size() < 5) {
+            fprintf(stderr, "usage: --one FILE x0 y0 x1 y1 [iso]\n");
+            return 2;
+        }
         int b[4] = {atoi(pos[1].c_str()), atoi(pos[2].c_str()), atoi(pos[3].c_str()), atoi(pos[4].c_str())};
         float iso = pos.size() > 5 ? (float)atof(pos[5].c_str()) : 0.0f;
         sharp_features f;
@@ -94,10 +116,16 @@ int main(int argc, char **argv)
         print_row(stdout, pos[0], f, rc);
         return rc == 0 ? 0 : 1;
     }
-    if (pos.empty()) { fprintf(stderr, "usage: sharp_cli [--isa X] [--threads N] [--repeat K] [--out F] manifest.csv\n"); return 2; }
+    if (pos.empty()) {
+        fprintf(stderr, "usage: sharp_cli [--isa X] [--threads N] [--repeat K] [--out F] manifest.csv\n");
+        return 2;
+    }
     manifest = pos[0];
     std::ifstream in(manifest);
-    if (!in) { fprintf(stderr, "cannot read %s\n", manifest.c_str()); return 2; }
+    if (!in) {
+        fprintf(stderr, "cannot read %s\n", manifest.c_str());
+        return 2;
+    }
     std::string line;
     std::getline(in, line);
     auto hdr = split_csv(line);
@@ -107,7 +135,10 @@ int main(int argc, char **argv)
         if (hdr[i] == boxcol) ibox = (int)i;
         if (hdr[i] == "iso") iiso = (int)i;
     }
-    if (ipath < 0 || ibox < 0) { fprintf(stderr, "manifest needs columns path and %s\n", boxcol.c_str()); return 2; }
+    if (ipath < 0 || ibox < 0) {
+        fprintf(stderr, "manifest needs columns path and %s\n", boxcol.c_str());
+        return 2;
+    }
     std::vector<Row> rows;
     while (std::getline(in, line)) {
         auto c = split_csv(line);
@@ -138,8 +169,10 @@ int main(int argc, char **argv)
         for (int i = 0; i < n; i++) meas += feats[i].ms;
         best_total = std::min(best_total, total);
         best_meas = std::min(best_meas, meas);
-        fprintf(stderr, "pass %d: %d/%d ok, %d threads: %.1f ms total = %.2f ms/frame wall; measure %.2f ms/frame (thread time)\n",
-                k + 1, ok, n, threads, total, total / n, meas / n);
+        fprintf(
+            stderr,
+            "pass %d: %d/%d ok, %d threads: %.1f ms total = %.2f ms/frame wall; measure %.2f ms/frame (thread time)\n",
+            k + 1, ok, n, threads, total, total / n, meas / n);
     }
     if (threads == 1) {
         double st[16];
@@ -148,9 +181,13 @@ int main(int argc, char **argv)
         for (int i = 0; i < 11; i++) fprintf(stderr, " %d:%.2f", i, st[i] / n / repeat);
         fprintf(stderr, "\n");
     }
-    fprintf(stderr, "best: %.2f ms/frame wall (%d threads), measure %.2f ms/frame single-call\n", best_total / n, threads, best_meas / n);
+    fprintf(stderr, "best: %.2f ms/frame wall (%d threads), measure %.2f ms/frame single-call\n", best_total / n,
+            threads, best_meas / n);
     FILE *f = out.empty() ? stdout : fopen(out.c_str(), "w");
-    if (!f) { fprintf(stderr, "cannot write %s\n", out.c_str()); return 2; }
+    if (!f) {
+        fprintf(stderr, "cannot write %s\n", out.c_str());
+        return 2;
+    }
     fputs(HEADER, f);
     for (int i = 0; i < n; i++) print_row(f, rows[i].path, feats[i], rc[i]);
     if (f != stdout) fclose(f);

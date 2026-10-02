@@ -28,7 +28,8 @@
 #include <thread>
 #include <vector>
 
-namespace sharp { namespace SHARP_ISA_NS {
+namespace sharp {
+namespace SHARP_ISA_NS {
 
 namespace {
 
@@ -37,8 +38,7 @@ const double kPi = 3.14159265358979323846;
 /* numpy.hanning(M): 0.5 + 0.5 cos(pi n / (M - 1)), n = 1 - M, 3 - M, ..., M - 1 */
 void hanning(int M, double *w)
 {
-    for (int i = 0; i < M; i++)
-        w[i] = 0.5 + 0.5 * std::cos(kPi * (double)(1 - M + 2 * i) / (double)(M - 1));
+    for (int i = 0; i < M; i++) w[i] = 0.5 + 0.5 * std::cos(kPi * (double)(1 - M + 2 * i) / (double)(M - 1));
 }
 
 /* plane p (0 R, 1 G1, 2 G2, 3 B): mean, then windowed samples into its slab of job.buf, then the in-place
@@ -55,22 +55,19 @@ void plane_transform(const RawJob &j, int p, const double *hy, const double *hx,
     for (int i = 0; i < H2; i++) {
         const uint16_t *row = j.win + (ptrdiff_t)(2 * i + r) * j.stride + c;
         uint64_t s = 0;
-        for (int x = 0; x < W2; x++)
-            s += row[2 * x];
+        for (int x = 0; x < W2; x++) s += row[2 * x];
         sum += s;
     }
     const double m_raw = (double)sum / ((double)H2 * (double)W2);
     *mean_out = m_raw - j.black[p];
 
     std::vector<double> hxc((size_t)W2);
-    for (int x = 0; x < W2; x++)
-        hxc[(size_t)x] = hx[2 * x + c];
+    for (int x = 0; x < W2; x++) hxc[(size_t)x] = hx[2 * x + c];
     for (int i = 0; i < H2; i++) {
         const uint16_t *row = j.win + (ptrdiff_t)(2 * i + r) * j.stride + c;
         const double wy = hy[2 * i + r];
         double *o = q + (size_t)i * ld;
-        for (int x = 0; x < W2; x++)
-            o[x] = ((double)row[2 * x] - m_raw) * (wy * hxc[(size_t)x]);
+        for (int x = 0; x < W2; x++) o[x] = ((double)row[2 * x] - m_raw) * (wy * hxc[(size_t)x]);
     }
 
     namespace pf = POCKETFFT_NAMESPACE;
@@ -86,10 +83,8 @@ int first_ge(double t, double fy, double inv_w, int kmax)
     int lo = 0, hi = kmax;
     while (lo < hi) {
         const int mid = lo + (hi - lo) / 2;
-        if (std::hypot((double)mid * inv_w, fy) >= t)
-            hi = mid;
-        else
-            lo = mid + 1;
+        if (std::hypot((double)mid * inv_w, fy) >= t) hi = mid;
+        else lo = mid + 1;
     }
     return lo;
 }
@@ -115,8 +110,7 @@ void raw_spectrum(const RawJob &j, RawSums &out)
     std::exception_ptr err[4];
     auto work = [&](int slot) {
         try {
-            for (int p; (p = next.fetch_add(1)) < 4;)
-                plane_transform(j, p, hy.data(), hx.data(), &out.mean[p]);
+            for (int p; (p = next.fetch_add(1)) < 4;) plane_transform(j, p, hy.data(), hx.data(), &out.mean[p]);
         } catch (...) {
             err[slot] = std::current_exception();
         }
@@ -181,8 +175,13 @@ void raw_spectrum(const RawJob &j, RawSums &out)
                 acc += kx == 0 ? x : 2.0 * x;
             }
             const double n = 2.0 * (double)(hi - lo) - (lo == 0 ? 1.0 : 0.0);
-            if (band == 0) { s_ref += acc; n_ref += n; }
-            else { s_b2 += acc; n_b2 += n; }
+            if (band == 0) {
+                s_ref += acc;
+                n_ref += n;
+            } else {
+                s_b2 += acc;
+                n_b2 += n;
+            }
         }
     }
     out.s_ref = s_ref;
@@ -191,4 +190,5 @@ void raw_spectrum(const RawJob &j, RawSums &out)
     out.n_b2 = n_b2;
 }
 
-}} // namespace sharp::SHARP_ISA_NS
+} // namespace SHARP_ISA_NS
+} // namespace sharp

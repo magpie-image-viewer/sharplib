@@ -60,11 +60,15 @@ struct GKernel {
             t[i + r] = std::exp(-0.5 * (i / s) * (i / s));
             sum += t[i + r];
         }
-        for (int i = 0; i <= 2 * r; i++)
-            k[i] = (float)(t[i] / sum);
+        for (int i = 0; i <= 2 * r; i++) k[i] = (float)(t[i] / sum);
     }
     /* sum of k^2 (1-D), and the inner product with another kernel on a common support */
-    double energy() const { double e = 0; for (int i = 0; i <= 2 * r; i++) e += (double)k[i] * k[i]; return e; }
+    double energy() const
+    {
+        double e = 0;
+        for (int i = 0; i <= 2 * r; i++) e += (double)k[i] * k[i];
+        return e;
+    }
     double dot(const GKernel &o) const
     {
         double e = 0;
@@ -91,7 +95,8 @@ struct Params {
     float ob_sf = 2.0f, ob_sc = 4.0f, ob_coh = 0.5f, ob_amin = 50.0f, ob_rstep = 2.1f;
     int ob_min_cand = 50, ob_min_n = 20;
     GKernel g05, g1, g2;             /* full res: hf band (G0.5 - G1), noise residual (Y - G1), fine scale (G2) */
-    GKernel gt_half, gc_half, gct_half;   /* half res: steepness tensor (~1.5 full), coarse image (~4 full), coarse tensor (~3 full) */
+    GKernel gt_half, gc_half,
+        gct_half;   /* half res: steepness tensor (~1.5 full), coarse image (~4 full), coarse tensor (~3 full) */
     double dog_norm = 1.0, hp_norm = 1.0;   /* white-noise gain of the DoG and high-pass filters */
     /* noise level function of the embedded JPEG: relative noise variance by grey level (1 at the
      * mid-tones), measured on the flat blocks of R5 II ISO 6400 - 12800 frames */
@@ -111,13 +116,13 @@ struct Params {
     GKernel gh1_half;                /* half res sigma 1 (b3 = G1(Yb) - G2(Yb), ~ G2 - G4 of Y) */
     float tx_m = 0.10f;              /* margin on the grain energy (grain-level error) */
     float tx_v = 0.25f;              /* validity: coarse texture energy >= tx_v x its grain energy */
-    float tx_c = 1.25f;              /* the frame's own grain estimate reads pure grain 10-25 % low (block selection) */
-    float tx_smax = 2.0f;            /* grain self-check: grain scaled by clamp(E_b0 / G_b0, 1, tx_smax) */
-    float tx_t0 = 0.22f, tx_slope = 4.0f;   /* p_tex = sigmoid(tx_slope ln(tx / tx_t0)) */
+    float tx_c = 1.25f; /* the frame's own grain estimate reads pure grain 10-25 % low (block selection) */
+    float tx_smax = 2.0f; /* grain self-check: grain scaled by clamp(E_b0 / G_b0, 1, tx_smax) */
+    float tx_t0 = 0.22f, tx_slope = 4.0f; /* p_tex = sigmoid(tx_slope ln(tx / tx_t0)) */
     /* mask-aware features (sharp_measure_mask_*): a tile is measured when at least mask_cover of it lies in
      * the band (the mask dilated by mask_band px); the sharpest zone is a mask_zone x mask_zone block of
      * tiles. Environment overrides SHARP_MASK_ZONE (1-4) and SHARP_MASK_COVER (0-1) for tuning runs. */
-    int mask_zone = 3;              /* chosen on unrated frames, Magpie subject_mode.py select */
+    int mask_zone = 3; /* chosen on unrated frames, Magpie subject_mode.py select */
     float mask_cover = 0.5f;
     int mask_band = 8;
     /* occluder rejection (occluder.cpp, sharp_measure_mask_ex_u8 with SHARP_MASK_REJECT): seeds are gated
@@ -130,11 +135,11 @@ struct Params {
      * SHARP_OCC_DANG for tuning runs. */
     float occ_seed = 0.32f, occ_low = 0.30f, occ_frac = 0.25f;
     int occ_rho = 24, occ_ring = 32;
-    int occ_xseed = 0;                  /* 1: excluded mask pixels seed too */
-    int occ_flood = 300, occ_gap = 16;  /* growth of the flags: at most occ_flood half-res samples from the
+    int occ_xseed = 0; /* 1: excluded mask pixels seed too */
+    int occ_flood = 300, occ_gap = 16; /* growth of the flags: at most occ_flood half-res samples from the
                                          * first flags, bridging gaps (low-contrast stretches) of occ_gap
                                          * samples; 0: no growth */
-    float occ_dang = 20.0f;             /* > 0: the growth follows a line: only along the edge of the flag it
+    float occ_dang = 20.0f; /* > 0: the growth follows a line: only along the edge of the flag it
                                          * grows from (at most 1 sample off it) and only to samples whose edge
                                          * orientation is within occ_dang degrees; 0: isotropic growth
                                          * (Chebyshev radius occ_gap per step) */
@@ -152,8 +157,12 @@ struct Params {
             nlf2[v] = (float)(s * s);
         }
         gs_half.init(0.75);
-        g05.init(0.5); g1.init(1.0); g2.init(2.0);
-        gt_half.init(0.75); gc_half.init(2.0); gct_half.init(1.5);
+        g05.init(0.5);
+        g1.init(1.0);
+        g2.init(2.0);
+        gt_half.init(0.75);
+        gc_half.init(2.0);
+        gct_half.init(1.5);
         gh1_half.init(1.0);
         /* ||a (x) a - b (x) b||^2 = (a.a)^2 + (b.b)^2 - 2 (a.b)^2 */
         double a2 = g05.energy(), b2 = g1.energy(), ab = g05.dot(g1);
@@ -203,7 +212,7 @@ struct GrainBlocks {
     int nb_x = 0, nb_y = 0;
     std::vector<float> range, mean, e[NOP_COUNT];
     std::vector<uint8_t> ok;
-    float measured[NOP_COUNT], limit[NOP_COUNT];   /* grain_estimate: medians before the cap; the cap (NaN: none) */
+    float measured[NOP_COUNT], limit[NOP_COUNT]; /* grain_estimate: medians before the cap; the cap (NaN: none) */
 };
 
 /* ISO-free intermediate values of the texture measure, filled by the kernel and finished (with the
@@ -211,9 +220,9 @@ struct GrainBlocks {
  * code on every path */
 struct TexRaw {
     bool valid = false;
-    double E2 = 0, E3 = 0, E0 = 0;   /* box mean energies of b2 (G1 - G2), b3 (half res G1 - G2 of Yb), b0 (Y - G0.5) */
-    float k2 = NAN, k3 = NAN, k0 = NAN;   /* the frame's grain estimate of each band, NLF-normalised (flat blocks) */
-    uint32_t hist[256];              /* rounded Yb (half res) over the box */
+    double E2 = 0, E3 = 0, E0 = 0; /* box mean energies of b2 (G1 - G2), b3 (half res G1 - G2 of Yb), b0 (Y - G0.5) */
+    float k2 = NAN, k3 = NAN, k0 = NAN; /* the frame's grain estimate of each band, NLF-normalised (flat blocks) */
+    uint32_t hist[256]; /* rounded Yb (half res) over the box */
     uint32_t nhist = 0;
 };
 
@@ -225,20 +234,16 @@ struct Workspace {
     std::vector<std::vector<uint64_t>> raw;
     float *buf(int i, size_t n)
     {
-        if ((int)bufs.size() <= i)
-            bufs.resize((size_t)i + 1);
-        if (bufs[(size_t)i].size() < n)
-            bufs[(size_t)i].resize(n);
+        if ((int)bufs.size() <= i) bufs.resize((size_t)i + 1);
+        if (bufs[(size_t)i].size() < n) bufs[(size_t)i].resize(n);
         return bufs[(size_t)i].data();
     }
     /* scratch of n trivially copyable T (uninitialised in the sense that it keeps old contents) */
     template <class T> T *tbuf(int i, size_t n)
     {
-        if ((int)raw.size() <= i)
-            raw.resize((size_t)i + 1);
+        if ((int)raw.size() <= i) raw.resize((size_t)i + 1);
         const size_t words = (n * sizeof(T) + 7) / 8;
-        if (raw[(size_t)i].size() < words)
-            raw[(size_t)i].resize(words);
+        if (raw[(size_t)i].size() < words) raw[(size_t)i].resize(words);
         return reinterpret_cast<T *>(raw[(size_t)i].data());
     }
 };
@@ -262,51 +267,66 @@ struct Stopwatch {
  * kernel (measure_dbg), which runs the same arithmetic as measure and additionally records the
  * intermediate values; the normal instantiation does not contain the recording code. Coordinates are in
  * crop pixels (the W x H analysed region). */
-#define SHARP_MAX_GRIDS SHARP_DEBUG_MAX_GRIDS   /* n_off^2 with n_off <= 4 */
-struct DebugTile { int off, x0, y0, x1, y1, cand_c, cand_n; float es_c, es_n; };
-struct DebugPoint { float x, y, sigma, weight, ratio, amp; int pass; };
+#define SHARP_MAX_GRIDS SHARP_DEBUG_MAX_GRIDS /* n_off^2 with n_off <= 4 */
+struct DebugTile {
+    int off, x0, y0, x1, y1, cand_c, cand_n;
+    float es_c, es_n;
+};
+struct DebugPoint {
+    float x, y, sigma, weight, ratio, amp;
+    int pass;
+};
 struct DebugCapture {
     /* noise: the 16 px blocks, their high-pass sigma, mean local range and grey; used = in the flattest quarter */
     int blocks_x = 0, blocks_y = 0;
     float range_thr = NAN;
     std::vector<float> block_sigma, block_range, block_grey;
     std::vector<uint8_t> block_used;
-    float nop[5] = {NAN, NAN, NAN, NAN, NAN};    /* grain energies per operator at relative variance 1 (as used) */
-    float nop_measured[5] = {NAN, NAN, NAN, NAN, NAN};   /* the flat-block medians before the grain cap */
-    float nop_limit[5] = {NAN, NAN, NAN, NAN, NAN};      /* the cap per operator (NaN: not capped) */
-    std::vector<float> grain;                     /* (W/2) x (H/2): expected high-pass grain sigma */
+    float nop[5] = {NAN, NAN, NAN, NAN, NAN}; /* grain energies per operator at relative variance 1 (as used) */
+    float nop_measured[5] = {NAN, NAN, NAN, NAN, NAN}; /* the flat-block medians before the grain cap */
+    float nop_limit[5] = {NAN, NAN, NAN, NAN, NAN}; /* the cap per operator (NaN: not capped) */
+    std::vector<float> grain; /* (W/2) x (H/2): expected high-pass grain sigma */
     /* steepness: every tile at every grid offset; per-offset medians; per-pixel candidate / selection maps */
-    int cell = 0, n_off = 0, n_grid = 0;          /* n_off: offsets per axis; n_grid: grids (offset pairs) averaged */
-    int offsets[SHARP_MAX_GRIDS] = {0}, offsets_y[SHARP_MAX_GRIDS] = {0};   /* x / y offset of each grid, px */
+    int cell = 0, n_off = 0, n_grid = 0; /* n_off: offsets per axis; n_grid: grids (offset pairs) averaged */
+    int offsets[SHARP_MAX_GRIDS] = {0}, offsets_y[SHARP_MAX_GRIDS] = {0}; /* x / y offset of each grid, px */
     float es_c50_off[SHARP_MAX_GRIDS], es_n50_off[SHARP_MAX_GRIDS];
     int tiles_c_off[SHARP_MAX_GRIDS] = {0}, tiles_n_off[SHARP_MAX_GRIDS] = {0};
     std::vector<DebugTile> tiles;
-    std::vector<uint8_t> edge_c, edge_n;          /* W x H: 0, 1 candidate, 1 + k selected at k offsets */
+    std::vector<uint8_t> edge_c, edge_n; /* W x H: 0, 1 candidate, 1 + k selected at k offsets */
     /* outline blur: every NMS candidate point with its blur estimate */
     std::vector<DebugPoint> points;
     float ob_amin = NAN, ob_rstep = NAN;
-    DebugCapture() { for (int i = 0; i < SHARP_MAX_GRIDS; i++) es_c50_off[i] = es_n50_off[i] = NAN; }
+    DebugCapture()
+    {
+        for (int i = 0; i < SHARP_MAX_GRIDS; i++) es_c50_off[i] = es_n50_off[i] = NAN;
+    }
 };
 
 /* What the mask kernel (measure_mask, sharp_measure_mask_*) records for the zone search in sharp.cpp:
  * every tile that met the band coverage at every grid (ix, iy: its position in the grid's tile lattice;
  * rectangle in crop pixels; es_c / es_n NaN when it did not qualify), and every outline candidate point
  * (crop pixels; pass = accepted into the outline blur). */
-struct MaskTile { int grid, ix, iy, x0, y0, x1, y1; float cover, es_c, es_n; };
-struct MaskPoint { float x, y, sigma, weight; int pass; };
+struct MaskTile {
+    int grid, ix, iy, x0, y0, x1, y1;
+    float cover, es_c, es_n;
+};
+struct MaskPoint {
+    float x, y, sigma, weight;
+    int pass;
+};
 struct MaskCapture {
     std::vector<MaskTile> tiles;
     std::vector<MaskPoint> points;
     int n_grid = 0;
-    int tiles_cov_max = 0;   /* the most tiles meeting the coverage at any grid */
+    int tiles_cov_max = 0; /* the most tiles meeting the coverage at any grid */
 };
 
 /* occluder.cpp: occluder rejection maps of the mask-aware features (half resolution of the crop) */
 struct OccMaps {
     int w = 0, h = 0;
-    std::vector<float> S, key;      /* steepness over local range; candidate order |grad G0.75(Yb)| */
-    std::vector<uint8_t> gate;      /* local range >= floor and coherence >= coh */
-    std::vector<float> theta;       /* gradient orientation of the structure tensor, radians in [-pi/2, pi/2) */
+    std::vector<float> S, key; /* steepness over local range; candidate order |grad G0.75(Yb)| */
+    std::vector<uint8_t> gate; /* local range >= floor and coherence >= coh */
+    std::vector<float> theta; /* gradient orientation of the structure tensor, radians in [-pi/2, pi/2) */
 };
 void dilate_map(const uint8_t *m, int w, int h, int r, uint8_t *out);
 void occluder_maps(const float *Y, int W, int H, const Params &P, OccMaps &m);
@@ -320,16 +340,17 @@ float occluder_tile_frac(const OccMaps &m, const uint8_t *band, const std::vecto
  * Also sets b.measured (the medians before the cap) and b.limit (the cap, NaN where none applies). */
 void grain_estimate(GrainBlocks &b, float thr, float iso, const Params &P, int W, int H, const int box[4],
                     float Nop[NOP_COUNT]);
-extern thread_local const char *g_grain_tag;   /* experiment dump: file being measured */
-bool grain_all_blocks();   /* experiment: measure every block's energies, not only the flattest quarter */
+extern thread_local const char *g_grain_tag; /* experiment dump: file being measured */
+bool grain_all_blocks(); /* experiment: measure every block's energies, not only the flattest quarter */
 
-typedef void (*measure_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f);
-typedef void (*measure_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
-                               Features &f, DebugCapture &dc);
+typedef void (*measure_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
+                           Features &f);
+typedef void (*measure_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P,
+                               Workspace &ws, Features &f, DebugCapture &dc);
 typedef void (*u8_to_f32_fn)(const uint8_t *src, ptrdiff_t stride, int W, int H, float *dst);
 /* band: (W/2) x (H/2) half-res map, nonzero = inside the dilated mask */
-typedef void (*measure_mask_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,
-                                Features &f, const uint8_t *band, MaskCapture &mc);
+typedef void (*measure_mask_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P,
+                                Workspace &ws, Features &f, const uint8_t *band, MaskCapture &mc);
 typedef void (*measure_mask_dbg_fn)(const float *Y, int W, int H, const int box[4], float iso, const Params &P,
                                     Workspace &ws, Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc);
 
@@ -347,13 +368,16 @@ int jpeg_luma_crop(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int 
 
 /* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp; measure_mask: kernels_<isa>_mask.cpp;
  * measure_mask_dbg: kernels_<isa>_mask_dbg.cpp */
-#define SHARP_DECLARE_ISA(ns) namespace ns { const KernelTable *table(); \
-    void measure_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f, \
-                     DebugCapture &dc); \
-    void measure_mask(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, Features &f, \
-                      const uint8_t *band, MaskCapture &mc); \
-    void measure_mask_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws, \
-                          Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc); }
+#define SHARP_DECLARE_ISA(ns)                                                                                          \
+    namespace ns {                                                                                                     \
+    const KernelTable *table();                                                                                        \
+    void measure_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,        \
+                     Features &f, DebugCapture &dc);                                                                   \
+    void measure_mask(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,       \
+                      Features &f, const uint8_t *band, MaskCapture &mc);                                              \
+    void measure_mask_dbg(const float *Y, int W, int H, const int box[4], float iso, const Params &P, Workspace &ws,   \
+                          Features &f, const uint8_t *band, MaskCapture &mc, DebugCapture &dc);                        \
+    }
 SHARP_DECLARE_ISA(isa_scalar)
 #if defined(SHARP_HAVE_X86)
 SHARP_DECLARE_ISA(isa_avx2)

@@ -71,49 +71,49 @@ struct Prm {
     int fb = 1;                /* 1: salient-blob fallback when the box seed gives no clear object */
     float fb_obj = 0.5f;       /* the fallback runs when the box seed's objectness is below this */
     float fb_zone = 3.0f;      /* fallback search zone: box half-sizes around the box centre */
-    float fb_sal = 12.0f;      /* salient pixel: -log p under the ring background above the ring median by this (nats) */
-    float nov_t = 0.0f;        /* novel colour: -log p under the first background model above its ring median by more
+    float fb_sal = 12.0f; /* salient pixel: -log p under the ring background above the ring median by this (nats) */
+    float nov_t = 0.0f; /* novel colour: -log p under the first background model above its ring median by more
                                   than this (nats) caps the foreground cost (multi-coloured subjects; 0 = off) */
-    float nov_g = 0.5f;        /* foreground cost below the background cost per nat of novelty above nov_t */
-    float tex_w = 0.0f;        /* weight of the texture term (log |Laplacian| histograms of the two sides; 0 = off) */
+    float nov_g = 0.5f; /* foreground cost below the background cost per nat of novelty above nov_t */
+    float tex_w = 0.0f; /* weight of the texture term (log |Laplacian| histograms of the two sides; 0 = off) */
     float tex_a = 1.0f;
-    float dfx_w = 0.0f;        /* weight of the defocus term (log sigma histograms of the two sides; 0 = off) */
+    float dfx_w = 0.0f; /* weight of the defocus term (log sigma histograms of the two sides; 0 = off) */
     float dfx_a = 1.0f;
-    float dfx_pw = 0.0f;       /* pairwise weight x exp(-dfx_pw (d log sigma)^2) between measured cells (0 = off) */
-    float app = 0.15f;         /* appendage cut: opening radius, share of sqrt(mask area) (0 = off) */
-    float app_min = 1.0f;      /* smallest opening radius (low-res px) */
-    float app_big = 0.25f;     /* unseeded thick parts stay when at least this share of the seeded parts' area ... */
-    float app_gap = 0.3f;      /* ... and within app_gap sqrt(seeded area) steps of them through the mask */
-    float app_len = 1.2f;      /* thin residue parts stay when their geodesic length <= app_len sqrt(kept area) ... */
-    int app_bord = 1;          /* ... and (with 1 here) they do not reach the region border */
-    float stuff_abox = 0.12f;  /* stuff rule: mask area / AF box area below this gives conf 0 (0 = off) ... */
-    float stuff_sep = 2.0f;    /* ... as does colour separation below stuff_sep with uniqueness above stuff_uniq */
+    float dfx_pw = 0.0f; /* pairwise weight x exp(-dfx_pw (d log sigma)^2) between measured cells (0 = off) */
+    float app = 0.15f; /* appendage cut: opening radius, share of sqrt(mask area) (0 = off) */
+    float app_min = 1.0f; /* smallest opening radius (low-res px) */
+    float app_big = 0.25f; /* unseeded thick parts stay when at least this share of the seeded parts' area ... */
+    float app_gap = 0.3f; /* ... and within app_gap sqrt(seeded area) steps of them through the mask */
+    float app_len = 1.2f; /* thin residue parts stay when their geodesic length <= app_len sqrt(kept area) ... */
+    int app_bord = 1; /* ... and (with 1 here) they do not reach the region border */
+    float stuff_abox = 0.12f; /* stuff rule: mask area / AF box area below this gives conf 0 (0 = off) ... */
+    float stuff_sep = 2.0f; /* ... as does colour separation below stuff_sep with uniqueness above stuff_uniq */
     float stuff_uniq = 2.0f;
-    float bs_disc = 0.0f;      /* seed score x (1 - bs_disc min(1, border share / bs_sat)) (crawl's discount; 0 = off) */
+    float bs_disc = 0.0f; /* seed score x (1 - bs_disc min(1, border share / bs_sat)) (crawl's discount; 0 = off) */
     float bs_sat = 0.4f;
-    float join_u = 0.0f;       /* other box-core clusters join the seeds when their mean unlikeness to the ring
+    float join_u = 0.0f; /* other box-core clusters join the seeds when their mean unlikeness to the ring
                                   background is at least this (nats; 0 = off) ... */
-    float join_bs = 0.15f;     /* ... their border share at most this ... */
-    float join_w = 0.1f;       /* ... and their core share at least this */
+    float join_bs = 0.15f; /* ... their border share at most this ... */
+    float join_w = 0.1f; /* ... and their core share at least this */
     /* seeded calls (sharp_subject_rgb_seeded with a seed mask) */
-    float sd_core = 0.4f;      /* seed core: seed cells at least this share of the seed's largest inner distance deep */
-    float sd_dil = 0.15f;      /* background model: cells farther than sd_dil sqrt(seed cells) (at least 2) from the seed;
+    float sd_core = 0.4f; /* seed core: seed cells at least this share of the seed's largest inner distance deep */
+    float sd_dil = 0.15f; /* background model: cells farther than sd_dil sqrt(seed cells) (at least 2) from the seed;
                                   less (down to 0) when that leaves fewer than RING_MIN cells */
-    float sd_join_u = 2.0f;    /* join rule of the seeded call (join_u; join_bs and join_w as above) */
-    float sd_occ = 0.5f;       /* occluder colour: a core cluster whose seed cells are at least this share connected,
+    float sd_join_u = 2.0f; /* join rule of the seeded call (join_u; join_bs and join_w as above) */
+    float sd_occ = 0.5f; /* occluder colour: a core cluster whose seed cells are at least this share connected,
                                   through cells of its colour, to cells outside the dilated seed (a branch across the
                                   subject runs on out of it) is no seed colour; those cells join the background */
-    float sd_cwp = 2.0f;       /* seed core weight: (inner distance / largest inner distance)^sd_cwp (0 = flat) */
-    float sd_thin = 0.35f;     /* occluder colour (sd_occ): only crossing parts at most this share of the seed's inner
+    float sd_cwp = 2.0f; /* seed core weight: (inner distance / largest inner distance)^sd_cwp (0 = flat) */
+    float sd_thin = 0.35f; /* occluder colour (sd_occ): only crossing parts at most this share of the seed's inner
                                   radius thick count */
-    float sd_fbcov = 2.0f;     /* seeded fallback: objectness x min(1, sd_fbcov x covered share of the seed core weight) */
-    float sd_near = 0.08f;     /* hybrid mask: finder pixels outside the seed are added within this share of the seed
+    float sd_fbcov = 2.0f; /* seeded fallback: objectness x min(1, sd_fbcov x covered share of the seed core weight) */
+    float sd_near = 0.08f; /* hybrid mask: finder pixels outside the seed are added within this share of the seed
                                   box's long side (at least 2 px) of the seed */
     /* hybrid calls (sharp_subject_rgb_hybrid: the seed plus the AF-box finder's "camera" mask) */
-    float hx_in = 0.5f;        /* the camera rule applies when at least this share of the camera mask's cells lie in
+    float hx_in = 0.5f; /* the camera rule applies when at least this share of the camera mask's cells lie in
                                   the seed ... */
-    float hx_cov = 0.3f;       /* ... and the camera mask covers at least this share of the seed core's weight */
-    float hx_thin = 0.15f;     /* it removes the parts of (seed AND finder mask) outside the camera mask whose
+    float hx_cov = 0.3f; /* ... and the camera mask covers at least this share of the seed core's weight */
+    float hx_thin = 0.15f; /* it removes the parts of (seed AND finder mask) outside the camera mask whose
                                   largest inner distance is at most this share of (seed AND finder mask)'s */
 };
 enum { TBINS = 16 };
@@ -124,15 +124,21 @@ static void tune(Prm &P)
 {
     const char *s = std::getenv("SHARP_SUBJ");
     if (!s) return;
-    struct Item { const char *k; float *f; int *i; };
+    struct Item {
+        const char *k;
+        float *f;
+        int *i;
+    };
     const Item T[] = {
 #define F(x) {#x, &P.x, nullptr}
 #define I(x) {#x, nullptr, &P.x}
-        I(grid), I(kfg), I(kbg), I(iters), F(gamma), F(ring), F(core), F(seed_core), I(kseed), F(prior), F(prior_r0),
-        F(var_min), F(hole), F(lscale), F(conf_min), F(ring_excl), F(gamma_r), F(uw_r), I(fb), F(fb_obj), F(fb_zone),
-        F(fb_sal), F(nov_t), F(nov_g), F(tex_w), F(tex_a), F(app), F(app_min), F(app_big), F(app_len), F(app_gap), I(app_bord), F(stuff_abox), F(stuff_sep), F(stuff_uniq), F(bs_disc), F(bs_sat), F(join_u), F(join_bs), F(join_w),
-        F(sd_core), F(sd_dil), F(sd_join_u), F(sd_near), F(sd_occ), F(sd_thin), F(sd_cwp), F(sd_fbcov),
-        F(hx_in), F(hx_cov), F(hx_thin),
+        I(grid),       I(kfg),       I(kbg),        I(iters),   F(gamma),   F(ring),    F(core),     F(seed_core),
+        I(kseed),      F(prior),     F(prior_r0),   F(var_min), F(hole),    F(lscale),  F(conf_min), F(ring_excl),
+        F(gamma_r),    F(uw_r),      I(fb),         F(fb_obj),  F(fb_zone), F(fb_sal),  F(nov_t),    F(nov_g),
+        F(tex_w),      F(tex_a),     F(app),        F(app_min), F(app_big), F(app_len), F(app_gap),  I(app_bord),
+        F(stuff_abox), F(stuff_sep), F(stuff_uniq), F(bs_disc), F(bs_sat),  F(join_u),  F(join_bs),  F(join_w),
+        F(sd_core),    F(sd_dil),    F(sd_join_u),  F(sd_near), F(sd_occ),  F(sd_thin), F(sd_cwp),   F(sd_fbcov),
+        F(hx_in),      F(hx_cov),    F(hx_thin),
 #undef F
 #undef I
     };
@@ -176,10 +182,7 @@ static inline float srgb_lin(float v)
     v *= 1.0f / 255.0f;
     return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
 }
-static inline float lab_f(float t)
-{
-    return t > 0.008856f ? std::cbrt(t) : 7.787f * t + 16.0f / 116.0f;
-}
+static inline float lab_f(float t) { return t > 0.008856f ? std::cbrt(t) : 7.787f * t + 16.0f / 116.0f; }
 /* linear RGB -> Lab (D65) */
 static inline void lin_lab(float r, float g, float b, float lscale, float *o)
 {
@@ -195,8 +198,8 @@ static inline void lin_lab(float r, float g, float b, float lscale, float *o)
 /* ---- Gaussian mixture on 3-D colour ---- */
 struct Comp {
     float m[3];
-    float ic[6];   /* inverse covariance: xx xy xz yy yz zz */
-    float c;       /* log(weight) - 0.5 log det - 1.5 log(2 pi) */
+    float ic[6]; /* inverse covariance: xx xy xz yy yz zz */
+    float c; /* log(weight) - 0.5 log det - 1.5 log(2 pi) */
     double w;
 };
 struct GMM {
@@ -227,7 +230,10 @@ struct GMM {
         float bl = -FLT_MAX;
         for (int j = 0; j < k; j++) {
             float l = lcomp(j, z);
-            if (l > bl) { bl = l; b = j; }
+            if (l > bl) {
+                bl = l;
+                b = j;
+            }
         }
         return b;
     }
@@ -238,7 +244,7 @@ struct Seg {
     std::vector<uint8_t> keep;
     int area = 0, nh = 0;
     float ring_seed = 0, fill = 0, fbord = 0, sep = 0, obj = 0;
-    GMM fg, bg;                /* colour models of the final cut */
+    GMM fg, bg; /* colour models of the final cut */
     /* shape / context features (shape_feats) */
     float compact = 0, thick = 0, uniq = 0, ringfg = 0, texd = 0, cov = 0, abox = 0, adrop = 0;
 };
@@ -250,30 +256,44 @@ struct Acc {
     {
         w += wt;
         for (int c = 0; c < 3; c++) s[c] += wt * z[c];
-        ss[0] += wt * z[0] * z[0]; ss[1] += wt * z[0] * z[1]; ss[2] += wt * z[0] * z[2];
-        ss[3] += wt * z[1] * z[1]; ss[4] += wt * z[1] * z[2]; ss[5] += wt * z[2] * z[2];
+        ss[0] += wt * z[0] * z[0];
+        ss[1] += wt * z[0] * z[1];
+        ss[2] += wt * z[0] * z[2];
+        ss[3] += wt * z[1] * z[1];
+        ss[4] += wt * z[1] * z[2];
+        ss[5] += wt * z[2] * z[2];
     }
     void stats(double *m, double *cv, double var_min) const
     {
         double iw = w > 0 ? 1.0 / w : 0.0;
         for (int c = 0; c < 3; c++) m[c] = s[c] * iw;
-        cv[0] = ss[0] * iw - m[0] * m[0]; cv[1] = ss[1] * iw - m[0] * m[1]; cv[2] = ss[2] * iw - m[0] * m[2];
-        cv[3] = ss[3] * iw - m[1] * m[1]; cv[4] = ss[4] * iw - m[1] * m[2]; cv[5] = ss[5] * iw - m[2] * m[2];
-        cv[0] += var_min; cv[3] += var_min; cv[5] += var_min;
+        cv[0] = ss[0] * iw - m[0] * m[0];
+        cv[1] = ss[1] * iw - m[0] * m[1];
+        cv[2] = ss[2] * iw - m[0] * m[2];
+        cv[3] = ss[3] * iw - m[1] * m[1];
+        cv[4] = ss[4] * iw - m[1] * m[2];
+        cv[5] = ss[5] * iw - m[2] * m[2];
+        cv[0] += var_min;
+        cv[3] += var_min;
+        cv[5] += var_min;
     }
 };
 
 /* principal eigenvector of a symmetric 3x3 (power iteration) */
 static void principal(const double *cv, double *v)
 {
-    v[0] = 1.0; v[1] = 0.7; v[2] = 0.4;
+    v[0] = 1.0;
+    v[1] = 0.7;
+    v[2] = 0.4;
     for (int it = 0; it < 30; it++) {
         double x = cv[0] * v[0] + cv[1] * v[1] + cv[2] * v[2];
         double y = cv[1] * v[0] + cv[3] * v[1] + cv[4] * v[2];
         double z = cv[2] * v[0] + cv[4] * v[1] + cv[5] * v[2];
         double n = std::sqrt(x * x + y * y + z * z);
         if (n < 1e-12) break;
-        v[0] = x / n; v[1] = y / n; v[2] = z / n;
+        v[0] = x / n;
+        v[1] = y / n;
+        v[2] = z / n;
     }
 }
 
@@ -281,7 +301,8 @@ static void set_comp(Comp &q, const Acc &a, double wsum, double var_min)
 {
     double m[3], c[6];
     a.stats(m, c, var_min);
-    double det = c[0] * (c[3] * c[5] - c[4] * c[4]) - c[1] * (c[1] * c[5] - c[4] * c[2]) + c[2] * (c[1] * c[4] - c[3] * c[2]);
+    double det =
+        c[0] * (c[3] * c[5] - c[4] * c[4]) - c[1] * (c[1] * c[5] - c[4] * c[2]) + c[2] * (c[1] * c[4] - c[3] * c[2]);
     if (det < 1e-9) det = 1e-9;
     double id = 1.0 / det;
     q.ic[0] = (float)((c[3] * c[5] - c[4] * c[4]) * id);
@@ -320,8 +341,12 @@ static int split_clusters(const float *lab, const float *wt, int n, int k, int *
                          2 * (cv[1] * v[0] * v[1] + cv[2] * v[0] * v[2] + cv[4] * v[1] * v[2]);
             double e = lam * a[c].w;
             if (lam > var_min && e > be) {
-                be = e; bc = c;
-                for (int t = 0; t < 3; t++) { bv[t] = v[t]; bm[t] = m[t]; }
+                be = e;
+                bc = c;
+                for (int t = 0; t < 3; t++) {
+                    bv[t] = v[t];
+                    bm[t] = m[t];
+                }
             }
         }
         if (bc < 0) break;
@@ -379,20 +404,20 @@ struct DfxIn {
 struct Ctx {
     const Prm *P = nullptr;
     int w = 0, h = 0, n = 0, nring = 0, nc = 0;
-    std::vector<float> lab;        /* 3 n, Lab */
-    std::vector<float> ringw;      /* 1 on border-ring pixels outside the box */
-    std::vector<float> lbg0;       /* log density under the ring background model */
-    float ring_med = 0;            /* median of -lbg0 over the ring */
-    std::vector<float> cw;         /* box-core weights (centre-weighted) */
-    std::vector<int> cl;           /* colour cluster of each box-core pixel (-1 outside the core) */
+    std::vector<float> lab; /* 3 n, Lab */
+    std::vector<float> ringw; /* 1 on border-ring pixels outside the box */
+    std::vector<float> lbg0; /* log density under the ring background model */
+    float ring_med = 0; /* median of -lbg0 over the ring */
+    std::vector<float> cw; /* box-core weights (centre-weighted) */
+    std::vector<int> cl; /* colour cluster of each box-core pixel (-1 outside the core) */
     std::vector<uint8_t> seedzone; /* inner box part where seeds may sit */
     std::vector<uint8_t> inbox;
-    std::vector<float> pw;         /* 4 n pairwise weights (right, down, down-right, down-left) */
-    std::vector<float> prior;      /* foreground cost from the distance to the box */
-    std::vector<uint8_t> tb;       /* texture bin of each pixel (log mean |Laplacian| of the region's luma) */
-    std::vector<uint8_t> db;       /* defocus bin of each cell (TBINS - 1: no measurement) */
-    std::vector<float> dl;         /* mean log sigma of each cell (NAN: no measurement) */
-    std::vector<uint8_t> dflat;    /* unmeasured and flat (no contrast to blur): no defocus evidence */
+    std::vector<float> pw; /* 4 n pairwise weights (right, down, down-right, down-left) */
+    std::vector<float> prior; /* foreground cost from the distance to the box */
+    std::vector<uint8_t> tb; /* texture bin of each pixel (log mean |Laplacian| of the region's luma) */
+    std::vector<uint8_t> db; /* defocus bin of each cell (TBINS - 1: no measurement) */
+    std::vector<float> dl; /* mean log sigma of each cell (NAN: no measurement) */
+    std::vector<uint8_t> dflat; /* unmeasured and flat (no contrast to blur): no defocus evidence */
     GMM bg0;
 };
 
@@ -401,10 +426,12 @@ static void tex_model(const std::vector<uint8_t> &tb, const float *wt, int n, fl
 {
     double c[TBINS] = {0}, t = 0.0;
     for (int i = 0; i < n; i++)
-        if (wt[i] > 0) { c[tb[i]] += wt[i]; t += wt[i]; }
+        if (wt[i] > 0) {
+            c[tb[i]] += wt[i];
+            t += wt[i];
+        }
     double s[TBINS];
-    for (int b = 0; b < TBINS; b++)
-        s[b] = 0.5 * c[b] + 0.25 * (c[b > 0 ? b - 1 : b] + c[b + 1 < TBINS ? b + 1 : b]);
+    for (int b = 0; b < TBINS; b++) s[b] = 0.5 * c[b] + 0.25 * (c[b > 0 ? b - 1 : b] + c[b + 1 < TBINS ? b + 1 : b]);
     double pc = std::max(1e-3, a * t / TBINS), tot = t + pc * TBINS;
     for (int b = 0; b < TBINS; b++) lp[b] = (float)std::log((s[b] + pc) / tot);
 }
@@ -450,7 +477,10 @@ static void geo_steps(const std::vector<uint8_t> &src, const std::vector<uint8_t
     gd.assign(n, -1);
     std::vector<size_t> cur, nxt;
     for (size_t i = 0; i < n; i++)
-        if (src[i]) { gd[i] = 0; cur.push_back(i); }
+        if (src[i]) {
+            gd[i] = 0;
+            cur.push_back(i);
+        }
     for (int step = 1; !cur.empty(); step++) {
         nxt.clear();
         for (size_t q : cur) {
@@ -460,7 +490,10 @@ static void geo_steps(const std::vector<uint8_t> &src, const std::vector<uint8_t
                     int xx = qx + dx, yy = qy + dy;
                     if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
                     const size_t r = (size_t)yy * w + xx;
-                    if (pass[r] && gd[r] < 0) { gd[r] = step; nxt.push_back(r); }
+                    if (pass[r] && gd[r] < 0) {
+                        gd[r] = step;
+                        nxt.push_back(r);
+                    }
                 }
         }
         cur.swap(nxt);
@@ -472,7 +505,7 @@ static void geo_steps(const std::vector<uint8_t> &src, const std::vector<uint8_t
  * residual graph (MaxFlow reuse; the cut is the same as from a new graph) */
 struct Cut {
     std::unique_ptr<MaxFlow> g;
-    std::vector<MaxFlow::cap_t> net;   /* terminal capacity (source - sink) of each node in the graph now */
+    std::vector<MaxFlow::cap_t> net; /* terminal capacity (source - sink) of each node in the graph now */
 };
 
 /* GrabCut from hard seed pixels `hard` whose colour, weighted by `seedw` (> 0 on the seed colour's pixels),
@@ -641,7 +674,7 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                     }
         g.run();
         for (int i = 0; i < n; i++) lab1[i] = (uint8_t)g.is_source(i);
-        if (it + 1 == P.iters) break;   /* the features below use the models of the final cut */
+        if (it + 1 == P.iters) break; /* the features below use the models of the final cut */
         /* refit: each pixel to its model's best component */
         for (int i = 0; i < n; i++) {
             const float *z = lab + 3 * (size_t)i;
@@ -655,7 +688,10 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
         if (nbg.k > 0) bg = nbg;
         if (tex) {
             std::vector<float> a1(n), a0(n);
-            for (int i = 0; i < n; i++) { a1[i] = lab1[i]; a0[i] = 1.0f - lab1[i]; }
+            for (int i = 0; i < n; i++) {
+                a1[i] = lab1[i];
+                a0[i] = 1.0f - lab1[i];
+            }
             tex_model(C.tb, a1.data(), n, P.tex_a, ltf);
             tex_model(C.tb, a0.data(), n, P.tex_a, ltb);
         }
@@ -688,7 +724,10 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                         int xx = px + dx, yy = py + dy;
                         if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
                         int q = yy * w + xx;
-                        if (lab1[q] && !keep[q]) { keep[q] = 1; stk.push_back(q); }
+                        if (lab1[q] && !keep[q]) {
+                            keep[q] = 1;
+                            stk.push_back(q);
+                        }
                     }
             }
         }
@@ -715,7 +754,10 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                     int xx = px + NX[d], yy = py + NY[d];
                     if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
                     int q = yy * w + xx;
-                    if (!keep[q] && !seen[q]) { seen[q] = 1; stk.push_back(q); }
+                    if (!keep[q] && !seen[q]) {
+                        seen[q] = 1;
+                        stk.push_back(q);
+                    }
                 }
             }
             if (!border && (float)members.size() < P.hole * area)
@@ -734,15 +776,18 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
         chamfer(keep.data(), w, h, false, d);
         std::vector<uint8_t> ner(n), op(n, 0);
         int ne = 0;
-        for (int i = 0; i < n; i++) { ner[i] = !(d[i] > r3); ne += !ner[i]; }
+        for (int i = 0; i < n; i++) {
+            ner[i] = !(d[i] > r3);
+            ne += !ner[i];
+        }
         if (ne > 0) {
-            chamfer(ner.data(), w, h, false, d);   /* distance to the eroded set */
+            chamfer(ner.data(), w, h, false, d); /* distance to the eroded set */
             for (int i = 0; i < n; i++) op[i] = keep[i] && d[i] <= r3 + 1.5f;
         }
         /* label the thick parts */
         std::vector<int> lab(n, -1), stk;
-        std::vector<int> la;          /* area per label */
-        std::vector<uint8_t> lseed;   /* holds a seed */
+        std::vector<int> la; /* area per label */
+        std::vector<uint8_t> lseed; /* holds a seed */
         for (int i = 0; i < n; i++)
             if (op[i] && lab[i] < 0) {
                 int L = (int)la.size();
@@ -761,7 +806,10 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                             int xx = qx + dx, yy = qy + dy;
                             if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
                             int r = yy * w + xx;
-                            if (op[r] && lab[r] < 0) { lab[r] = L; stk.push_back(r); }
+                            if (op[r] && lab[r] < 0) {
+                                lab[r] = L;
+                                stk.push_back(r);
+                            }
                         }
                 }
             }
@@ -812,7 +860,10 @@ static bool segment(const Ctx &C, const std::vector<uint8_t> &hard, const std::v
                                 int xx = qx + dx, yy = qy + dy;
                                 if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
                                 int r = yy * w + xx;
-                                if (keep[r] && !nk[r] && gd[r] > 0 && !seen[r]) { seen[r] = 1; stk.push_back(r); }
+                                if (keep[r] && !nk[r] && gd[r] > 0 && !seen[r]) {
+                                    seen[r] = 1;
+                                    stk.push_back(r);
+                                }
                             }
                     }
                     if (mx <= lim && !(bord && P.app_bord))
@@ -905,7 +956,8 @@ static void shape_feats(const Ctx &C, Seg &S)
             if (!k[i]) continue;
             area++;
             cbox += C.inbox[i];
-            per += (x == 0 || !k[i - 1]) + (x == w - 1 || !k[i + 1]) + (y == 0 || !k[i - w]) + (y == h - 1 || !k[i + w]);
+            per +=
+                (x == 0 || !k[i - 1]) + (x == w - 1 || !k[i + 1]) + (y == 0 || !k[i - w]) + (y == h - 1 || !k[i + w]);
         }
     if (area == 0) return;
     S.compact = (float)(4.0 * 3.14159265 * area / ((double)per * per));
@@ -920,7 +972,10 @@ static void shape_feats(const Ctx &C, Seg &S)
         const float *z = &C.lab[3 * (size_t)i];
         bool f = S.fg.logp(z) > S.bg.logp(z);
         if (!k[i] && f) u++;
-        if (C.ringw[i] > 0) { nr++; rf += f; }
+        if (C.ringw[i] > 0) {
+            nr++;
+            rf += f;
+        }
         if (!C.tb.empty()) (k[i] ? ti : to) += C.tb[i];
     }
     S.uniq = (float)u / area;
@@ -945,11 +1000,16 @@ static void hybrid_mask(const uint8_t *seed, const uint8_t *cam, float thin, int
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++)
             if (seed[(size_t)y * width + x]) {
-                sx0 = std::min(sx0, x); sy0 = std::min(sy0, y);
-                sx1 = std::max(sx1, x + 1); sy1 = std::max(sy1, y + 1);
+                sx0 = std::min(sx0, x);
+                sy0 = std::min(sy0, y);
+                sx1 = std::max(sx1, x + 1);
+                sy1 = std::max(sy1, y + 1);
             }
-    if (sx1 <= sx0) { std::fill(M.begin(), M.end(), 0); return; }
-    std::vector<uint8_t> drop;   /* pixels that may not be in the result */
+    if (sx1 <= sx0) {
+        std::fill(M.begin(), M.end(), 0);
+        return;
+    }
+    std::vector<uint8_t> drop; /* pixels that may not be in the result */
     if (cam) {
         /* on the seed's bounding box (seed AND M lies inside it; outside counts as 0) */
         const int bw = sx1 - sx0, bh = sy1 - sy0;
@@ -991,12 +1051,14 @@ static void hybrid_mask(const uint8_t *seed, const uint8_t *cam, float thin, int
                             int xx = qx + dx, yy = qy + dy;
                             if (xx < 0 || yy < 0 || xx >= bw || yy >= bh) continue;
                             const size_t q2 = (size_t)yy * bw + xx;
-                            if (r[q2] && !seen[q2]) { seen[q2] = 1; stk.push_back(q2); }
+                            if (r[q2] && !seen[q2]) {
+                                seen[q2] = 1;
+                                stk.push_back(q2);
+                            }
                         }
                 }
                 if ((float)dmax <= lim)
-                    for (size_t q : part)
-                        drop[(q / (size_t)bw + sy0) * (size_t)width + q % (size_t)bw + sx0] = 1;
+                    for (size_t q : part) drop[(q / (size_t)bw + sy0) * (size_t)width + q % (size_t)bw + sx0] = 1;
             }
         }
     }
@@ -1004,7 +1066,7 @@ static void hybrid_mask(const uint8_t *seed, const uint8_t *cam, float thin, int
     std::vector<uint8_t> notseed(n);
     for (size_t i = 0; i < n; i++) notseed[i] = seed[i] == 0;
     std::vector<int> d;
-    chamfer(notseed.data(), width, height, false, d);   /* distance (x3) to the seed */
+    chamfer(notseed.data(), width, height, false, d); /* distance (x3) to the seed */
     std::vector<uint8_t> src(n), pass(n);
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
@@ -1029,8 +1091,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                        int *how, const DfxIn *dfx = nullptr)
 {
     if (how) *how = 0;
-    if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width)
-        return SHARP_E_ARG;
+    if (!rgb || !box || !out || width <= 0 || height <= 0 || stride < 3 * (ptrdiff_t)width) return SHARP_E_ARG;
     /* pixel counts and max-flow node / arc indices are int (out->area, the band cut's up to 8 arcs per pixel) */
     if ((uint64_t)width * (uint64_t)height > (uint64_t)SUBJ_MAX_PIXELS) return SHARP_E_ARG;
     auto t0 = std::chrono::steady_clock::now();
@@ -1040,9 +1101,15 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
 #ifdef SHARP_SUBJ_TUNE
     tune(P);
 #endif
-    if (dfx && dfx->map) { P.dfx_w = dfx->w; P.dfx_a = dfx->a; P.dfx_pw = dfx->pw; }
-    int bx0 = sharp::clampi(std::min(box[0], box[2]), 0, width), bx1 = sharp::clampi(std::max(box[0], box[2]), 0, width);
-    int by0 = sharp::clampi(std::min(box[1], box[3]), 0, height), by1 = sharp::clampi(std::max(box[1], box[3]), 0, height);
+    if (dfx && dfx->map) {
+        P.dfx_w = dfx->w;
+        P.dfx_a = dfx->a;
+        P.dfx_pw = dfx->pw;
+    }
+    int bx0 = sharp::clampi(std::min(box[0], box[2]), 0, width),
+        bx1 = sharp::clampi(std::max(box[0], box[2]), 0, width);
+    int by0 = sharp::clampi(std::min(box[1], box[3]), 0, height),
+        by1 = sharp::clampi(std::max(box[1], box[3]), 0, height);
     auto finish = [&](int rc) {
         out->ms = (float)(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         return rc;
@@ -1054,7 +1121,9 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     /* ---- 1. low-res Lab grid ---- */
     const int f = std::max(1, (int)std::lround((double)std::max(width, height) / P.grid));
     const int w = (width + f - 1) / f, h = (height + f - 1) / f, n = w * h;
-    C.w = w; C.h = h; C.n = n;
+    C.w = w;
+    C.h = h;
+    C.n = n;
     float lin[256];
     for (int v = 0; v < 256; v++) lin[v] = srgb_lin((float)v);
     std::vector<float> &lab = C.lab;
@@ -1078,7 +1147,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
             }
             for (int gx = 0; gx < w; gx++) {
                 float ic = 1.0f / (float)cnt[gx];
-                lin_lab(acc[3 * gx] * ic, acc[3 * gx + 1] * ic, acc[3 * gx + 2] * ic, P.lscale, &lab[3 * ((size_t)gy * w + gx)]);
+                lin_lab(acc[3 * gx] * ic, acc[3 * gx + 1] * ic, acc[3 * gx + 2] * ic, P.lscale,
+                        &lab[3 * ((size_t)gy * w + gx)]);
             }
         }
     }
@@ -1096,7 +1166,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         luma(std::min(1, height - 1), y2);
         for (int y = 0; y < height; y++) {
             std::swap(y0, y1);
-            std::swap(y1, y2);   /* y0 = row y-1, y1 = row y */
+            std::swap(y1, y2); /* y0 = row y-1, y1 = row y */
             if (y + 1 < height) luma(y + 1, y2);
             if (y == 0 || y + 1 >= height) continue;
             float *a = &acc[(size_t)(y / f) * w], *c = &cnt[(size_t)(y / f) * w];
@@ -1199,7 +1269,7 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     C.ringw.assign(n, 0.0f);
     /* seeded call: sD = the dilated seed on the low-res grid (fallback zone, hybrid mask) */
     std::vector<uint8_t> sD;
-    int seed_dmax = 0;   /* the seed's largest inner distance (chamfer units, 3 per cell) */
+    int seed_dmax = 0; /* the seed's largest inner distance (chamfer units, 3 per cell) */
     if (!seed) cam = nullptr;
     if (seed) {
         /* seed cells: at least half of the cell's pixels are seed pixels; core: the deep part of the seed;
@@ -1208,7 +1278,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         for (int y = 0; y < height; y++) {
             const uint8_t *r = seed + (ptrdiff_t)y * width;
             int *c = &cnt[(size_t)(y / f) * w], *t = &tot[(size_t)(y / f) * w];
-            for (int x = 0; x < width; x++) { c[x / f] += r[x] != 0; t[x / f]++; }
+            for (int x = 0; x < width; x++) {
+                c[x / f] += r[x] != 0;
+                t[x / f]++;
+            }
         }
         std::vector<uint8_t> S(n), notS(n);
         int ns = 0;
@@ -1282,7 +1355,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
             C.seedzone[i] = core;
             C.cw[i] = core ? (P.sd_cwp > 0 ? std::pow((float)din[i] / (float)dmax, P.sd_cwp) : 1.0f) : 0.0f;
             sD[i] = S[i] || dout[i] <= ddil;
-            if (!sD[i]) { C.ringw[i] = 1.0f; C.nring++; }
+            if (!sD[i]) {
+                C.ringw[i] = 1.0f;
+                C.nring++;
+            }
         }
     } else {
         const float chw = std::max(0.5f, bhw * P.core), chh = std::max(0.5f, bhh * P.core);
@@ -1297,7 +1373,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                 if (std::fabs(dx) <= 1.0f && std::fabs(dy) <= 1.0f) C.cw[i] = std::exp(-(dx * dx + dy * dy));
                 C.seedzone[i] = std::fabs(px - bcx) <= shw && std::fabs(py - bcy) <= shh;
                 bool ring = x < rw || y < rw || x >= w - rw || y >= h - rw;
-                if (ring && !C.inbox[i]) { C.ringw[i] = 1.0f; C.nring++; }
+                if (ring && !C.inbox[i]) {
+                    C.ringw[i] = 1.0f;
+                    C.nring++;
+                }
             }
     }
     if (C.nring < RING_MIN) return finish(SHARP_OK);
@@ -1335,7 +1414,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                     int xx = x + DX[d], yy = y + DY[d];
                     if (xx < 0 || xx >= w || yy >= h) continue;
                     const float *a = &lab[3 * ((size_t)y * w + x)], *b = &lab[3 * ((size_t)yy * w + xx)];
-                    float e = (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+                    float e =
+                        (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
                     C.pw[4 * ((size_t)y * w + x) + d] = e;
                     sd += e;
                     cnt++;
@@ -1346,7 +1426,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                 for (int d = 0; d < 4; d++) {
                     int xx = x + DX[d], yy = y + DY[d];
                     size_t k = 4 * ((size_t)y * w + x) + d;
-                    if (xx < 0 || xx >= w || yy >= h) { C.pw[k] = 0.0f; continue; }
+                    if (xx < 0 || xx >= w || yy >= h) {
+                        C.pw[k] = 0.0f;
+                        continue;
+                    }
                     C.pw[k] = P.gamma * (float)std::exp(-beta * C.pw[k]) * (d >= 2 ? 0.70710678f : 1.0f);
                     if (P.dfx_pw > 0 && !C.dl.empty()) {
                         const float a = C.dl[(size_t)y * w + x], b = C.dl[(size_t)yy * w + xx];
@@ -1374,9 +1457,9 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
      * ring background (so an occluder crossing the box edge or sky around a small bird is not the seed) ---- */
     /* border share of each core cluster: ring pixels within Mahalanobis^2 9 of its colour */
     double BS[8] = {0};
-    GMM g1s[8];   /* each core cluster's colour as a one-component model */
+    GMM g1s[8]; /* each core cluster's colour as a one-component model */
     bool occ[8] = {false};
-    std::vector<uint8_t> occpix;   /* seeded call: seed cells of an occluder (a colour region crossing the seed edge) */
+    std::vector<uint8_t> occpix; /* seeded call: seed cells of an occluder (a colour region crossing the seed edge) */
     {
         Acc a[8];
         for (int c = 0; c < C.nc; c++) a[c].clear();
@@ -1420,7 +1503,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                             int xx = qx + dx, yy = qy + dy;
                             if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
                             int r = yy * w + xx;
-                            if (mc[r] && comp[r] < 0) { comp[r] = L; stk.push_back(r); }
+                            if (mc[r] && comp[r] < 0) {
+                                comp[r] = L;
+                                stk.push_back(r);
+                            }
                         }
                 }
                 cross.push_back(out ? 1 : 0);
@@ -1493,7 +1579,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         if (W[c] > 0 && (!any_ok || !occ[c])) {
             double unlike = std::min(1.0, std::max(0.1, U[c] / W[c] / 4.0));
             double pre = W[c] / Wt * unlike * (1.0 - P.bs_disc * std::min(1.0, BS[c] / P.bs_sat));
-            if (cbest < 0 || pre > pbest) { cbest = c; pbest = pre; }
+            if (cbest < 0 || pre > pbest) {
+                cbest = c;
+                pbest = pre;
+            }
         }
 #ifdef SHARP_SUBJ_TUNE
     if (std::getenv("SHARP_SUBJ_V"))
@@ -1516,7 +1605,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         const float ju = seed ? P.sd_join_u : P.join_u;
         if (ju > 0)
             for (int c = 0; c < C.nc; c++)
-                if (W[c] > 0 && !occ[c] && U[c] / W[c] >= ju && BS[c] <= P.join_bs && W[c] / Wt >= P.join_w) join[c] = true;
+                if (W[c] > 0 && !occ[c] && U[c] / W[c] >= ju && BS[c] <= P.join_bs && W[c] / Wt >= P.join_w)
+                    join[c] = true;
         std::vector<uint8_t> hard(n);
         std::vector<float> sw(n);
         std::vector<int> sl(n, 0);
@@ -1553,7 +1643,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                 int p = stk.back();
                 stk.pop_back();
                 int px = p % w, py = p / w;
-                float ddx = std::max(0.0f, std::fabs(px + 0.5f - bcx) - bhw), ddy = std::max(0.0f, std::fabs(py + 0.5f - bcy) - bhh);
+                float ddx = std::max(0.0f, std::fabs(px + 0.5f - bcx) - bhw),
+                      ddy = std::max(0.0f, std::fabs(py + 0.5f - bcy) - bhh);
                 sc += std::min(20.0f, -C.lbg0[p] - C.ring_med) * std::exp(-std::hypot(ddx, ddy) / diag);
                 cnt++;
                 for (int dy = -1; dy <= 1; dy++)
@@ -1561,10 +1652,16 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                         int xx = px + dx, yy = py + dy;
                         if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
                         int q = yy * w + xx;
-                        if (cand[q] && comp[q] < 0) { comp[q] = ncomp; stk.push_back(q); }
+                        if (cand[q] && comp[q] < 0) {
+                            comp[q] = ncomp;
+                            stk.push_back(q);
+                        }
                     }
             }
-            if (cnt >= 3 && sc > bests) { bests = sc; bestc = ncomp; }
+            if (cnt >= 3 && sc > bests) {
+                bests = sc;
+                bestc = ncomp;
+            }
             ncomp++;
         }
         if (bestc >= 0) {
@@ -1581,7 +1678,10 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
             auto score = [&](const Seg &g) {
                 if (!seed) return (double)g.obj;
                 double a = 0.0, t = 0.0;
-                for (int i = 0; i < n; i++) { t += C.cw[i]; if (g.keep[i]) a += C.cw[i]; }
+                for (int i = 0; i < n; i++) {
+                    t += C.cw[i];
+                    if (g.keep[i]) a += C.cw[i];
+                }
                 return g.obj * std::min(1.0, t > 0 ? P.sd_fbcov * a / t : 0.0);
             };
             bool ok = segment(C, hard, sw, sl, S, cut);
@@ -1601,11 +1701,24 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
     shape_feats(C, best);
     if (feat) {
         float *q = feat;
-        q[0] = best.obj; q[1] = best.sep; q[2] = best.fill; q[3] = best.fbord; q[4] = best.ring_seed;
-        q[5] = cbest >= 0 ? (float)BS[cbest] : -1.f; q[6] = cbest >= 0 && W[cbest] > 0 ? (float)(U[cbest] / W[cbest]) : -1.f;
-        q[7] = cbest >= 0 ? (float)(W[cbest] / Wt) : -1.f; q[8] = (float)used_fb;
-        q[9] = best.abox; q[10] = best.cov; q[11] = best.compact; q[12] = best.uniq; q[13] = best.thick;
-        q[14] = best.texd; q[15] = best.ringfg; q[16] = (float)best.area / n; q[17] = best.adrop;
+        q[0] = best.obj;
+        q[1] = best.sep;
+        q[2] = best.fill;
+        q[3] = best.fbord;
+        q[4] = best.ring_seed;
+        q[5] = cbest >= 0 ? (float)BS[cbest] : -1.f;
+        q[6] = cbest >= 0 && W[cbest] > 0 ? (float)(U[cbest] / W[cbest]) : -1.f;
+        q[7] = cbest >= 0 ? (float)(W[cbest] / Wt) : -1.f;
+        q[8] = (float)used_fb;
+        q[9] = best.abox;
+        q[10] = best.cov;
+        q[11] = best.compact;
+        q[12] = best.uniq;
+        q[13] = best.thick;
+        q[14] = best.texd;
+        q[15] = best.ringfg;
+        q[16] = (float)best.area / n;
+        q[17] = best.adrop;
     }
     float conf = best.obj;
     if (conf < P.conf_min) return finish(SHARP_OK);
@@ -1649,7 +1762,8 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
             for (int x = 0; x < width; x++) {
                 int b = bid[(size_t)y * width + x];
                 if (b < 0) continue;
-                bx[b] = x; by[b] = y;
+                bx[b] = x;
+                by[b] = y;
                 pix_lab(x, y, &zb[3 * (size_t)b]);
             }
         static const int NX8[8] = {1, 0, 1, -1, -1, 0, -1, 1}, NY8[8] = {0, 1, 1, 1, 0, -1, -1, -1};
@@ -1680,12 +1794,13 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
                 if (xx < 0 || yy < 0 || xx >= width || yy >= height) continue;
                 size_t pq = (size_t)yy * width + xx;
                 int q = bid[pq];
-                if (q >= 0 && d >= 4) continue;   /* band pairs: once, from the forward side */
+                if (q >= 0 && d >= 4) continue; /* band pairs: once, from the forward side */
                 float zq[3];
                 const float *zp = zq;
                 if (q >= 0) zp = &zb[3 * (size_t)q];
                 else pix_lab(xx, yy, zq);
-                float wgt = P.gamma_r * (float)std::exp(-beta * dist2(z, zp)) * ((NX8[d] && NY8[d]) ? 0.70710678f : 1.0f);
+                float wgt =
+                    P.gamma_r * (float)std::exp(-beta * dist2(z, zp)) * ((NX8[d] && NY8[d]) ? 0.70710678f : 1.0f);
                 if (q >= 0) {
                     MaxFlow::cap_t c = (MaxFlow::cap_t)std::lround(wgt * SCALE);
                     if (c > 0) g.add_edge(b, q, c, c);
@@ -1717,27 +1832,29 @@ static int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stri
         if (mask) std::memset(mask, 0, (size_t)width * height);
         return finish(SHARP_OK);
     }
-    out->box[0] = ax0; out->box[1] = ay0; out->box[2] = ax1; out->box[3] = ay1;
+    out->box[0] = ax0;
+    out->box[1] = ay0;
+    out->box[2] = ax1;
+    out->box[3] = ay1;
     out->area = area;
     out->conf = conf;
     if (how) *how = cam ? 1 : 0;
     return finish(SHARP_OK);
 }
 
-}  // namespace
+} // namespace
 
 /* C ABI argument check of the subject finders' RGB image: unlike the grey measurements, only a positive
  * (top-down) row stride of at least 3 * width bytes is accepted */
 static bool subject_image_ok(const uint8_t *rgb, int width, int height, ptrdiff_t stride)
-{
-    return sharp::image_ok(rgb, width, height, stride, 3) && stride > 0;
-}
+{ return sharp::image_ok(rgb, width, height, stride, 3) && stride > 0; }
 
 extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                            const int box[4], sharp_subject *out, uint8_t *mask)
 {
     if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, nullptr, nullptr); });
+    return sharp::api_guard(
+        [&] { return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, nullptr, nullptr); });
 }
 
 extern "C" SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
@@ -1745,7 +1862,8 @@ extern "C" SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width,
                                                   uint8_t *mask)
 {
     if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr); });
+    return sharp::api_guard(
+        [&] { return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr); });
 }
 
 extern "C" SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
@@ -1754,14 +1872,21 @@ extern "C" SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width,
 {
     if (how) *how = 0;
     if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, seed, cam, out, mask, nullptr, how); });
+    return sharp::api_guard(
+        [&] { return subject_run(rgb, width, height, stride, box, seed, cam, out, mask, nullptr, how); });
 }
 
 extern "C" SHARP_API void sharp_defocus_cue_default(sharp_defocus_cue *c)
 {
     if (!c) return;
     std::memset(c, 0, sizeof(*c));
-    c->w = 5.0f; c->a = 1.0f; c->pw = 0.3f; c->lo = 0.7f; c->hi = 25.0f; c->flat = 0.5f; c->margin = 0.4f;
+    c->w = 5.0f;
+    c->a = 1.0f;
+    c->pw = 0.3f;
+    c->lo = 0.7f;
+    c->hi = 25.0f;
+    c->flat = 0.5f;
+    c->margin = 0.4f;
     c->found = 0.7f;
 }
 
@@ -1769,27 +1894,42 @@ extern "C" SHARP_API void sharp_defocus_cue_default(sharp_defocus_cue *c)
  * finder: its result replaces the cue's when its conf exceeds the cue's by more than margin; when it finds no
  * subject and the cue's conf is below found, no subject is reported (the cue alone does not create a find) */
 int sharp::subject_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
-                          const uint8_t *seed, const sharp_defocus_cue *cue, sharp_subject *out, uint8_t *mask,
-                          int *how)
+                       const uint8_t *seed, const sharp_defocus_cue *cue, sharp_subject *out, uint8_t *mask, int *how)
 {
     if (how) *how = 0;
     if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    if (!cue || !cue->map) return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr);
+    if (!cue || !cue->map)
+        return subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr);
     const float *r = cue->rect;
     const bool whole = r[0] == 0 && r[1] == 0 && r[2] == 0 && r[3] == 0;
     if (cue->dw <= 0 || cue->dh <= 0 || !(cue->lo > 0) || !(cue->hi > cue->lo) || !std::isfinite(cue->hi) ||
         !(cue->w >= 0) || !(cue->a > 0) || !(cue->pw >= 0) || !(cue->flat >= 0) || !(cue->margin >= 0) ||
-        !(cue->found >= 0) || !(cue->found <= 1) ||
-        !std::isfinite(cue->w) || !std::isfinite(cue->pw) || !std::isfinite(cue->margin) ||
-        (!whole && !(std::isfinite(r[0]) && std::isfinite(r[1]) && r[2] > r[0] && r[3] > r[1] &&
-                     std::isfinite(r[2]) && std::isfinite(r[3]))))
+        !(cue->found >= 0) || !(cue->found <= 1) || !std::isfinite(cue->w) || !std::isfinite(cue->pw) ||
+        !std::isfinite(cue->margin) ||
+        (!whole && !(std::isfinite(r[0]) && std::isfinite(r[1]) && r[2] > r[0] && r[3] > r[1] && std::isfinite(r[2]) &&
+                     std::isfinite(r[3]))))
         return SHARP_E_ARG;
     DfxIn d;
-    d.map = cue->map; d.dw = cue->dw; d.dh = cue->dh;
-    if (whole) { d.sxn = width; d.syn = height; }
-    else { d.ox = r[0]; d.oy = r[1]; d.sxn = (double)r[2] - r[0]; d.syn = (double)r[3] - r[1]; }
-    d.sxd = cue->dw; d.syd = cue->dh;
-    d.w = cue->w; d.a = cue->a; d.pw = cue->pw; d.lo = cue->lo; d.hi = cue->hi; d.flat = cue->flat;
+    d.map = cue->map;
+    d.dw = cue->dw;
+    d.dh = cue->dh;
+    if (whole) {
+        d.sxn = width;
+        d.syn = height;
+    } else {
+        d.ox = r[0];
+        d.oy = r[1];
+        d.sxn = (double)r[2] - r[0];
+        d.syn = (double)r[3] - r[1];
+    }
+    d.sxd = cue->dw;
+    d.syd = cue->dh;
+    d.w = cue->w;
+    d.a = cue->a;
+    d.pw = cue->pw;
+    d.lo = cue->lo;
+    d.hi = cue->hi;
+    d.flat = cue->flat;
     int rc = subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr, &d);
     if (rc != SHARP_OK) return rc;
     if (how) *how = 1;
@@ -1824,7 +1964,8 @@ extern "C" SHARP_API int sharp_subject_dfx_rgb(const uint8_t *rgb, int width, in
                                                sharp_subject *out, uint8_t *mask, int *how)
 {
     if (how) *how = 0;
-    return sharp::api_guard([&] { return sharp::subject_dfx(rgb, width, height, stride, box, seed, cue, out, mask, how); });
+    return sharp::api_guard(
+        [&] { return sharp::subject_dfx(rgb, width, height, stride, box, seed, cue, out, mask, how); });
 }
 
 #ifdef SHARP_SUBJ_TUNE
@@ -1834,6 +1975,7 @@ extern "C" SHARP_API int sharp_subject_rgb_feat(const uint8_t *rgb, int width, i
     if (feat)
         for (int i = 0; i < NFEAT; i++) feat[i] = NAN;
     if (!subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] { return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, feat, nullptr); });
+    return sharp::api_guard(
+        [&] { return subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, feat, nullptr); });
 }
 #endif

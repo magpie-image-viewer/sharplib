@@ -40,13 +40,22 @@ void dilate_sq(std::vector<uint8_t> &m, int w, int h, int r)
         const uint8_t *s = m.data() + (size_t)y * w;
         uint8_t *d = t.data() + (size_t)y * w;
         int prev = -1000000;
-        for (int x = 0; x < w; x++) { if (s[x]) prev = x; left[x] = x - prev; }
+        for (int x = 0; x < w; x++) {
+            if (s[x]) prev = x;
+            left[x] = x - prev;
+        }
         prev = 1000000;
-        for (int x = w - 1; x >= 0; x--) { if (s[x]) prev = x; d[x] = (left[x] <= r || prev - x <= r) ? 255 : 0; }
+        for (int x = w - 1; x >= 0; x--) {
+            if (s[x]) prev = x;
+            d[x] = (left[x] <= r || prev - x <= r) ? 255 : 0;
+        }
     }
     for (int x = 0; x < w; x++) {
         int prev = -1000000;
-        for (int y = 0; y < h; y++) { if (t[(size_t)y * w + x]) prev = y; left[y] = y - prev; }
+        for (int y = 0; y < h; y++) {
+            if (t[(size_t)y * w + x]) prev = y;
+            left[y] = y - prev;
+        }
         prev = 1000000;
         for (int y = h - 1; y >= 0; y--) {
             if (t[(size_t)y * w + x]) prev = y;
@@ -66,11 +75,15 @@ int label(const std::vector<uint8_t> &m, int w, int h, std::vector<int> &lab)
         lab[i] = ++n;
         st.push_back(i);
         while (!st.empty()) {
-            int j = st.back(); st.pop_back();
+            int j = st.back();
+            st.pop_back();
             int x = j % w, y = j / w;
             const int nb[4] = {x > 0 ? j - 1 : -1, x < w - 1 ? j + 1 : -1, y > 0 ? j - w : -1, y < h - 1 ? j + w : -1};
             for (int q : nb)
-                if (q >= 0 && m[q] && !lab[q]) { lab[q] = n; st.push_back(q); }
+                if (q >= 0 && m[q] && !lab[q]) {
+                    lab[q] = n;
+                    st.push_back(q);
+                }
         }
     }
     return n;
@@ -105,10 +118,16 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
             int s0 = 0, s1 = 0, s2 = 0;
             for (int j = 0; j < k; j++) {
                 const uint8_t *r = rgb + (size_t)(ry0 + y * k + j) * stride + (size_t)(rx0 + x * k) * 3;
-                for (int i = 0; i < k; i++) { s0 += r[3 * i]; s1 += r[3 * i + 1]; s2 += r[3 * i + 2]; }
+                for (int i = 0; i < k; i++) {
+                    s0 += r[3 * i];
+                    s1 += r[3 * i + 1];
+                    s2 += r[3 * i + 2];
+                }
             }
             uint8_t *d = reg.data() + ((size_t)y * gw + x) * 3;
-            d[0] = (uint8_t)(s0 * inv + 0.5f); d[1] = (uint8_t)(s1 * inv + 0.5f); d[2] = (uint8_t)(s2 * inv + 0.5f);
+            d[0] = (uint8_t)(s0 * inv + 0.5f);
+            d[1] = (uint8_t)(s1 * inv + 0.5f);
+            d[2] = (uint8_t)(s2 * inv + 0.5f);
         }
     /* the prior placed over the box on the region grid (nearest); NULL: the ellipse inscribed in the box */
     std::vector<uint8_t> pl((size_t)gw * gh, 0);
@@ -119,22 +138,28 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
             float u = (x + 0.5f - bx0) / gbw, v = (y + 0.5f - by0) / gbh;
             if (u < 0 || v < 0 || u >= 1 || v >= 1) continue;
             bool on;
-            if (prior)
-                on = prior[(size_t)std::min(ph - 1, (int)(v * ph)) * pw + std::min(pw - 1, (int)(u * pw))] > 0;
-            else
-                on = (2 * u - 1) * (2 * u - 1) + (2 * v - 1) * (2 * v - 1) <= 1.f;
-            if (on) { pl[(size_t)y * gw + x] = 255; np++; }
+            if (prior) on = prior[(size_t)std::min(ph - 1, (int)(v * ph)) * pw + std::min(pw - 1, (int)(u * pw))] > 0;
+            else on = (2 * u - 1) * (2 * u - 1) + (2 * v - 1) * (2 * v - 1) <= 1.f;
+            if (on) {
+                pl[(size_t)y * gw + x] = 255;
+                np++;
+            }
         }
     out->seed_area = (float)np * k * k;
-    if (np < 4) { out->ms = 0; return SHARP_OK; }                  /* the prior lies (almost) outside the image */
+    if (np < 4) {
+        out->ms = 0;
+        return SHARP_OK;
+    }                  /* the prior lies (almost) outside the image */
     std::vector<uint8_t> seed = pl;
     dilate_sq(seed, gw, gh, (int)std::lround(dil * side / k));
     int sb[4] = {gw, gh, 0, 0};
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++)
             if (seed[(size_t)y * gw + x]) {
-                sb[0] = std::min(sb[0], x); sb[1] = std::min(sb[1], y);
-                sb[2] = std::max(sb[2], x + 1); sb[3] = std::max(sb[3], y + 1);
+                sb[0] = std::min(sb[0], x);
+                sb[1] = std::min(sb[1], y);
+                sb[2] = std::max(sb[2], x + 1);
+                sb[3] = std::max(sb[3], y + 1);
             }
     std::vector<uint8_t> fm((size_t)gw * gh, 0);
     sharp_subject so;
@@ -145,8 +170,10 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
         const float *r = cue->rect;
         const bool whole = r[0] == 0 && r[1] == 0 && r[2] == 0 && r[3] == 0;
         const float fr[4] = {whole ? 0.f : r[0], whole ? 0.f : r[1], whole ? (float)w : r[2], whole ? (float)h : r[3]};
-        c.rect[0] = (fr[0] - rx0) / k; c.rect[1] = (fr[1] - ry0) / k;
-        c.rect[2] = (fr[2] - rx0) / k; c.rect[3] = (fr[3] - ry0) / k;
+        c.rect[0] = (fr[0] - rx0) / k;
+        c.rect[1] = (fr[1] - ry0) / k;
+        c.rect[2] = (fr[2] - rx0) / k;
+        c.rect[3] = (fr[3] - ry0) / k;
         if (c.rect[0] == 0 && c.rect[1] == 0 && c.rect[2] == 0 && c.rect[3] == 0) c.rect[2] = c.rect[3] = -1;
         rc = sharp::subject_dfx(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &c, &so, fm.data(), nullptr);
     } else {
@@ -159,7 +186,10 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
         int n = label(fm, gw, gh, lab);
         std::vector<int> sz(n + 1, 0), ov(n + 1, 0);
         for (int i = 0; i < gw * gh; i++)
-            if (lab[i]) { sz[lab[i]]++; if (pl[i]) ov[lab[i]]++; }
+            if (lab[i]) {
+                sz[lab[i]]++;
+                if (pl[i]) ov[lab[i]]++;
+            }
         int best = 0;
         for (int c = 1; c <= n; c++)
             if (!best || ov[c] > ov[best] || (ov[c] == ov[best] && sz[c] > sz[best])) best = c;
@@ -170,28 +200,45 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
                 size_t i = (size_t)y * gw + x;
                 fm[i] = best && lab[i] == best ? 255 : 0;
                 if (!fm[i]) continue;
-                area++; if (pl[i]) inter++;
-                bb[0] = std::min(bb[0], x); bb[1] = std::min(bb[1], y);
-                bb[2] = std::max(bb[2], x + 1); bb[3] = std::max(bb[3], y + 1);
-                c0 += reg[3 * i]; c1 += reg[3 * i + 1]; c2 += reg[3 * i + 2];
+                area++;
+                if (pl[i]) inter++;
+                bb[0] = std::min(bb[0], x);
+                bb[1] = std::min(bb[1], y);
+                bb[2] = std::max(bb[2], x + 1);
+                bb[3] = std::max(bb[3], y + 1);
+                c0 += reg[3 * i];
+                c1 += reg[3 * i + 1];
+                c2 += reg[3 * i + 2];
             }
         if (area > 0) {
-            out->box[0] = (float)(rx0 + bb[0] * k); out->box[1] = (float)(ry0 + bb[1] * k);
-            out->box[2] = (float)(rx0 + bb[2] * k); out->box[3] = (float)(ry0 + bb[3] * k);
+            out->box[0] = (float)(rx0 + bb[0] * k);
+            out->box[1] = (float)(ry0 + bb[1] * k);
+            out->box[2] = (float)(rx0 + bb[2] * k);
+            out->box[3] = (float)(ry0 + bb[3] * k);
             out->area = (float)area * k * k;
             out->iou = (float)inter / (float)(area + np - inter);
             out->cover = (float)inter / (float)np;
-            out->rgb[0] = (float)(c0 / area); out->rgb[1] = (float)(c1 / area); out->rgb[2] = (float)(c2 / area);
+            out->rgb[0] = (float)(c0 / area);
+            out->rgb[1] = (float)(c1 / area);
+            out->rgb[2] = (float)(c2 / area);
             /* ring: the mask's bounding box grown by a quarter of its long side, outside the mask */
             int rg = std::max(1, (int)std::lround(0.25 * std::max(bb[2] - bb[0], bb[3] - bb[1])));
-            double r0 = 0, r1 = 0, r2 = 0; int nr = 0;
+            double r0 = 0, r1 = 0, r2 = 0;
+            int nr = 0;
             for (int y = std::max(0, bb[1] - rg); y < std::min(gh, bb[3] + rg); y++)
                 for (int x = std::max(0, bb[0] - rg); x < std::min(gw, bb[2] + rg); x++) {
                     size_t i = (size_t)y * gw + x;
                     if (fm[i]) continue;
-                    r0 += reg[3 * i]; r1 += reg[3 * i + 1]; r2 += reg[3 * i + 2]; nr++;
+                    r0 += reg[3 * i];
+                    r1 += reg[3 * i + 1];
+                    r2 += reg[3 * i + 2];
+                    nr++;
                 }
-            if (nr) { out->ring[0] = (float)(r0 / nr); out->ring[1] = (float)(r1 / nr); out->ring[2] = (float)(r2 / nr); }
+            if (nr) {
+                out->ring[0] = (float)(r0 / nr);
+                out->ring[1] = (float)(r1 / nr);
+                out->ring[2] = (float)(r2 / nr);
+            }
             if (mask)
                 for (int y = 0; y < mh; y++)
                     for (int x = 0; x < mw; x++) {
@@ -211,8 +258,7 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
 
 extern "C" SHARP_API int sharp_crawl_at(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
                                         const uint8_t *prior, int pw, int ph, const float box[4], float grow,
-                                        float dilate, int max_side, sharp_crawl_res *out, uint8_t *mask, int mw,
-                                        int mh)
+                                        float dilate, int max_side, sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
 {
     if (!sharp::image_ok(rgb, width, height, stride, 3) || stride <= 0 || !box || !out) return SHARP_E_ARG;
     return sharp::api_guard([&] {

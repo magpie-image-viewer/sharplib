@@ -25,6 +25,7 @@ Every p in the report is from the variant's own refit of es_c50 + es_n50 + ob_q2
   ladder  synthetic ISO ladder pass agreement with the clean rung (refit bands);
   real    real2 F vs O AUC per scene, F p at ISO <= 1600; real1 series A p and AUC A vs B/C/D.
 """
+
 import argparse, io, os, subprocess, sys
 import numpy as np, pandas as pd
 
@@ -45,8 +46,10 @@ SPEC = ['es_c50', 'es_n50', 'ob_q25']
 SHIFTS = [(dx, dy) for dy in (-32, -16, 0, 16, 32) for dx in (-32, -16, 0, 16, 32)]
 PAIR = ['park1/100EOSR5/R52_6489.CR3', 'park1/100EOSR5/R52_6490.CR3']  # under MAGPIE_RAWS
 PAIR_BOX = (3900, 2514, 4092, 2706)
-auc2 = lambda a, b: float((np.asarray(a)[:, None] > np.asarray(b)[None, :]).mean()
-                          + 0.5 * (np.asarray(a)[:, None] == np.asarray(b)[None, :]).mean())
+auc2 = lambda a, b: float(
+    (np.asarray(a)[:, None] > np.asarray(b)[None, :]).mean()
+    + 0.5 * (np.asarray(a)[:, None] == np.asarray(b)[None, :]).mean()
+)
 
 
 def env_of(g):
@@ -74,7 +77,9 @@ def shifted(m, box_col):
     for r in m.itertuples():
         b = parse_box(getattr(r, box_col))
         for dx, dy in SHIFTS:
-            rows.append(dict(path=r.path, iso=r.iso, sbox=f'{b[0] + dx},{b[1] + dy},{b[2] + dx},{b[3] + dy}', dx=dx, dy=dy))
+            rows.append(
+                dict(path=r.path, iso=r.iso, sbox=f'{b[0] + dx},{b[1] + dy},{b[2] + dx},{b[3] + dy}', dx=dx, dy=dy)
+            )
     return pd.DataFrame(rows)
 
 
@@ -89,7 +94,8 @@ def manifests():
         for col, n in (('af_box', '192'), ('box384', '384')):
             shifted(r2, col).to_csv(f'{OUT}/man_r2s_{n}.csv', index=False)
         pd.DataFrame([dict(path=_paths.raws(p), iso=8000, af_box=','.join(map(str, PAIR_BOX))) for p in PAIR]).pipe(
-            lambda d: shifted(d, 'af_box')).to_csv(f'{OUT}/man_pair.csv', index=False)
+            lambda d: shifted(d, 'af_box')
+        ).to_csv(f'{OUT}/man_pair.csv', index=False)
 
 
 LADDER_CODE = r'''
@@ -161,14 +167,21 @@ def measure(tag, g, parts):
         cli(env, R1, f'{OUT}/r1_{tag}_384.csv', 'box384')
         cli(env, R1, f'{OUT}/r1_{tag}_192.csv', 'af_box')
     if 'ladder' in parts:
-        subprocess.run([sys.executable, '-c', LADDER_CODE, LADDER, f'{OUT}/lad_{tag}.csv', os.path.join(HERE, '..', 'ladder')],
-                       env=env, check=True)
+        subprocess.run(
+            [sys.executable, '-c', LADDER_CODE, LADDER, f'{OUT}/lad_{tag}.csv', os.path.join(HERE, '..', 'ladder')],
+            env=env,
+            check=True,
+        )
     if 'place' in parts:
-        subprocess.run([sys.executable, '-c', PLACE_CODE, f'{OUT}/place_{tag}.csv', os.path.join(ROOT, 'python')],
-                       env=env, check=True)
+        subprocess.run(
+            [sys.executable, '-c', PLACE_CODE, f'{OUT}/place_{tag}.csv', os.path.join(ROOT, 'python')],
+            env=env,
+            check=True,
+        )
 
 
 # ------------------------------------------------------------------ refit and p
+
 
 def rated(path_feat):
     m = pd.read_csv(FULL, dtype={'rating': str})
@@ -211,6 +224,7 @@ def pass_of(c, d):
 
 # ------------------------------------------------------------------ reports
 
+
 def shift_stats(d, z, key):
     d = d.assign(z=np.clip(z, -8, 8), p=1 / (1 + np.exp(-np.clip(z, -8, 8))))
     g = d.groupby(key)
@@ -219,30 +233,47 @@ def shift_stats(d, z, key):
     nanfrac = g.z.apply(lambda v: v.isna().mean())
     z0 = d[(d.dx == 0) & (d.dy == 0)].set_index(key).z
     between = float(np.nanstd(z0))
-    return dict(sdz=float(np.nanmean(sdz)), sdz_med=float(np.nanmedian(sdz)), ratio=float(np.nanmean(sdz)) / between,
-                prange=float(np.nanmedian(rng)), prange_mean=float(np.nanmean(rng)), nan=float(nanfrac.mean()), n=int(len(sdz)))
+    return dict(
+        sdz=float(np.nanmean(sdz)),
+        sdz_med=float(np.nanmedian(sdz)),
+        ratio=float(np.nanmean(sdz)) / between,
+        prange=float(np.nanmedian(rng)),
+        prange_mean=float(np.nanmean(rng)),
+        nan=float(nanfrac.mean()),
+        n=int(len(sdz)),
+    )
 
 
 def shift_report(tag, c):
     m = pd.read_csv(f'{OUT}/man_shift.csv')
     f = pd.read_csv(f'{OUT}/shift_{tag}.csv')
     assert len(m) == len(f)
-    d = pd.concat([m[['path', 'dx', 'dy']].reset_index(drop=True), f.drop(columns=['path']).reset_index(drop=True)], axis=1)
+    d = pd.concat(
+        [m[['path', 'dx', 'dy']].reset_index(drop=True), f.drop(columns=['path']).reset_index(drop=True)], axis=1
+    )
     fr = pd.read_csv(FULL)
     bb = fr.af_box.map(parse_box)
     side = pd.Series(np.minimum(bb.map(lambda b: b[2] - b[0]), bb.map(lambda b: b[3] - b[1])).to_numpy(), index=fr.path)
     d['side'] = d.path.map(side)
     z = logit_of(c, d)
     out = []
-    for lab, k in (('all', np.ones(len(d), bool)), ('<=240', (d.side <= 240).to_numpy()), ('>240', (d.side > 240).to_numpy())):
+    for lab, k in (
+        ('all', np.ones(len(d), bool)),
+        ('<=240', (d.side <= 240).to_numpy()),
+        ('>240', (d.side > 240).to_numpy()),
+    ):
         s = shift_stats(d[k], z[k], 'path')
-        out.append(f'rated {lab:5s} n {s["n"]:3d}: sd logit {s["sdz"]:.3f} (med {s["sdz_med"]:.3f}) /between {s["ratio"]:.3f}  p range med {s["prange"]:.3f} mean {s["prange_mean"]:.3f}  nan {s["nan"]:.3f}')
+        out.append(
+            f'rated {lab:5s} n {s["n"]:3d}: sd logit {s["sdz"]:.3f} (med {s["sdz_med"]:.3f}) /between {s["ratio"]:.3f}  p range med {s["prange"]:.3f} mean {s["prange_mean"]:.3f}  nan {s["nan"]:.3f}'
+        )
     for n in ('192', '384'):
         m2 = pd.read_csv(f'{OUT}/man_r2s_{n}.csv')
         f2 = pd.read_csv(f'{OUT}/r2s_{tag}_{n}.csv')
         d2 = pd.concat([m2[['path', 'dx', 'dy']], f2.drop(columns=['path'])], axis=1)
         s = shift_stats(d2, logit_of(c, d2), 'path')
-        out.append(f'real2 {n}  n {s["n"]:3d}: sd logit {s["sdz"]:.3f} (med {s["sdz_med"]:.3f}) /between {s["ratio"]:.3f}  p range med {s["prange"]:.3f} mean {s["prange_mean"]:.3f}  nan {s["nan"]:.3f}')
+        out.append(
+            f'real2 {n}  n {s["n"]:3d}: sd logit {s["sdz"]:.3f} (med {s["sdz_med"]:.3f}) /between {s["ratio"]:.3f}  p range med {s["prange"]:.3f} mean {s["prange_mean"]:.3f}  nan {s["nan"]:.3f}'
+        )
     return out
 
 
@@ -254,8 +285,10 @@ def pair_report(tag, c):
     out = []
     for p, g in d.groupby('path'):
         z0 = g[(g.dx == 0) & (g.dy == 0)].iloc[0]
-        out.append(f'{os.path.basename(p)}: p {z0.p:.3f} (range {g.p.min():.2f}-{g.p.max():.2f}, mean {g.p.mean():.2f})  '
-                   f'es_c50 {z0.es_c50:.4f} es_n50 {z0.es_n50:.4f} tiles_c {int(z0.tiles_c)}  shipped p {z0.p_sharp:.3f}')
+        out.append(
+            f'{os.path.basename(p)}: p {z0.p:.3f} (range {g.p.min():.2f}-{g.p.max():.2f}, mean {g.p.mean():.2f})  '
+            f'es_c50 {z0.es_c50:.4f} es_n50 {z0.es_n50:.4f} tiles_c {int(z0.tiles_c)}  shipped p {z0.p_sharp:.3f}'
+        )
     return out
 
 
@@ -270,8 +303,10 @@ def place_report(tag, c):
         pt['dz'] = pt.z.to_numpy() - base.z.reindex(pt.rep).to_numpy()
         pt['dcon'] = pt.con.to_numpy() - base.con.reindex(pt.rep).to_numpy()
         pos = pt.groupby(['py', 'px']).dz.mean()
-        out.append(f'src {s} blur {b}: base z {base.z.mean():+.2f}  dz by position min {pos.min():+.2f} max {pos.max():+.2f} '
-                   f'sd {pos.std():.2f} mean {pos.mean():+.2f}  | ' + ' '.join(f'{v:+.1f}' for v in pos.to_numpy()))
+        out.append(
+            f'src {s} blur {b}: base z {base.z.mean():+.2f}  dz by position min {pos.min():+.2f} max {pos.max():+.2f} '
+            f'sd {pos.std():.2f} mean {pos.mean():+.2f}  | ' + ' '.join(f'{v:+.1f}' for v in pos.to_numpy())
+        )
     return out
 
 
@@ -282,13 +317,15 @@ def full_report(tag, cb, cv, boot=2000, base='base'):
     y = (rb.rating == 'sharp').to_numpy(int)
     g = rb.grp.to_numpy()
     sp = ev.Spec('s', SPEC)
-    pb = np.nan_to_num(ev.oof_predict(sp, rb, y, g)); pv = np.nan_to_num(ev.oof_predict(sp, rv, y, g))
+    pb = np.nan_to_num(ev.oof_predict(sp, rb, y, g))
+    pv = np.nan_to_num(ev.oof_predict(sp, rv, y, g))
     kb, kv = [], []
     for rep in range(20):
         fo = ev.kfold_groups(g, 10, rep)
         kb.append(ev.auc(np.nan_to_num(ev.oof_predict(sp, rb, y, g, fo)), y))
         kv.append(ev.auc(np.nan_to_num(ev.oof_predict(sp, rv, y, g, fo)), y))
-    ug = np.unique(g); by = {k: np.nonzero(g == k)[0] for k in ug}
+    ug = np.unique(g)
+    by = {k: np.nonzero(g == k)[0] for k in ug}
     rng = np.random.default_rng(7)
     da, dacc = [], []
     for _ in range(boot):
@@ -297,10 +334,12 @@ def full_report(tag, cb, cv, boot=2000, base='base'):
         dacc.append(((pv[ii] >= 0.5) == y[ii]).mean() - ((pb[ii] >= 0.5) == y[ii]).mean())
     q = lambda v: np.nanquantile(v, [0.025, 0.975])
     small = (rv.af_box.map(parse_box).map(lambda b: min(b[2] - b[0], b[3] - b[1])) <= 240).to_numpy()
-    return (f'LOBO acc {((pv >= 0.5) == y).mean():.3f} vs {((pb >= 0.5) == y).mean():.3f} [{q(dacc)[0]:+.3f}, {q(dacc)[1]:+.3f}]  '
-            f'LOBO AUC {ev.auc(pv, y):.3f} vs {ev.auc(pb, y):.3f} [{q(da)[0]:+.3f}, {q(da)[1]:+.3f}]  '
-            f'kf20 AUC {np.mean(kv):.3f} vs {np.mean(kb):.3f}  | box<=240 n {small.sum()} AUC {ev.auc(pv[small], y[small]):.3f} vs {ev.auc(pb[small], y[small]):.3f}'
-            f'  >240 AUC {ev.auc(pv[~small], y[~small]):.3f} vs {ev.auc(pb[~small], y[~small]):.3f}')
+    return (
+        f'LOBO acc {((pv >= 0.5) == y).mean():.3f} vs {((pb >= 0.5) == y).mean():.3f} [{q(dacc)[0]:+.3f}, {q(dacc)[1]:+.3f}]  '
+        f'LOBO AUC {ev.auc(pv, y):.3f} vs {ev.auc(pb, y):.3f} [{q(da)[0]:+.3f}, {q(da)[1]:+.3f}]  '
+        f'kf20 AUC {np.mean(kv):.3f} vs {np.mean(kb):.3f}  | box<=240 n {small.sum()} AUC {ev.auc(pv[small], y[small]):.3f} vs {ev.auc(pb[small], y[small]):.3f}'
+        f'  >240 AUC {ev.auc(pv[~small], y[~small]):.3f} vs {ev.auc(pb[~small], y[~small]):.3f}'
+    )
 
 
 def burst_pairs(r):
@@ -318,11 +357,15 @@ def burst_report(tag, cb, cv, boot=2000, base='base'):
     rb = rated(f'{OUT}/full_{base}.csv')
     rv = rated(f'{OUT}/full_{tag}.csv')
     P = burst_pairs(rb)
-    ug = P.grp.unique(); by = {k: np.nonzero(P.grp.to_numpy() == k)[0] for k in ug}
+    ug = P.grp.unique()
+    by = {k: np.nonzero(P.grp.to_numpy() == k)[0] for k in ug}
     rng = np.random.default_rng(11)
     res = []
-    for name, fn in (('p', lambda r, c: logit_of(c, r)), ('es_c50', lambda r, c: r.es_c50.to_numpy(float)),
-                     ('con', lambda r, c: (r.es_c50 - r.es_n50).to_numpy(float))):
+    for name, fn in (
+        ('p', lambda r, c: logit_of(c, r)),
+        ('es_c50', lambda r, c: r.es_c50.to_numpy(float)),
+        ('con', lambda r, c: (r.es_c50 - r.es_n50).to_numpy(float)),
+    ):
         sb, sv = np.nan_to_num(fn(rb, cb), nan=-9), np.nan_to_num(fn(rv, cv), nan=-9)
         wb = (sb[P.hi] > sb[P.lo]) + 0.5 * (sb[P.hi] == sb[P.lo])
         wv = (sv[P.hi] > sv[P.lo]) + 0.5 * (sv[P.hi] == sv[P.lo])
@@ -362,11 +405,18 @@ def real2_report(tag, box, c):
         lo = g[g.iso <= 1600]
         F = lo[lo.focus == 'F'].p
         aucs = []
-        for lab, sel in [('<=1600', g.iso <= 1600), ('3200-12800', g.iso.between(3200, 12800)), ('>=25600', g.iso >= 25600)]:
+        for lab, sel in [
+            ('<=1600', g.iso <= 1600),
+            ('3200-12800', g.iso.between(3200, 12800)),
+            ('>=25600', g.iso >= 25600),
+        ]:
             h = g[sel].dropna(subset=['p'])
             if h.focus.nunique() == 2:
                 aucs.append(f'{lab} {auc2(h[h.focus == "F"].p, h[h.focus == "O"].p):.2f}')
-        out.append(f'{sc:7s} F<=1600 mean {F.mean():.2f} min {F.min():.2f} O<=1600 max {lo[lo.focus == "O"].p.max():.2f} | AUC ' + ', '.join(aucs))
+        out.append(
+            f'{sc:7s} F<=1600 mean {F.mean():.2f} min {F.min():.2f} O<=1600 max {lo[lo.focus == "O"].p.max():.2f} | AUC '
+            + ', '.join(aucs)
+        )
     return out
 
 
@@ -377,8 +427,10 @@ def real1_report(tag, box, c):
     d['p'] = p_of(c, d)
     a = d[d.series == 'A'].sort_values('iso')
     bcd = d[d.series != 'A'].p.fillna(0)
-    return (f'A p lo {a[a.iso <= 1600].p.mean():.3f} hi {a[a.iso >= 3200].p.mean():.3f} | BCD max p {bcd.max():.3f} '
-            f'AUC A vs BCD {auc2(a.p.fillna(0), bcd):.3f}')
+    return (
+        f'A p lo {a[a.iso <= 1600].p.mean():.3f} hi {a[a.iso >= 3200].p.mean():.3f} | BCD max p {bcd.max():.3f} '
+        f'AUC A vs BCD {auc2(a.p.fillna(0), bcd):.3f}'
+    )
 
 
 def main():
@@ -395,8 +447,10 @@ def main():
     cb = refit(a.base)
     for tag in a.args:
         c = refit(tag)
-        print(f'== {tag}: refit b0 {c["b0"]:.5f} es_c50 {c["b"][0]:.5f} es_n50 {c["b"][1]:.5f} ob_q25 {c["b"][2]:.5f} '
-              f'ob_missing {c["ob_missing"]:.5f} (n {c["n"]})')
+        print(
+            f'== {tag}: refit b0 {c["b0"]:.5f} es_c50 {c["b"][0]:.5f} es_n50 {c["b"][1]:.5f} ob_q25 {c["b"][2]:.5f} '
+            f'ob_missing {c["ob_missing"]:.5f} (n {c["n"]})'
+        )
         ex = lambda p: os.path.exists(p)
         if 'shift' in parts and ex(f'{OUT}/shift_{tag}.csv'):
             for s in shift_report(tag, c):

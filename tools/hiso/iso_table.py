@@ -16,8 +16,10 @@ Rows:
   all-fail        the trivial classifier: its accuracy is the share of fails in the bin
 Ground truth: the user's ratings only (sharp = pass).
 """
+
 import argparse, os, sys
 import numpy as np
+
 sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from eval_b import load, BINS, W
@@ -55,25 +57,39 @@ def main():
     ok = (d.rc == 0).to_numpy()
     passes = d.band.isin(PASS).to_numpy()
     cells = [f'{int((k & ok).sum())} / {passes[k & ok].mean():.3f}' for k in bins_all]
-    print('| all frames: n / pass share (label-free) | ' + ' | '.join(cells) + f' | {int(ok.sum())} / {passes[ok].mean():.3f} |')
+    print(
+        '| all frames: n / pass share (label-free) | '
+        + ' | '.join(cells)
+        + f' | {int(ok.sum())} / {passes[ok].mean():.3f} |'
+    )
     cells = [f'{int(k.sum())} / {y[k].mean():.3f}' for k in bins_r]
     print('| rated: n / sharp share | ' + ' | '.join(cells) + f' | {len(y)} / {y.mean():.3f} |')
     cells = [f'{1 - y[k].mean():.3f}' for k in bins_r]
     print('| all-fail accuracy | ' + ' | '.join(cells) + f' | {1 - y.mean():.3f} |')
     pred = r.band.isin(PASS).to_numpy(int)
     ps = r.p_sharp.to_numpy(float)
-    cells = [f'{(pred[k] == y[k]).mean():.3f} / {safe_auc(ps[k], y[k]):.3f} / {bal_acc(pred[k], y[k]):.3f}' for k in bins_r]
-    print('| shipped model, in sample: acc / AUC / bal acc | ' + ' | '.join(cells)
-          + f' | {(pred == y).mean():.3f} / {safe_auc(ps, y):.3f} / {bal_acc(pred, y):.3f} |')
+    cells = [
+        f'{(pred[k] == y[k]).mean():.3f} / {safe_auc(ps[k], y[k]):.3f} / {bal_acc(pred[k], y[k]):.3f}' for k in bins_r
+    ]
+    print(
+        '| shipped model, in sample: acc / AUC / bal acc | '
+        + ' | '.join(cells)
+        + f' | {(pred == y).mean():.3f} / {safe_auc(ps, y):.3f} / {bal_acc(pred, y):.3f} |'
+    )
     g = r.grp.to_numpy()
     for s in specs:
         name, cols = s.split(':')[0], s.split(':')[1].split(',')
         p = ev.oof_predict(ev.Spec(name, cols), r, y, g, None, 1e-2)
         pr = (np.where(np.isfinite(p), p, 0) >= 0.5).astype(int)
         ci = ev.boot_ci(ev.acc_of(pr, y), g, 1000)
-        cells = [f'{(pr[k] == y[k]).mean():.3f} / {safe_auc(p[k], y[k]):.3f} / {bal_acc(pr[k], y[k]):.3f}' for k in bins_r]
-        print(f'| OOF (LOBO) {name}: acc / AUC / bal acc | ' + ' | '.join(cells)
-              + f' | {ev.fmt_ci((pr == y).mean(), ci)} / {safe_auc(p, y):.3f} / {bal_acc(pr, y):.3f} |')
+        cells = [
+            f'{(pr[k] == y[k]).mean():.3f} / {safe_auc(p[k], y[k]):.3f} / {bal_acc(pr[k], y[k]):.3f}' for k in bins_r
+        ]
+        print(
+            f'| OOF (LOBO) {name}: acc / AUC / bal acc | '
+            + ' | '.join(cells)
+            + f' | {ev.fmt_ci((pr == y).mean(), ci)} / {safe_auc(p, y):.3f} / {bal_acc(pr, y):.3f} |'
+        )
 
 
 if __name__ == '__main__':

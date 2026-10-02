@@ -40,9 +40,10 @@ const int LB = 11;   /* Huffman lookahead bits */
 const int LMASK = (1 << LB) - 1;
 
 static const uint8_t ZZ[64 + 16] = {   /* zigzag index -> natural (row-major) index; tail guards overrun */
-    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
-    28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61,
-    54, 47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63};
+                                    0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,  12, 19, 26, 33,
+                                    40, 48, 41, 34, 27, 20, 13, 6,  7,  14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36,
+                                    29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54,
+                                    47, 55, 62, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63, 63};
 
 static inline int extend(int v, int s) { return v < (1 << (s - 1)) ? v - (1 << s) + 1 : v; }
 
@@ -80,8 +81,7 @@ struct Huff {
                     look[j] = (uint16_t)((l << 8) | sym);
                     if (!ac) {
                         skip[j] = (uint32_t)(l + s);
-                        if (s == 0)
-                            fast[j] = l;
+                        if (s == 0) fast[j] = l;
                         else if (l + s <= LB) {
                             const int v = extend((j >> (LB - l - s)) & ((1 << s) - 1), s);
                             fast[j] = (int32_t)(((uint32_t)v << 8) | (uint32_t)(l + s));
@@ -90,8 +90,7 @@ struct Huff {
                     }
                     const int adv = s == 0 ? (run == 15 ? 16 : 64) : run + 1;
                     skip[j] = (uint32_t)((adv << 5) | (l + s));
-                    if (s == 0)
-                        fast[j] = (int32_t)((run == 15 ? 0x2000 : 0x1000) | l);
+                    if (s == 0) fast[j] = (int32_t)((run == 15 ? 0x2000 : 0x1000) | l);
                     else if (l + s <= LB) {
                         const int v = extend((j >> (LB - l - s)) & ((1 << s) - 1), s);
                         fast[j] = (int32_t)(((uint32_t)v << 16) | (uint32_t)(run << 8) | (uint32_t)(l + s));
@@ -120,7 +119,10 @@ struct Huff {
                     const uint32_t e2 = one[(j << len) & LMASK];
                     const int l2 = e2 & 31, a2 = (e2 >> 5) & 127;
                     if (!e2 || len + l2 > LB) break;
-                    pre = adv; len += l2; adv += a2; last = a2;
+                    pre = adv;
+                    len += l2;
+                    adv += a2;
+                    last = a2;
                 }
                 if (len == l1) continue;
                 skip[j] = e | ((uint32_t)len << 12) | ((uint32_t)adv << 17) | ((uint32_t)pre << 24);
@@ -146,7 +148,10 @@ struct Clean {
     bool done = false;
     void init(const uint8_t *s, const uint8_t *e)
     {
-        src = s; send = e; len = 0; done = false;
+        src = s;
+        send = e;
+        len = 0;
+        done = false;
         rst.clear();
         if (buf.size() < (size_t)(e - s) + PAD + 64) buf.resize((size_t)(e - s) + PAD + 64);
         memset(buf.data(), 0, PAD);
@@ -163,12 +168,24 @@ struct Clean {
                 len += (size_t)(stop - src);
                 src = stop;
                 if (!q) break;
-                if (q + 1 >= send) { src = send; break; }
+                if (q + 1 >= send) {
+                    src = send;
+                    break;
+                }
                 const uint8_t m = q[1];
-                if (m == 0x00) { buf[len++] = 0xFF; src = q + 2; }
-                else if (m == 0xFF) { src = q + 1; }            /* fill byte */
-                else if (m >= 0xD0 && m <= 0xD7) { rst.push_back(len); src = q + 2; }
-                else { src = send; break; }                     /* EOI or another marker: end of data */
+                if (m == 0x00) {
+                    buf[len++] = 0xFF;
+                    src = q + 2;
+                } else if (m == 0xFF) {
+                    src = q + 1;
+                }            /* fill byte */
+                else if (m >= 0xD0 && m <= 0xD7) {
+                    rst.push_back(len);
+                    src = q + 2;
+                } else {
+                    src = send;
+                    break;
+                }                     /* EOI or another marker: end of data */
             }
             if (src >= send) done = true;
             memset(buf.data() + len, 0, PAD);   /* a corrupt stream parses zeros, never past the buffer */
@@ -216,10 +233,22 @@ struct Reader {
         p += (63 - n) >> 3;
         n |= 56;
     }
-    inline void need(int k) { if (n < k) refill(); }
+    inline void need(int k)
+    {
+        if (n < k) refill();
+    }
     inline uint32_t peek() const { return (uint32_t)(buf >> (64 - LB)); }
-    inline void drop(int k) { buf <<= k; n -= k; }
-    inline int get(int s) { const int v = (int)(buf >> (64 - s)); drop(s); return v; }
+    inline void drop(int k)
+    {
+        buf <<= k;
+        n -= k;
+    }
+    inline int get(int s)
+    {
+        const int v = (int)(buf >> (64 - s));
+        drop(s);
+        return v;
+    }
 };
 
 /* symbol of a code longer than LB bits: (code length << 8) | symbol, from the left-aligned bit buffer.
@@ -250,8 +279,10 @@ static SJ_INLINE int dc_diff(Reader &r, const Huff &h)
     }
     const uint16_t e = h.look[r.peek()];
     int s;
-    if (e) { r.drop(e >> 8); s = e & 15; }
-    else s = slow_sym(r, h) & 15;
+    if (e) {
+        r.drop(e >> 8);
+        s = e & 15;
+    } else s = slow_sym(r, h) & 15;
     return s ? extend(r.get(s), s) : 0;
 }
 
@@ -292,12 +323,16 @@ static SJ_INLINE int skip_yblock(Reader &r, const Huff &hd, const Huff &ha)
     r.refill();
     int d;
     const int32_t f = hd.fast[r.peek()];
-    if (SJ_LIKELY(f != 0)) { r.drop(f & 31); d = f >> 8; }
-    else {
+    if (SJ_LIKELY(f != 0)) {
+        r.drop(f & 31);
+        d = f >> 8;
+    } else {
         const uint16_t e = hd.look[r.peek()];
         int s;
-        if (e) { r.drop(e >> 8); s = e & 15; }
-        else s = slow_sym(r, hd) & 15;
+        if (e) {
+            r.drop(e >> 8);
+            s = e & 15;
+        } else s = slow_sym(r, hd) & 15;
         d = s ? extend(r.get(s), s) : 0;
     }
     int k = 1;
@@ -312,7 +347,10 @@ static SJ_INLINE void skip_block(Reader &r, const Huff &hd, const Huff &ha)
     r.refill();
     const uint32_t e = hd.skip[r.peek()];
     if (SJ_LIKELY(e != 0)) r.drop((int)e);
-    else { const int s = slow_sym(r, hd) & 15; r.drop(s); }
+    else {
+        const int s = slow_sym(r, hd) & 15;
+        r.drop(s);
+    }
     int k = 1;
     skip_step(r, ha, k);
     if (k < 64) skip_ac(r, ha, k);
@@ -364,8 +402,14 @@ static SJ_COLD uint32_t uni_slow(uint64_t buf, const Huff &h, int st, int *d)
      * bits do not fit in the lookahead) */
     const uint32_t lk = h.look[buf >> (64 - LB)];
     int l, sym;
-    if (lk) { l = lk >> 8; sym = lk & 0xff; }
-    else { const int v = slow_code(buf, h); l = v >> 8; sym = v & 0xff; }
+    if (lk) {
+        l = lk >> 8;
+        sym = lk & 0xff;
+    } else {
+        const int v = slow_code(buf, h);
+        l = v >> 8;
+        sym = v & 0xff;
+    }
     const int s = sym & 15;
     if (!(st & 1)) {
         *d = (st == 0 && s) ? extend((int)((buf << l) >> (64 - s)), s) : 0;
@@ -402,8 +446,7 @@ static SJ_INLINE void ustep(Chain &c, const Uni &U, const uint8_t *base, int32_t
 }
 
 /* CH steps of each of N chains, the chain states held in registers */
-template <int N, int CH>
-static SJ_INLINE void uchunk(Chain *c, const Uni &U, const uint8_t *base)
+template <int N, int CH> static SJ_INLINE void uchunk(Chain *c, const Uni &U, const uint8_t *base)
 {
     const int32_t kmask = 128 * U.nb - 1;
     Chain x[N];
@@ -432,7 +475,8 @@ static bool urun(Chain &c, const Uni &U, int64_t target, Clean &cl)
     return true;
 }
 
-static void uni_build(Uni &U, const int *pair_of_block, int nb, const Huff *const *dc, const Huff *const *ac, int npairs)
+static void uni_build(Uni &U, const int *pair_of_block, int nb, const Huff *const *dc, const Huff *const *ac,
+                      int npairs)
 {
     U.ok = false;
     if ((nb != 1 && nb != 2 && nb != 4 && nb != 8) || npairs > 3) return;
@@ -473,8 +517,7 @@ static void uni_build(Uni &U, const int *pair_of_block, int nb, const Huff *cons
  * fixes chain 1's absolute block index and DC predictor offset; chain 1's end state then becomes the
  * true parse and meets chain 2's log, and so on. A chain that is never met is simply not used (the
  * result is always exact; only the speed depends on the guesses). */
-template <int N>
-static bool skip_prefix(Clean &cl, const Uni &U, int64_t est, int na, Reader &r_out, int &pred_out)
+template <int N> static bool skip_prefix(Clean &cl, const Uni &U, int64_t est, int na, Reader &r_out, int &pred_out)
 {
     const uint8_t *base = cl.buf.data();   /* sized for the whole scan at init: never reallocated */
     const int64_t target = (int64_t)na * U.nb;   /* blocks */
@@ -494,11 +537,17 @@ static bool skip_prefix(Clean &cl, const Uni &U, int64_t est, int na, Reader &r_
             /* lockstep while the chains together have parsed fewer blocks than the target */
             for (;;) {
                 int64_t sum = 0, far = 0;
-                for (int i = 0; i < N; i++) { sum += c[i].kb >> 7; far = std::max(far, c[i].bp); }
+                for (int i = 0; i < N; i++) {
+                    sum += c[i].kb >> 7;
+                    far = std::max(far, c[i].bp);
+                }
                 if (sum + N * CH >= target) break;
                 const size_t at = (size_t)(far >> 3);
                 if (at + 32768 > cl.len && !cl.done) cl.ensure(at + 65536);
-                if (cl.done && at + 8192 > cl.len) { ok = false; break; }   /* ran off the data */
+                if (cl.done && at + 8192 > cl.len) {
+                    ok = false;
+                    break;
+                }   /* ran off the data */
                 for (int i = 1; i < N; i++) log[i].push_back(c[i]);
                 uchunk<N, CH>(c, U, base);
             }
@@ -512,7 +561,8 @@ static bool skip_prefix(Clean &cl, const Uni &U, int64_t est, int na, Reader &r_
                     while (ri < L.size() && L[ri].bp < cur.bp) ri++;
                     if (ri == L.size()) break;
                     const Chain &g = L[ri];
-                    if (g.bp == cur.bp && (g.kb & 127) == (cur.kb & 127) && (((g.kb ^ cur.kb) >> 7) & (U.nb - 1)) == 0) {
+                    if (g.bp == cur.bp && (g.kb & 127) == (cur.kb & 127) &&
+                        (((g.kb ^ cur.kb) >> 7) & (U.nb - 1)) == 0) {
                         sync = (long)ri;
                         boff = (cur.kb >> 7) - (g.kb >> 7);
                         poff = cur.pred - g.pred;
@@ -568,8 +618,10 @@ static SJ_INLINE int decode_ac(Reader &r, const Huff &h, const int32_t *qz, int3
         }
         const uint16_t e = h.look[r.peek()];
         int sym;
-        if (e) { r.drop(e >> 8); sym = e & 0xff; }
-        else sym = slow_sym(r, h);
+        if (e) {
+            r.drop(e >> 8);
+            sym = e & 0xff;
+        } else sym = slow_sym(r, h);
         const int s = sym & 15, run = sym >> 4;
         if (s) {
             k += run;
@@ -577,10 +629,8 @@ static SJ_INLINE int decode_ac(Reader &r, const Huff &h, const int32_t *qz, int3
             if (k > 63) break;
             blk[ZZ[k]] = v * qz[k];
             last = k++;
-        } else if (run == 15)
-            k += 16;
-        else
-            break;
+        } else if (run == 15) k += 16;
+        else break;
     }
     return last;
 }
@@ -625,23 +675,43 @@ static void idct_put(const int32_t *blk, int last, int xa, int xb, int ya, int y
         int32_t z2 = in[16], z3 = in[48];
         int32_t z1 = (z2 + z3) * F0541;
         int32_t tmp2 = z1 + z3 * -F1847, tmp3 = z1 + z2 * F0765;
-        z2 = in[0]; z3 = in[32];
+        z2 = in[0];
+        z3 = in[32];
         int32_t tmp0 = (z2 + z3) * (1 << CB), tmp1 = (z2 - z3) * (1 << CB);
         const int32_t t10 = tmp0 + tmp3, t13 = tmp0 - tmp3, t11 = tmp1 + tmp2, t12 = tmp1 - tmp2;
-        tmp0 = in[56]; tmp1 = in[40]; tmp2 = in[24]; tmp3 = in[8];
-        z1 = tmp0 + tmp3; z2 = tmp1 + tmp2; z3 = tmp0 + tmp2;
+        tmp0 = in[56];
+        tmp1 = in[40];
+        tmp2 = in[24];
+        tmp3 = in[8];
+        z1 = tmp0 + tmp3;
+        z2 = tmp1 + tmp2;
+        z3 = tmp0 + tmp2;
         int32_t z4 = tmp1 + tmp3;
         const int32_t z5 = (z3 + z4) * F1175;
-        tmp0 *= F0298; tmp1 *= F2053; tmp2 *= F3072; tmp3 *= F1501;
-        z1 *= -F0899; z2 *= -F2562; z3 *= -F1961; z4 *= -F0390;
-        z3 += z5; z4 += z5;
-        tmp0 += z1 + z3; tmp1 += z2 + z4; tmp2 += z2 + z3; tmp3 += z1 + z4;
+        tmp0 *= F0298;
+        tmp1 *= F2053;
+        tmp2 *= F3072;
+        tmp3 *= F1501;
+        z1 *= -F0899;
+        z2 *= -F2562;
+        z3 *= -F1961;
+        z4 *= -F0390;
+        z3 += z5;
+        z4 += z5;
+        tmp0 += z1 + z3;
+        tmp1 += z2 + z4;
+        tmp2 += z2 + z3;
+        tmp3 += z1 + z4;
         const int sh = CB - P1;
         const int32_t rd = 1 << (sh - 1);
-        w[0] = (t10 + tmp3 + rd) >> sh;  w[56] = (t10 - tmp3 + rd) >> sh;
-        w[8] = (t11 + tmp2 + rd) >> sh;  w[48] = (t11 - tmp2 + rd) >> sh;
-        w[16] = (t12 + tmp1 + rd) >> sh; w[40] = (t12 - tmp1 + rd) >> sh;
-        w[24] = (t13 + tmp0 + rd) >> sh; w[32] = (t13 - tmp0 + rd) >> sh;
+        w[0] = (t10 + tmp3 + rd) >> sh;
+        w[56] = (t10 - tmp3 + rd) >> sh;
+        w[8] = (t11 + tmp2 + rd) >> sh;
+        w[48] = (t11 - tmp2 + rd) >> sh;
+        w[16] = (t12 + tmp1 + rd) >> sh;
+        w[40] = (t12 - tmp1 + rd) >> sh;
+        w[24] = (t13 + tmp0 + rd) >> sh;
+        w[32] = (t13 - tmp0 + rd) >> sh;
     }
     for (int y = ya; y < yb; y++) {
         const int32_t *w = ws + 8 * y;
@@ -657,20 +727,39 @@ static void idct_put(const int32_t *blk, int last, int xa, int xb, int ya, int y
         int32_t tmp2 = z1 + z3 * -F1847, tmp3 = z1 + z2 * F0765;
         int32_t tmp0 = (w[0] + w[4]) * (1 << CB), tmp1 = (w[0] - w[4]) * (1 << CB);
         const int32_t t10 = tmp0 + tmp3, t13 = tmp0 - tmp3, t11 = tmp1 + tmp2, t12 = tmp1 - tmp2;
-        tmp0 = w[7]; tmp1 = w[5]; tmp2 = w[3]; tmp3 = w[1];
-        z1 = tmp0 + tmp3; z2 = tmp1 + tmp2; z3 = tmp0 + tmp2;
+        tmp0 = w[7];
+        tmp1 = w[5];
+        tmp2 = w[3];
+        tmp3 = w[1];
+        z1 = tmp0 + tmp3;
+        z2 = tmp1 + tmp2;
+        z3 = tmp0 + tmp2;
         int32_t z4 = tmp1 + tmp3;
         const int32_t z5 = (z3 + z4) * F1175;
-        tmp0 *= F0298; tmp1 *= F2053; tmp2 *= F3072; tmp3 *= F1501;
-        z1 *= -F0899; z2 *= -F2562; z3 *= -F1961; z4 *= -F0390;
-        z3 += z5; z4 += z5;
-        tmp0 += z1 + z3; tmp1 += z2 + z4; tmp2 += z2 + z3; tmp3 += z1 + z4;
+        tmp0 *= F0298;
+        tmp1 *= F2053;
+        tmp2 *= F3072;
+        tmp3 *= F1501;
+        z1 *= -F0899;
+        z2 *= -F2562;
+        z3 *= -F1961;
+        z4 *= -F0390;
+        z3 += z5;
+        z4 += z5;
+        tmp0 += z1 + z3;
+        tmp1 += z2 + z4;
+        tmp2 += z2 + z3;
+        tmp3 += z1 + z4;
         const int sh = CB + P1 + 3;
         const int32_t rd = 1 << (sh - 1);
-        px[0] = lim((t10 + tmp3 + rd) >> sh); px[7] = lim((t10 - tmp3 + rd) >> sh);
-        px[1] = lim((t11 + tmp2 + rd) >> sh); px[6] = lim((t11 - tmp2 + rd) >> sh);
-        px[2] = lim((t12 + tmp1 + rd) >> sh); px[5] = lim((t12 - tmp1 + rd) >> sh);
-        px[3] = lim((t13 + tmp0 + rd) >> sh); px[4] = lim((t13 - tmp0 + rd) >> sh);
+        px[0] = lim((t10 + tmp3 + rd) >> sh);
+        px[7] = lim((t10 - tmp3 + rd) >> sh);
+        px[1] = lim((t11 + tmp2 + rd) >> sh);
+        px[6] = lim((t11 - tmp2 + rd) >> sh);
+        px[2] = lim((t12 + tmp1 + rd) >> sh);
+        px[5] = lim((t12 - tmp1 + rd) >> sh);
+        px[3] = lim((t13 + tmp0 + rd) >> sh);
+        px[4] = lim((t13 - tmp0 + rd) >> sh);
         for (int x = xa; x < xb; x++) o[x - xa] = px[x];
     }
 }
@@ -678,14 +767,21 @@ static void idct_put(const int32_t *blk, int last, int xa, int xb, int ya, int y
 /* SHARP_JPEG_SERIAL=1: single-chain parse (for comparisons) */
 static bool getenv_serial()
 {
-    static const bool v = [] { const char *e = getenv("SHARP_JPEG_SERIAL"); return e && *e == '1'; }();
+    static const bool v = [] {
+        const char *e = getenv("SHARP_JPEG_SERIAL");
+        return e && *e == '1';
+    }();
     return v;
 }
 
 /* SHARP_JPEG_CHAINS=1..4: parse chains for the rows above the crop (default 3, the fastest on Zen 5) */
 static int jpeg_chains()
 {
-    static const int v = [] { const char *e = getenv("SHARP_JPEG_CHAINS"); const int n = e ? atoi(e) : 3; return n < 1 ? 1 : (n > 4 ? 4 : n); }();
+    static const int v = [] {
+        const char *e = getenv("SHARP_JPEG_CHAINS");
+        const int n = e ? atoi(e) : 3;
+        return n < 1 ? 1 : (n > 4 ? 4 : n);
+    }();
     return v;
 }
 
@@ -700,7 +796,10 @@ int jpeg_luma_size(const uint8_t *j, size_t size, int *W, int *H)
     while (i + 4 <= size) {
         if (j[i] != 0xFF) return -1;
         const int m = j[i + 1];
-        if (m == 0xFF) { i++; continue; }
+        if (m == 0xFF) {
+            i++;
+            continue;
+        }
         const size_t L = be16(j + i + 2);
         if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
             if (i + 9 > size) return -1;
@@ -718,20 +817,28 @@ int jpeg_luma_size(const uint8_t *j, size_t size, int *W, int *H)
 int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1, float *out)
 {
     if (size < 4 || j[0] != 0xFF || j[1] != 0xD8) return -1;
-    struct State { Huff dc[4], ac[4]; Clean cl; };
+    struct State {
+        Huff dc[4], ac[4];
+        Clean cl;
+    };
     static thread_local State st;
     Huff *hdc = st.dc, *hac = st.ac;
     for (int t = 0; t < 4; t++) hdc[t].present = hac[t].present = false;
     int32_t q[4][64];
     bool qok[4] = {false, false, false, false};
     int W = 0, H = 0, nc = 0, restart = 0;
-    struct Comp { int id, h, v, tq, td, ta; } comp[4];
+    struct Comp {
+        int id, h, v, tq, td, ta;
+    } comp[4];
     bool sof = false, adobe_rgb = false;
     size_t i = 2;
     for (;;) {
         if (i + 4 > size || j[i] != 0xFF) return -2;
         const int m = j[i + 1];
-        if (m == 0xFF) { i++; continue; }
+        if (m == 0xFF) {
+            i++;
+            continue;
+        }
         const size_t L = be16(j + i + 2);
         const uint8_t *s = j + i + 4;
         if (L < 2 || i + 2 + L > size) return -2;
@@ -759,7 +866,9 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
             }
         } else if (m == 0xC0 || m == 0xC1) {         /* SOF0 / SOF1 */
             if (L < 8 || s[0] != 8) return -4;
-            H = be16(s + 1); W = be16(s + 3); nc = s[5];
+            H = be16(s + 1);
+            W = be16(s + 3);
+            nc = s[5];
             if ((nc != 1 && nc != 3) || L < 8 + 3 * (size_t)nc) return -4;
             for (int c = 0; c < nc; c++) {
                 comp[c].id = s[6 + 3 * c];
@@ -797,8 +906,14 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
     if (adobe_rgb && nc == 3) return -4;
     if (x0 < 0 || y0 < 0 || x1 > W || y1 > H || x1 <= x0 || y1 <= y0) return -6;
     int hmax = 1, vmax = 1;
-    for (int c = 0; c < nc; c++) { hmax = std::max(hmax, comp[c].h); vmax = std::max(vmax, comp[c].v); }
-    if (nc == 1) { comp[0].h = comp[0].v = 1; hmax = vmax = 1; }
+    for (int c = 0; c < nc; c++) {
+        hmax = std::max(hmax, comp[c].h);
+        vmax = std::max(vmax, comp[c].v);
+    }
+    if (nc == 1) {
+        comp[0].h = comp[0].v = 1;
+        hmax = vmax = 1;
+    }
     if (comp[0].h != hmax || comp[0].v != vmax || !qok[comp[0].tq]) return -4;
     const int mcuw = 8 * hmax, mcuh = 8 * vmax;
     const int mx_n = (W + mcuw - 1) / mcuw;
@@ -823,7 +938,11 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
         for (int c = 0; c < nc; c++) {
             int pi = 0;
             while (pi < np && !(pd[pi] == &hdc[comp[c].td] && pa[pi] == &hac[comp[c].ta] && (pi > 0) == (c > 0))) pi++;
-            if (pi == np) { pd[np] = &hdc[comp[c].td]; pa[np] = &hac[comp[c].ta]; np++; }
+            if (pi == np) {
+                pd[np] = &hdc[comp[c].td];
+                pa[np] = &hac[comp[c].ta];
+                np++;
+            }
             cpair[c] = pi;
         }
         for (int c = 0; c < nc; c++)
@@ -858,7 +977,8 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
                 if (todo == 0) {
                     /* the next interval starts at the next recorded RST position */
                     if (rst_i < cl.rst.size()) r.p = cl.buf.data() + cl.rst[rst_i++];
-                    r.buf = 0; r.n = 0;
+                    r.buf = 0;
+                    r.n = 0;
                     pred0 = 0;
                     todo = restart;
                 }
@@ -877,14 +997,13 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
                         const int last = decode_ac(r, ya, qz, blk);
                         const int xa = std::max(x0 - px, 0), xb = std::min(x1 - px, 8);
                         const int ya_ = std::max(y0 - py, 0), yb = std::min(y1 - py, 8);
-                        idct_put(blk, last, xa, xb, ya_, yb, out + (ptrdiff_t)(py + ya_ - y0) * ow + (px + xa - x0), ow);
+                        idct_put(blk, last, xa, xb, ya_, yb, out + (ptrdiff_t)(py + ya_ - y0) * ow + (px + xa - x0),
+                                 ow);
                     }
                 }
             for (int c = 1; c < nc; c++) {
                 const Huff &hd = hdc[comp[c].td], &ha = hac[comp[c].ta];
-                for (int k = comp[c].h * comp[c].v; k > 0; k--) {
-                    skip_block(r, hd, ha);
-                }
+                for (int k = comp[c].h * comp[c].v; k > 0; k--) { skip_block(r, hd, ha); }
             }
         }
     }

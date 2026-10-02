@@ -23,6 +23,7 @@ Measure a rung crop with sharplib.measure_jpeg(open(jpg,'rb').read(), box, iso_e
 use measure_u8; both see exactly the library's region (box + 32 px margin) inside the crop.
 Use --no-jpeg to write lossless PNGs instead of the re-encode (for checking the effect of JPEG).
 """
+
 import argparse, io, os, sys
 import numpy as np
 import pandas as pd
@@ -46,11 +47,13 @@ def load_model(path):
     for i, iso in enumerate(isos):
         s = z['sigma'][i].copy()
         ok = np.isfinite(s)
-        s = np.interp(centers, centers[ok], s[ok])          # fill empty bins with the nearest values
+        s = np.interp(centers, centers[ok], s[ok])  # fill empty bins with the nearest values
         sig[int(iso)] = s
         p = z['nps'][i].copy()
         # the centre (DC and the first ring) holds residual scene gradient, not noise: flatten it
-        f = np.fft.fftshift(np.fft.fftfreq(S)); fx, fy = np.meshgrid(f, f); r = np.hypot(fx, fy)
+        f = np.fft.fftshift(np.fft.fftfreq(S))
+        fx, fy = np.meshgrid(f, f)
+        r = np.hypot(fx, fy)
         ring = (r >= 0.047) & (r < 0.08)
         p[r < 0.047] = p[ring].mean()
         nps[int(iso)] = p / p.mean()
@@ -65,9 +68,10 @@ def kernel_from_nps(p, size=33):
     amp = np.sqrt(np.maximum(np.fft.ifftshift(p), 0))
     k = np.real(np.fft.ifft2(amp))
     k = np.fft.fftshift(k)
-    c = S // 2; h = size // 2
-    k = k[c - h:c + h + 1, c - h:c + h + 1]
-    return k / np.sqrt((k ** 2).sum())
+    c = S // 2
+    h = size // 2
+    k = k[c - h : c + h + 1, c - h : c + h + 1]
+    return k / np.sqrt((k**2).sum())
 
 
 def conv_fft(x, k):
@@ -76,11 +80,14 @@ def conv_fft(x, k):
     sh, sw = H + kh - 1, W + kw - 1
     F = np.fft.rfft2(x, (sh, sw)) * np.fft.rfft2(k, (sh, sw))
     y = np.fft.irfft2(F, (sh, sw))
-    return y[kh // 2:kh // 2 + H, kw // 2:kw // 2 + W]
+    return y[kh // 2 : kh // 2 + H, kw // 2 : kw // 2 + W]
 
 
 def gblur(x, s):
-    r = int(np.ceil(3 * s)); t = np.arange(-r, r + 1); g = np.exp(-0.5 * (t / s) ** 2); g /= g.sum()
+    r = int(np.ceil(3 * s))
+    t = np.arange(-r, r + 1)
+    g = np.exp(-0.5 * (t / s) ** 2)
+    g /= g.sum()
     p = np.pad(x, r, mode='edge')
     return conv_fft(p, np.outer(g, g))[r:-r, r:-r]
 
@@ -102,7 +109,13 @@ def decode(b):
 def flat_stats(y):
     """sigma and radial-free NPS of 64 px patches of a flat synthetic field (plane removed)"""
     H, W = y.shape
-    P = y[:H // S * S, :W // S * S].astype(np.float64).reshape(H // S, S, W // S, S).transpose(0, 2, 1, 3).reshape(-1, S * S)
+    P = (
+        y[: H // S * S, : W // S * S]
+        .astype(np.float64)
+        .reshape(H // S, S, W // S, S)
+        .transpose(0, 2, 1, 3)
+        .reshape(-1, S * S)
+    )
     yy, xx = np.mgrid[0:S, 0:S]
     A = np.stack([np.ones(S * S), xx.ravel(), yy.ravel()], 1)
     R = (P - (P @ np.linalg.pinv(A).T) @ A.T).reshape(-1, S, S)
@@ -127,12 +140,14 @@ def calibrate(nps, sig, centers, qt, rng, jpeg):
                 n = conv_fft(rng.standard_normal((512, 512)), k) * s_t * gain
                 y = np.clip(np.round(level + n), 0, 255).astype(np.uint8)
                 s, p = flat_stats(decode(encode(y, qt, jpeg)))
-                got_s.append(s / s_t); got_p.append(p)
+                got_s.append(s / s_t)
+                got_p.append(p)
             ratio_s = float(np.mean(got_s))
             p_got = np.mean(got_p, 0)
             if it == 0:
                 corr = np.clip(target / np.maximum(p_got, 1e-6), 0.25, 4.0)
-                pin = pin * corr; pin /= pin.mean()
+                pin = pin * corr
+                pin /= pin.mean()
                 gain = gain / ratio_s
         out[iso] = (pin, gain, ratio_s)
         print(f'calibration {iso}: sigma out/target after compensation {ratio_s:.3f}, gain {gain:.3f}', flush=True)
@@ -155,8 +170,10 @@ def luma_crop(path, R):
 def capped_box(box, W, H):
     x0, y0, x1, y1 = box
     cx, cy = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
-    x0 = max(x0, cx - MAX_BOX / 2); x1 = min(x1, cx + MAX_BOX / 2)
-    y0 = max(y0, cy - MAX_BOX / 2); y1 = min(y1, cy + MAX_BOX / 2)
+    x0 = max(x0, cx - MAX_BOX / 2)
+    x1 = min(x1, cx + MAX_BOX / 2)
+    y0 = max(y0, cy - MAX_BOX / 2)
+    y1 = min(y1, cy + MAX_BOX / 2)
     return [int(round(v)) for v in (x0, y0, x1, y1)]
 
 
@@ -184,7 +201,12 @@ def main():
         box = [int(float(v)) for v in str(getattr(r, a.box_col.replace('-', '_'))).replace(',', ' ').split()]
         W, H = int(r.img_w), int(r.img_h)
         b = capped_box(box, W, H)
-        R = [max(0, b[0] - MARGIN) // 16 * 16, max(0, b[1] - MARGIN) // 16 * 16, min(W, b[2] + MARGIN), min(H, b[3] + MARGIN)]
+        R = [
+            max(0, b[0] - MARGIN) // 16 * 16,
+            max(0, b[1] - MARGIN) // 16 * 16,
+            min(W, b[2] + MARGIN),
+            min(H, b[3] + MARGIN),
+        ]
         y = luma_crop(r.path, R).astype(np.float64)
         lum = gblur(y, 2.0)
         iso_src = int(r.iso)
@@ -198,7 +220,7 @@ def main():
             else:
                 k, gain = kern[iso]
                 s_t = np.interp(lum, centers, sig[iso])
-                s_add = np.sqrt(np.maximum(s_t ** 2 - s_clean ** 2, 0.0)) * gain
+                s_add = np.sqrt(np.maximum(s_t**2 - s_clean**2, 0.0)) * gain
                 n = conv_fft(fr.standard_normal(y.shape), k)
                 out = np.clip(np.round(y + n * s_add), 0, 255).astype(np.uint8)
                 iso_eq = iso
@@ -207,8 +229,22 @@ def main():
             fn = os.path.join(dd, f'{idx:03d}_{os.path.splitext(r.file)[0]}.{ext}')
             with open(fn, 'wb') as fh:
                 fh.write(encode(out, qt, not a.no_jpeg))
-            rows.append(dict(idx=idx, rung=name, iso_equiv=iso_eq, jpg=fn, src_path=r.path, burst=r.burst, rating=r.rating,
-                             iso_src=iso_src, crop_x0=R[0], crop_y0=R[1], box=','.join(map(str, bc)), box_full=','.join(map(str, b))))
+            rows.append(
+                dict(
+                    idx=idx,
+                    rung=name,
+                    iso_equiv=iso_eq,
+                    jpg=fn,
+                    src_path=r.path,
+                    burst=r.burst,
+                    rating=r.rating,
+                    iso_src=iso_src,
+                    crop_x0=R[0],
+                    crop_y0=R[1],
+                    box=','.join(map(str, bc)),
+                    box_full=','.join(map(str, b)),
+                )
+            )
         if idx % 20 == 0:
             print(f'{idx}/{len(d)}', flush=True)
     pd.DataFrame(rows).to_csv(os.path.join(a.out, 'ladder.csv'), index=False)

@@ -15,6 +15,7 @@ other NaN feature are counted as fail.
         --spec 'name:es_c50,hf_n,ob_q25' [--spec ...] [--iso-col iso_l2]
 A column iso_l2 = log2(iso / 1600) is available (manifest ISO, the ladder rung's equivalent ISO).
 """
+
 import argparse, os, sys
 import numpy as np
 import pandas as pd
@@ -66,7 +67,9 @@ def main():
     L['iso_l2'] = np.log2(L.iso_equiv / 1600.0)
     clean = L[L.rung == 'clean'].set_index('idx')
     rungs = [g for g in L.rung.unique() if g != 'clean']
-    print(f'{"model":>28} {"rung":>6} {"pass agree":>10} {"P->F":>5} {"F->P":>5} {"pass rate":>9} {"dlogit med/hIQR":>16}')
+    print(
+        f'{"model":>28} {"rung":>6} {"pass agree":>10} {"P->F":>5} {"F->P":>5} {"pass rate":>9} {"dlogit med/hIQR":>16}'
+    )
     for s in a.spec:
         name, cols = s.split(':')[0], s.split(':')[1].split(',')
         mod = fit(r, cols)
@@ -79,8 +82,10 @@ def main():
             p = z >= 0
             dz = (z - zc).dropna()
             q1, q3 = np.quantile(dz, [0.25, 0.75])
-            print(f'{name:>28} {g:>6} {(p == pc).mean():10.3f} {int((pc & ~p).sum()):5d} {int((~pc & p).sum()):5d} '
-                  f'{p.mean():9.3f} {np.median(dz):+8.3f}/{(q3 - q1) / 2:.3f}')
+            print(
+                f'{name:>28} {g:>6} {(p == pc).mean():10.3f} {int((pc & ~p).sum()):5d} {int((~pc & p).sum()):5d} '
+                f'{p.mean():9.3f} {np.median(dz):+8.3f}/{(q3 - q1) / 2:.3f}'
+            )
 
 
 if __name__ == '__main__':

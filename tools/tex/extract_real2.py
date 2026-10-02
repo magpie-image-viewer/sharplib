@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Decode the embedded JPEG luma of the real2 ISO-ladder frames (read-only on the CR3s) and write
-  OUT/crops/<file>.png   the box384 crop plus a 128 px margin (grey uint8), and OUT/crops/index.csv
-  OUT/blocks/<file>.npz  per 16 px block of the whole frame: mean grey and the energy of a set of
-                         octave band-passes (for a label-free per-ISO grain reference)
+OUT/crops/<file>.png   the box384 crop plus a 128 px margin (grey uint8), and OUT/crops/index.csv
+OUT/blocks/<file>.npz  per 16 px block of the whole frame: mean grey and the energy of a set of
+                       octave band-passes (for a label-free per-ISO grain reference)
 
-    extract_real2.py MANIFEST.csv OUT [--jobs 6]
+  extract_real2.py MANIFEST.csv OUT [--jobs 6]
 """
+
 import argparse, os, sys
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, pandas as pd, cv2
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'python'))
 import sharplib
 
@@ -39,10 +41,12 @@ def work(args):
     y = img.astype(np.float32)
     g = [y] + [blur(y, s) for s in SIG]
     H16, W16 = H // 16, W // 16
+
     def blk(a):
-        return a[:H16 * 16, :W16 * 16].reshape(H16, 16, W16, 16).mean(axis=(1, 3)).astype(np.float32)
+        return a[: H16 * 16, : W16 * 16].reshape(H16, 16, W16, 16).mean(axis=(1, 3)).astype(np.float32)
+
     res = dict(grey=blk(y))
-    names = ['b0', 'b1', 'b2', 'b3']   # Y-G0.5, G0.5-G1, G1-G2, G2-G4
+    names = ['b0', 'b1', 'b2', 'b3']  # Y-G0.5, G0.5-G1, G1-G2, G2-G4
     for i, n in enumerate(names):
         d = g[i] - g[i + 1]
         res[n] = blk(d * d)
@@ -50,14 +54,24 @@ def work(args):
     res['hp'] = blk(hp * hp)
     np.savez_compressed(os.path.join(out, 'blocks', stem + '.npz'), **res)
     bb = box(r['af_box'])
-    return dict(file=r['file'], iso=r['iso'], scene=r['scene'], focus=r['focus'], exclude=r['exclude'],
-                cx0=cx0, cy0=cy0, b384=f'{b[0]-cx0},{b[1]-cy0},{b[2]-cx0},{b[3]-cy0}',
-                b192=f'{bb[0]-cx0},{bb[1]-cy0},{bb[2]-cx0},{bb[3]-cy0}')
+    return dict(
+        file=r['file'],
+        iso=r['iso'],
+        scene=r['scene'],
+        focus=r['focus'],
+        exclude=r['exclude'],
+        cx0=cx0,
+        cy0=cy0,
+        b384=f'{b[0] - cx0},{b[1] - cy0},{b[2] - cx0},{b[3] - cy0}',
+        b192=f'{bb[0] - cx0},{bb[1] - cy0},{bb[2] - cx0},{bb[3] - cy0}',
+    )
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('manifest'); ap.add_argument('out'); ap.add_argument('--jobs', type=int, default=6)
+    ap.add_argument('manifest')
+    ap.add_argument('out')
+    ap.add_argument('--jobs', type=int, default=6)
     a = ap.parse_args()
     os.makedirs(os.path.join(a.out, 'crops'), exist_ok=True)
     os.makedirs(os.path.join(a.out, 'blocks'), exist_ok=True)

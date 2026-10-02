@@ -29,10 +29,16 @@ struct DnResult {
 
 typedef void (*dn_fn)(const DnJob &job, DnResult &res);
 
-namespace isa_scalar { void raw_denoise(const DnJob &job, DnResult &res); }
+namespace isa_scalar {
+void raw_denoise(const DnJob &job, DnResult &res);
+}
 #if defined(SHARP_HAVE_X86)
-namespace isa_avx2 { void raw_denoise(const DnJob &job, DnResult &res); }
-namespace isa_avx512 { void raw_denoise(const DnJob &job, DnResult &res); }
+namespace isa_avx2 {
+void raw_denoise(const DnJob &job, DnResult &res);
+}
+namespace isa_avx512 {
+void raw_denoise(const DnJob &job, DnResult &res);
+}
 #endif
 
 } // namespace sharp

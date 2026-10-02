@@ -8,6 +8,7 @@ frame of the subject test set, against a reference build of the library (the bui
 Compares the result struct (box, conf, area) and the mask of: the reference sharp_subject_rgb, the new
 sharp_subject_rgb and the new sharp_subject_rgb_seeded(seed = NULL). Exit status 1 on any difference.
 """
+
 import argparse, ctypes, json, os, sys
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
@@ -15,6 +16,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
+
 SSD = _paths.data()
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -27,12 +29,27 @@ def bind(path, seeded):
     lib = ctypes.CDLL(os.path.abspath(path))
     if seeded:
         f = lib.sharp_subject_rgb_seeded
-        f.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.POINTER(ctypes.c_int),
-                      ctypes.c_void_p, ctypes.POINTER(Subject), ctypes.c_void_p]
+        f.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.c_void_p,
+            ctypes.POINTER(Subject),
+            ctypes.c_void_p,
+        ]
     else:
         f = lib.sharp_subject_rgb
-        f.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, ctypes.POINTER(ctypes.c_int),
-                      ctypes.POINTER(Subject), ctypes.c_void_p]
+        f.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(Subject),
+            ctypes.c_void_p,
+        ]
     f.restype = ctypes.c_int
     return f
 
@@ -70,8 +87,10 @@ def main():
     bad_new = [i for i, x, _, _ in r if not x]
     bad_sd = [i for i, _, x, _ in r if not x]
     nsub = sum(s for *_, s in r)
-    print(f'{len(r)} frames ({nsub} with a subject): sharp_subject_rgb differs on {len(bad_new)}, '
-          f'seeded(NULL) differs on {len(bad_sd)}')
+    print(
+        f'{len(r)} frames ({nsub} with a subject): sharp_subject_rgb differs on {len(bad_new)}, '
+        f'seeded(NULL) differs on {len(bad_sd)}'
+    )
     for i in (bad_new + bad_sd)[:20]:
         print('  differs:', i)
     sys.exit(1 if bad_new or bad_sd else 0)

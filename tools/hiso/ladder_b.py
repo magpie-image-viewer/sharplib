@@ -6,10 +6,13 @@ feature columns (tools/ladder/ladder_eval.py is the main ladder report).
 
     SHARP_LIB=build/libsharp.so ladder_b.py --ladder $MAGPIE_DATA/sharplib_work/hiso/A/ladder/ladder.csv --out feats.csv [--feats a,b,...]
 """
+
 import argparse, os, sys
 import numpy as np, pandas as pd
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'python'))
 import sharplib
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
 
@@ -28,7 +31,8 @@ def measure(lad, iso_mode):
             f = sharplib.measure_jpeg(b, box, iso)
         except sharplib.SharpError:
             continue
-        d = f.as_dict(); d.pop('box', None)
+        d = f.as_dict()
+        d.pop('box', None)
         d.update(idx=r.idx, rung=r.rung, iso_equiv=r.iso_equiv, src_path=r.src_path, burst=r.burst, rating=r.rating)
         rows.append(d)
     return pd.DataFrame(rows)
@@ -61,8 +65,10 @@ def report(m, feats, pcol='p_sharp', bcol='band_name'):
         for rg in rungs:
             x = m[m.rung.astype(str) == rg].set_index('idx').reindex(clean.index)
             xp = x[bcol].isin(PASS)
-            print(f'  {rg:>6}: band agree {(x[bcol] == clean[bcol]).mean():.3f}  pass agree {(xp == cp).mean():.3f}  '
-                  f'P->F {int((cp & ~xp).sum())}  F->P {int((~cp & xp).sum())}  |dp| med {np.nanmedian(np.abs(x[pcol] - clean[pcol])):.3f}')
+            print(
+                f'  {rg:>6}: band agree {(x[bcol] == clean[bcol]).mean():.3f}  pass agree {(xp == cp).mean():.3f}  '
+                f'P->F {int((cp & ~xp).sum())}  F->P {int((~cp & xp).sum())}  |dp| med {np.nanmedian(np.abs(x[pcol] - clean[pcol])):.3f}'
+            )
     return t
 
 

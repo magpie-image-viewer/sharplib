@@ -14,6 +14,7 @@ Models are ridge logistic regressions (Newton steps, numpy only) on the library'
 accuracy is out of fold: leave-one-burst-out (LOBO) and 10-fold x 20 repeats grouped by burst.
 Confidence intervals: cluster bootstrap over bursts (2000 draws), 95 %.
 """
+
 import argparse, math, os, sys
 import numpy as np
 import pandas as pd
@@ -49,7 +50,8 @@ def predict(w, X):
 
 def auc(p, y):
     o = np.argsort(p)
-    r = np.empty(len(p)); r[o] = np.arange(1, len(p) + 1)
+    r = np.empty(len(p))
+    r[o] = np.arange(1, len(p) + 1)
     # average ranks for ties
     ps = p[o]
     i = 0
@@ -58,7 +60,7 @@ def auc(p, y):
         while j + 1 < len(ps) and ps[j + 1] == ps[i]:
             j += 1
         if j > i:
-            r[o[i:j + 1]] = (i + j + 2) / 2
+            r[o[i : j + 1]] = (i + j + 2) / 2
         i = j + 1
     n1, n0 = y.sum(), (1 - y).sum()
     if n1 == 0 or n0 == 0:
@@ -74,6 +76,7 @@ def standardise_fit(X):
 
 class Spec:
     """a model: named feature columns, missing values handled by a submodel without them"""
+
     def __init__(self, name, cols):
         self.name, self.cols = name, cols
 
@@ -91,7 +94,8 @@ def oof_predict(spec, d, y, groups, folds=None, lam=1e-2):
     if folds is None:
         folds = [np.nonzero(groups == g)[0] for g in np.unique(groups)]
     for te in folds:
-        tr = np.ones(n, bool); tr[te] = False
+        tr = np.ones(n, bool)
+        tr[te] = False
         # submodels by NaN pattern of the test rows
         pats = {}
         for i in te:
@@ -168,8 +172,10 @@ def main():
     r = d[d.rating.notna() & (d.rc == 0)].reset_index(drop=True)
     y = (r.rating == 'sharp').to_numpy(int)
     groups = r.grp.to_numpy()
-    print(f'{len(d)} single-box frames, {len(r)} rated ({y.sum()} sharp, {len(np.unique(groups))} bursts); '
-          f'library ISA run: {os.path.basename(a.box)}')
+    print(
+        f'{len(d)} single-box frames, {len(r)} rated ({y.sum()} sharp, {len(np.unique(groups))} bursts); '
+        f'library ISA run: {os.path.basename(a.box)}'
+    )
     print('ratings:', r.rating.value_counts().to_dict())
     hi = (r.iso >= 6400).to_numpy()
     print(f'ISO >= 6400: {hi.sum()} rated frames ({y[hi].sum()} sharp); ISO 12800: {(r.iso == 12800).sum()}')
@@ -179,17 +185,27 @@ def main():
     fa2_pass = r.fa_band_box.isin(PASS).to_numpy().astype(int)
     print('\n== baselines (bands as stored / rescored with the current focus_abs.classify)')
     for name, pred in (('fa4 (box + detector, fa4b)', fa4_pass), ('fa2 box-only band', fa2_pass)):
-        print(f'  {name:32s} acc {fmt_ci((pred == y).mean(), boot_ci(acc_of(pred, y), groups))}'
-              f'   ISO>=6400 acc {fmt_ci((pred[hi] == y[hi]).mean(), boot_ci(acc_of(pred[hi], y[hi]), groups[hi]))}')
+        print(
+            f'  {name:32s} acc {fmt_ci((pred == y).mean(), boot_ci(acc_of(pred, y), groups))}'
+            f'   ISO>=6400 acc {fmt_ci((pred[hi] == y[hi]).mean(), boot_ci(acc_of(pred[hi], y[hi]), groups[hi]))}'
+        )
     fa4_p = r.fa4_p.to_numpy(float)
     ok = np.isfinite(fa4_p)
     print(f'  fa4 p AUC (rows with p): {auc(fa4_p[ok], y[ok]):.3f} (n={ok.sum()})')
 
     # ---------------------------------------------------------------- correlation with fa4 features
     print('\n== library features vs the fa4 box features (all frames)')
-    for fa, lib in (('fa_tile75', 'es_q75'), ('fa_hf', 'hf_snr'), ('fa_hf', 'hp_snr'), ('fa_sn', 'noise_sigma'), ('fa_ob', 'ob_med')):
+    for fa, lib in (
+        ('fa_tile75', 'es_q75'),
+        ('fa_hf', 'hf_snr'),
+        ('fa_hf', 'hp_snr'),
+        ('fa_sn', 'noise_sigma'),
+        ('fa_ob', 'ob_med'),
+    ):
         k = d[[fa, lib]].dropna()
-        print(f'  {fa:10s} ~ {lib:12s} n={len(k):4d}  pearson {np.corrcoef(k[fa], k[lib])[0, 1]:.3f}  spearman {k[fa].rank().corr(k[lib].rank()):.3f}')
+        print(
+            f'  {fa:10s} ~ {lib:12s} n={len(k):4d}  pearson {np.corrcoef(k[fa], k[lib])[0, 1]:.3f}  spearman {k[fa].rank().corr(k[lib].rank()):.3f}'
+        )
 
     # ---------------------------------------------------------------- library models
     specs = [
@@ -207,12 +223,23 @@ def main():
         specs += [
             Spec('subj: es75 + hf + iso', ['s_es_q75', 's_hf_snr', 'iso_l2']),
             Spec('subj: es75 + hf + hp + ob25 + iso', ['s_es_q75', 's_hf_snr', 's_hp_snr', 's_ob_q25', 'iso_l2']),
-            Spec('subj+box: s_es75 + s_ob25 + b_es75 + b_ob25 + iso', ['s_es_q75', 's_ob_q25', 'es_q75', 'ob_q25', 'iso_l2']),
-            Spec('subj+box: s_es75 + s_hf + s_ob25 + b_es75 + b_hf + b_ob25 + iso', ['s_es_q75', 's_hf_snr', 's_ob_q25', 'es_q75', 'hf_snr', 'ob_q25', 'iso_l2']),
-            Spec('fallback: subj else box (es75 + hf + hp + ob25 + iso)', ['c_es_q75', 'c_hf_snr', 'c_hp_snr', 'c_ob_q25', 'iso_l2']),
+            Spec(
+                'subj+box: s_es75 + s_ob25 + b_es75 + b_ob25 + iso',
+                ['s_es_q75', 's_ob_q25', 'es_q75', 'ob_q25', 'iso_l2'],
+            ),
+            Spec(
+                'subj+box: s_es75 + s_hf + s_ob25 + b_es75 + b_hf + b_ob25 + iso',
+                ['s_es_q75', 's_hf_snr', 's_ob_q25', 'es_q75', 'hf_snr', 'ob_q25', 'iso_l2'],
+            ),
+            Spec(
+                'fallback: subj else box (es75 + hf + hp + ob25 + iso)',
+                ['c_es_q75', 'c_hf_snr', 'c_hp_snr', 'c_ob_q25', 'iso_l2'],
+            ),
         ]
     print('\n== library models, out of fold (LOBO = leave one burst out; 10-fold x %d grouped by burst)' % a.repeats)
-    print(f'  {"model":64s} {"LOBO acc [95% CI]":24s} {"kfold acc":10s} {"AUC":6s} {"ISO>=6400 acc [CI]":24s} {"d vs fa4 [CI]":24s}')
+    print(
+        f'  {"model":64s} {"LOBO acc [95% CI]":24s} {"kfold acc":10s} {"AUC":6s} {"ISO>=6400 acc [CI]":24s} {"d vs fa4 [CI]":24s}'
+    )
     best = None
     results = {}
     for sp in specs:
@@ -229,8 +256,10 @@ def main():
         cih = boot_ci(acc_of(pred[hi], y[hi]), groups[hi])
         dci = boot_ci(diff_of(pred, fa4_pass, y), groups)
         fin = np.isfinite(p)
-        print(f'  {sp.name:64s} {fmt_ci(acc, ci):24s} {np.mean(accs):.3f}      {auc(p[fin], y[fin]):.3f}  '
-              f'{fmt_ci((pred[hi] == y[hi]).mean(), cih):24s} {fmt_ci(acc - (fa4_pass == y).mean(), dci):24s}')
+        print(
+            f'  {sp.name:64s} {fmt_ci(acc, ci):24s} {np.mean(accs):.3f}      {auc(p[fin], y[fin]):.3f}  '
+            f'{fmt_ci((pred[hi] == y[hi]).mean(), cih):24s} {fmt_ci(acc - (fa4_pass == y).mean(), dci):24s}'
+        )
         results[sp.name] = (p, pred, acc)
         if best is None or acc > best[1]:
             best = (sp, acc, p)
@@ -246,9 +275,12 @@ def main():
     print('  b0 = %.4f, ' % b0 + ', '.join(f'{c} = {v:.4f}' for c, v in zip(sp.cols, raw)))
     # without ob (rows where ob is NaN)
     sp2 = Spec('no-ob', [c for c in sp.cols if c != 'ob_q25'])
-    X2 = sp2.matrix(r); ok2 = np.isfinite(X2).all(1)
-    mu2, sd2 = standardise_fit(X2[ok2]); w2 = fit_logistic((X2[ok2] - mu2) / sd2, y[ok2], a.lam)
-    raw2 = w2[1:] / sd2; b02 = w2[0] - (raw2 * mu2).sum()
+    X2 = sp2.matrix(r)
+    ok2 = np.isfinite(X2).all(1)
+    mu2, sd2 = standardise_fit(X2[ok2])
+    w2 = fit_logistic((X2[ok2] - mu2) / sd2, y[ok2], a.lam)
+    raw2 = w2[1:] / sd2
+    b02 = w2[0] - (raw2 * mu2).sum()
     print('  submodel without ob_q25: b0 = %.4f, ' % b02 + ', '.join(f'{c} = {v:.4f}' for c, v in zip(sp2.cols, raw2)))
     p_full = predict(w, (X[ok] - mu) / sd)
     print('  in-sample acc %.3f (optimistic; use the LOBO figures above)' % ((p_full >= 0.5) == y[ok]).mean())
@@ -265,7 +297,9 @@ def main():
     for lo, hi_ in ((0, 1600), (1600, 6400), (6400, 12800), (12800, 1e9)):
         k = ((r.iso >= lo) & (r.iso < hi_)).to_numpy()
         if k.sum():
-            print(f'    ISO [{lo}, {hi_}): n={k.sum():3d}  library {(pred[k] == y[k]).mean():.3f}   fa4 {(fa4_pass[k] == y[k]).mean():.3f}   fa2 box {(fa2_pass[k] == y[k]).mean():.3f}')
+            print(
+                f'    ISO [{lo}, {hi_}): n={k.sum():3d}  library {(pred[k] == y[k]).mean():.3f}   fa4 {(fa4_pass[k] == y[k]).mean():.3f}   fa2 box {(fa2_pass[k] == y[k]).mean():.3f}'
+            )
     print('  LOBO confusion of the library box model by rating:')
     tab = pd.crosstab(r.rating, np.where(pred == 1, 'pass', 'fail'))
     print('   ' + tab.to_string().replace('\n', '\n   '))

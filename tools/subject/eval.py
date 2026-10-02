@@ -23,18 +23,21 @@ Reported:
 ratings touched), so it is the one to tune with.
 Outputs go to MASKDIR/eval/ (det.csv, oof.csv, cpp_model.txt, summary.json).
 """
+
 import argparse, json, os, subprocess, sys
 from concurrent.futures import ProcessPoolExecutor
+
 for _v in ('OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
     os.environ.setdefault(_v, '1')
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
+
 MAGPIE = _paths.repo()
 sys.path.insert(0, MAGPIE)
-import numpy as np                              # noqa: E402
-import pandas as pd                             # noqa: E402
-from PIL import Image                           # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from PIL import Image  # noqa: E402
 from field import cr3, focus_abs, frame, tjdec  # noqa: E402
 
 SSD = _paths.data()
@@ -82,12 +85,18 @@ def work(a):
             head, jpg = cr3.read_cr3(m['path'])
             W, H = m['W'], m['H']
             cx, cy = (fb[0] + fb[2]) / 2, (fb[1] + fb[3]) / 2
-            X0, X1 = max(fb[0] - frame.SUBJ_MARGIN, cx - frame.SUBJ_MAX / 2), min(fb[2] + frame.SUBJ_MARGIN, cx + frame.SUBJ_MAX / 2)
-            Y0, Y1 = max(fb[1] - frame.SUBJ_MARGIN, cy - frame.SUBJ_MAX / 2), min(fb[3] + frame.SUBJ_MARGIN, cy + frame.SUBJ_MAX / 2)
+            X0, X1 = (
+                max(fb[0] - frame.SUBJ_MARGIN, cx - frame.SUBJ_MAX / 2),
+                min(fb[2] + frame.SUBJ_MARGIN, cx + frame.SUBJ_MAX / 2),
+            )
+            Y0, Y1 = (
+                max(fb[1] - frame.SUBJ_MARGIN, cy - frame.SUBJ_MAX / 2),
+                min(fb[3] + frame.SUBJ_MARGIN, cy + frame.SUBJ_MAX / 2),
+            )
             Rr = (int(max(0, X0)), int(max(0, Y0)), int(min(W, np.ceil(X1))), int(min(H, np.ceil(Y1))))
             y = tjdec.decode_gray(jpg, Rr)
             row.update(focus_abs.measure_subject(y, (Rr[0], Rr[1]), sub, tuple(m['box'])))
-    except Exception as e:                      # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
         row['error'] = type(e).__name__
     return {k: row.get(k, '') for k in COLS}, ag
 
@@ -115,21 +124,47 @@ def main():
     if a.iou_only:
         summ = dict(name=name, unrated_frames=len(meta), yolo_frames=len(ag))
         if len(ag):
-            summ.update(iou_median=float(np.median(ag[:, 0])), iou_mean=float(ag[:, 0].mean()),
-                        precision=float(np.nanmean(ag[:, 1])), recall=float(ag[:, 2].mean()),
-                        missed=int((ag[:, 2] == 0).sum()))
+            summ.update(
+                iou_median=float(np.median(ag[:, 0])),
+                iou_mean=float(ag[:, 0].mean()),
+                precision=float(np.nanmean(ag[:, 1])),
+                recall=float(ag[:, 2].mean()),
+                missed=int((ag[:, 2] == 0).sum()),
+            )
         json.dump(summ, open(f'{out}/iou_unrated.json', 'w'), indent=1)
         print(json.dumps(summ))
         return
     pd.DataFrame([r for r, _ in res], columns=COLS).to_csv(f'{out}/det.csv', index=False)
-    summ = dict(name=name, frames=len(meta), found=int(sum(r['fa_s_conf'] not in ('', 0, 0.0) and float(r['fa_s_conf']) > 0 for r, _ in res)),
-                errors=int(sum(bool(r['error']) for r, _ in res)))
+    summ = dict(
+        name=name,
+        frames=len(meta),
+        found=int(sum(r['fa_s_conf'] not in ('', 0, 0.0) and float(r['fa_s_conf']) > 0 for r, _ in res)),
+        errors=int(sum(bool(r['error']) for r, _ in res)),
+    )
     if len(ag):
-        summ.update(yolo_frames=len(ag), iou_median=float(np.median(ag[:, 0])), iou_mean=float(ag[:, 0].mean()),
-                    precision=float(np.nanmean(ag[:, 1])), recall=float(ag[:, 2].mean()))
-    txt = subprocess.run([sys.executable, f'{MAGPIE}/analysis-scripts/focus_abs/cpp_model.py', '--box', BOX, '--det',
-                          f'{out}/det.csv', '--out', f'{out}/oof.csv', '--boot', str(a.boot)],
-                         capture_output=True, text=True)
+        summ.update(
+            yolo_frames=len(ag),
+            iou_median=float(np.median(ag[:, 0])),
+            iou_mean=float(ag[:, 0].mean()),
+            precision=float(np.nanmean(ag[:, 1])),
+            recall=float(ag[:, 2].mean()),
+        )
+    txt = subprocess.run(
+        [
+            sys.executable,
+            f'{MAGPIE}/analysis-scripts/focus_abs/cpp_model.py',
+            '--box',
+            BOX,
+            '--det',
+            f'{out}/det.csv',
+            '--out',
+            f'{out}/oof.csv',
+            '--boot',
+            str(a.boot),
+        ],
+        capture_output=True,
+        text=True,
+    )
     open(f'{out}/cpp_model.txt', 'w').write(txt.stdout + txt.stderr)
     for l in txt.stdout.splitlines():
         if l.startswith(ROW) or l.startswith('contrast  ') or l.startswith('cpp with detector'):
@@ -147,8 +182,12 @@ def main():
         gs = np.unique(g)
         idx = {k: np.nonzero(g == k)[0] for k in gs}
         rng = np.random.default_rng(1)
-        d = [(lambda i: (pred[i] == y[i]).mean() - (pr[i] == y[i]).mean())(np.concatenate([idx[k] for k in rng.choice(gs, len(gs))]))
-             for _ in range(a.boot)]
+        d = [
+            (lambda i: (pred[i] == y[i]).mean() - (pr[i] == y[i]).mean())(
+                np.concatenate([idx[k] for k in rng.choice(gs, len(gs))])
+            )
+            for _ in range(a.boot)
+        ]
         summ['vs_yolo'] = float((pred == y).mean() - (pr == y).mean())
         summ['vs_yolo_ci'] = [float(np.percentile(d, 2.5)), float(np.percentile(d, 97.5))]
     json.dump(summ, open(f'{out}/summary.json', 'w'), indent=1)

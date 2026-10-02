@@ -24,7 +24,8 @@
 #include <thread>
 #include <vector>
 
-namespace sharp { namespace SHARP_ISA_NS {
+namespace sharp {
+namespace SHARP_ISA_NS {
 
 namespace {
 
@@ -338,8 +339,7 @@ void raw_denoise(const DnJob &j, DnResult &res)
                 case SHARP_DN_EST_PSUB: s = P[b] - N; break;
                 default: s = C[b]; break;
                 }
-                if (par.k_sig != 0)
-                    s -= par.k_sig * N * std::sqrt(2.0 / std::max(g.cnt[(size_t)b] / 2.0, 1.0));
+                if (par.k_sig != 0) s -= par.k_sig * N * std::sqrt(2.0 / std::max(g.cnt[(size_t)b] / 2.0, 1.0));
                 S[(size_t)b] = std::max(s, 0.0);
             }
             if (par.mono)
@@ -389,8 +389,7 @@ void raw_denoise(const DnJob &j, DnResult &res)
                     const double *mc = r + 3 * nb + 1;
                     double m4[4];
                     load_tile(j, g, ty, tx, t.data(), m4);
-                    for (int q = 0; q < T * T; q++)
-                        d[(size_t)q] = (t[(size_t)q] - mc[g.plane[q]]) * g.win[q];
+                    for (int q = 0; q < T * T; q++) d[(size_t)q] = (t[(size_t)q] - mc[g.plane[q]]) * g.win[q];
                     fwd(d.data(), F.data());
                     const double *w = Wb.data() + i * (size_t)nb;
                     const cd f0 = F[0];
@@ -416,4 +415,5 @@ void raw_denoise(const DnJob &j, DnResult &res)
     res.filter_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
 }
 
-}} // namespace sharp::SHARP_ISA_NS
+} // namespace SHARP_ISA_NS
+} // namespace sharp

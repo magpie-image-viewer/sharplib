@@ -34,7 +34,8 @@
 #ifndef SHARP_ISA_NS
 #error "SHARP_ISA_NS must be defined before including simd.h"
 #endif
-namespace sharp { namespace SHARP_ISA_NS {
+namespace sharp {
+namespace SHARP_ISA_NS {
 
 /* index of the lowest set bit (x != 0) */
 static inline int ctz32(uint32_t x)
@@ -58,15 +59,13 @@ struct VF {
     static VF set1(float a) { return VF(_mm512_set1_ps(a)); }
     static VF zero() { return VF(_mm512_setzero_ps()); }
     static VF load(const float *p) { return VF(_mm512_loadu_ps(p)); }
-    static VF load_u8(const uint8_t *p) {
-        return VF(_mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i *)p))));
-    }
+    static VF load_u8(const uint8_t *p)
+    { return VF(_mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_loadu_si128((const __m128i *)p)))); }
     void store(float *p) const { _mm512_storeu_ps(p, v); }
     static VF loadn(const float *p, int n) { return VF(_mm512_maskz_loadu_ps((__mmask16)((1u << n) - 1u), p)); }
     void storen(float *p, int n) const { _mm512_mask_storeu_ps(p, (__mmask16)((1u << n) - 1u), v); }
-    static VF loadn_u8(const uint8_t *p, int n) {
-        return VF(_mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_maskz_loadu_epi8((__mmask16)((1u << n) - 1u), p))));
-    }
+    static VF loadn_u8(const uint8_t *p, int n)
+    { return VF(_mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_maskz_loadu_epi8((__mmask16)((1u << n) - 1u), p)))); }
 };
 typedef __mmask16 VM;
 static inline VF operator+(VF a, VF b) { return VF(_mm512_add_ps(a.v, b.v)); }
@@ -114,17 +113,18 @@ struct VF {
     static VF set1(float a) { return VF(_mm256_set1_ps(a)); }
     static VF zero() { return VF(_mm256_setzero_ps()); }
     static VF load(const float *p) { return VF(_mm256_loadu_ps(p)); }
-    static VF load_u8(const uint8_t *p) {
-        return VF(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)p))));
-    }
+    static VF load_u8(const uint8_t *p)
+    { return VF(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)p)))); }
     void store(float *p) const { _mm256_storeu_ps(p, v); }
-    static __m256i nmask(int n) {
+    static __m256i nmask(int n)
+    {
         static const int32_t t[16] = {-1, -1, -1, -1, -1, -1, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0};
         return _mm256_loadu_si256((const __m256i *)(t + 8 - n));
     }
     static VF loadn(const float *p, int n) { return VF(_mm256_maskload_ps(p, nmask(n))); }
     void storen(float *p, int n) const { _mm256_maskstore_ps(p, nmask(n), v); }
-    static VF loadn_u8(const uint8_t *p, int n) {
+    static VF loadn_u8(const uint8_t *p, int n)
+    {
         uint8_t t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
         memcpy(t, p, (size_t)n);
         return load_u8(t);
@@ -147,14 +147,16 @@ static inline VM mor(VM a, VM b) { return _mm256_or_ps(a, b); }
 static inline VM mandnot(VM a, VM b) { return _mm256_andnot_ps(b, a); }
 static inline uint32_t mbits(VM m) { return (uint32_t)_mm256_movemask_ps(m); }
 static inline VF blend(VM m, VF a, VF b) { return VF(_mm256_blendv_ps(a.v, b.v, m)); }
-static inline float hsum(VF a) {
+static inline float hsum(VF a)
+{
     __m128 lo = _mm256_castps256_ps128(a.v), hi = _mm256_extractf128_ps(a.v, 1);
     lo = _mm_add_ps(lo, hi);
     lo = _mm_add_ps(lo, _mm_movehl_ps(lo, lo));
     lo = _mm_add_ss(lo, _mm_shuffle_ps(lo, lo, 1));
     return _mm_cvtss_f32(lo);
 }
-static inline float hmax(VF a) {
+static inline float hmax(VF a)
+{
     __m128 lo = _mm256_castps256_ps128(a.v), hi = _mm256_extractf128_ps(a.v, 1);
     lo = _mm_max_ps(lo, hi);
     lo = _mm_max_ps(lo, _mm_movehl_ps(lo, lo));
@@ -166,7 +168,8 @@ static inline int popcnt32(uint32_t x) { return _mm_popcnt_u32(x); }
 /* lanes p[0], p[0], p[1], p[1], p[2], p[2], p[3], p[3] (reads 4 floats) */
 static inline VF dup_half(const float *p)
 {
-    return VF(_mm256_permutevar8x32_ps(_mm256_castps128_ps256(_mm_loadu_ps(p)), _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)));
+    return VF(
+        _mm256_permutevar8x32_ps(_mm256_castps128_ps256(_mm_loadu_ps(p)), _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)));
 }
 static inline VM lanes_lt(int m) { return _mm256_castsi256_ps(VF::nmask(m)); }
 static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
@@ -185,7 +188,9 @@ static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
     while (bits) {
         int b = ctz32(bits);
         bits &= bits - 1u;
-        dk[c] = tk[b]; dv[c] = tv[b]; c++;
+        dk[c] = tk[b];
+        dv[c] = tv[b];
+        c++;
     }
     return c;
 }
@@ -225,15 +230,28 @@ static inline uint32_t mbits(VM m) { return m ? 1u : 0u; }
 static inline VF blend(VM m, VF a, VF b) { return m ? b : a; }
 static inline float hsum(VF a) { return a.v; }
 static inline float hmax(VF a) { return a.v; }
-static inline void mask_store(float *p, VM m, VF a) { if (m) *p = a.v; }
-static inline int popcnt32(uint32_t x) { int c = 0; while (x) { c += (int)(x & 1u); x >>= 1; } return c; }
+static inline void mask_store(float *p, VM m, VF a)
+{
+    if (m) *p = a.v;
+}
+static inline int popcnt32(uint32_t x)
+{
+    int c = 0;
+    while (x) {
+        c += (int)(x & 1u);
+        x >>= 1;
+    }
+    return c;
+}
 static inline VF dup_half(const float *p) { return VF(*p); }   /* unused with N == 1 */
 static inline VM lanes_lt(int m) { return m > 0; }
 static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
 {
-    dk[0] = k.v; dv[0] = v.v;
+    dk[0] = k.v;
+    dv[0] = v.v;
     return m ? 1 : 0;
 }
 #endif
 
-}} // namespace sharp::SHARP_ISA_NS
+} // namespace SHARP_ISA_NS
+} // namespace sharp

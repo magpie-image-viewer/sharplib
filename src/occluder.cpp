@@ -54,8 +54,7 @@ void blur(const float *src, int w, int h, const GKernel &g, float *dst, std::vec
 }
 
 /* running max (or min) over a window of 2 r + 1 samples along a row of n values */
-template <bool MAX>
-void run_ext(const float *s, int n, int r, float *o)
+template <bool MAX> void run_ext(const float *s, int n, int r, float *o)
 {
     for (int i = 0; i < n; i++) {
         const int a = std::max(0, i - r), b = std::min(n - 1, i + r);
@@ -133,9 +132,13 @@ void dilate_map(const uint8_t *m, int w, int h, int r, uint8_t *out)
 void occluder_maps(const float *Y, int W, int H, const Params &P, OccMaps &m)
 {
     const int w = W / 2, h = H / 2;
-    m.w = w; m.h = h;
+    m.w = w;
+    m.h = h;
     const size_t n = (size_t)w * h;
-    m.S.assign(n, 0.0f); m.key.assign(n, 0.0f); m.gate.assign(n, 0); m.theta.assign(n, 0.0f);
+    m.S.assign(n, 0.0f);
+    m.key.assign(n, 0.0f);
+    m.gate.assign(n, 0);
+    m.theta.assign(n, 0.0f);
     if (w < 3 || h < 3) return;
     std::vector<float> yb(n), ys(n), rg(n), tmp, gx(n, 0.0f), gy(n, 0.0f);
     for (int y = 0; y < h; y++) {
@@ -154,7 +157,11 @@ void occluder_maps(const float *Y, int W, int H, const Params &P, OccMaps &m)
         }
     /* coherence of the structure tensor */
     std::vector<float> a(n), b(n), c(n), ta(n), tb(n), tc(n);
-    for (size_t i = 0; i < n; i++) { a[i] = gx[i] * gx[i]; b[i] = gy[i] * gy[i]; c[i] = gx[i] * gy[i]; }
+    for (size_t i = 0; i < n; i++) {
+        a[i] = gx[i] * gx[i];
+        b[i] = gy[i] * gy[i];
+        c[i] = gx[i] * gy[i];
+    }
     blur(a.data(), w, h, P.gct_half, ta.data(), tmp);
     blur(b.data(), w, h, P.gct_half, tb.data(), tmp);
     blur(c.data(), w, h, P.gct_half, tc.data(), tmp);
@@ -217,8 +224,7 @@ void occluder_flags(const OccMaps &m, const uint8_t *hm, const uint8_t *hx, cons
     for (size_t i = 0; i < n; i++)
         seed[i] = ((outer[i] && !cb[i]) || (P.occ_xseed && hx && hx[i])) && m.gate[i] && m.S[i] >= P.occ_seed;
     dilate_map(seed.data(), w, h, P.occ_rho / 2, near.data());
-    for (size_t i = 0; i < n; i++)
-        flag[i] = band[i] && near[i] && m.gate[i] && m.S[i] >= P.occ_low;
+    for (size_t i = 0; i < n; i++) flag[i] = band[i] && near[i] && m.gate[i] && m.S[i] >= P.occ_low;
     if (P.occ_flood <= 0) return;
     /* breadth-first growth, one ring of neighbours (Chebyshev radius g) per step; with occ_dang each flag
      * carries the orientation of the seed-side flag it grew from and grows only along its edge line, so the
@@ -243,7 +249,8 @@ void occluder_flags(const OccMaps &m, const uint8_t *hm, const uint8_t *hx, cons
                 const float ci = std::cos(ot[(size_t)i]), si = std::sin(ot[(size_t)i]);
                 for (int t = -g; t <= g; t++)
                     for (int o = -1; o <= 1; o++) {
-                        const int xx = x + (int)std::lround(-t * si + o * ci), yy = y + (int)std::lround(t * ci + o * si);
+                        const int xx = x + (int)std::lround(-t * si + o * ci),
+                                  yy = y + (int)std::lround(t * ci + o * si);
                         if (xx < 0 || xx >= w || yy < 0 || yy >= h) continue;
                         const size_t j = (size_t)yy * w + xx;
                         if (flag[j] || !band[j] || !m.gate[j] || m.S[j] < P.occ_low) continue;

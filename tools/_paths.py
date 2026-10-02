@@ -14,6 +14,7 @@ A tool that needs a variable which is unset stops with a message naming it. Opti
 on a tool's command line (--repo, --frames, ...) keep working; their defaults are built from these
 variables.
 """
+
 import os
 import tempfile
 
@@ -66,6 +67,8 @@ def repo(path=None):
     """The Magpie checkout, checked to exist: `path` (a --repo option) if given, else repo_default()."""
     p = path or repo_default()
     if not os.path.isdir(p):
-        raise SystemExit(f'Magpie checkout not found at {p}: set MAGPIE_REPO (or pass --repo) to the Magpie checkout, '
-                         'or clone it next to sharplib as ../magpie')
+        raise SystemExit(
+            f'Magpie checkout not found at {p}: set MAGPIE_REPO (or pass --repo) to the Magpie checkout, '
+            'or clone it next to sharplib as ../magpie'
+        )
     return p

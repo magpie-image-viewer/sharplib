@@ -5,8 +5,10 @@ JPEGs into PNG files, plus an index CSV with the box in crop coordinates. Read-o
 
     extract_crops.py MANIFEST.csv OUT_DIR [--box-col af_box]
 """
+
 import argparse, os, sys
 import numpy as np, pandas as pd, cv2
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', 'python'))
 import sharplib
 
@@ -20,7 +22,8 @@ def parse_box(s):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('manifest'); ap.add_argument('out')
+    ap.add_argument('manifest')
+    ap.add_argument('out')
     ap.add_argument('--box-col', default='af_box')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -39,8 +42,19 @@ def main():
         cx1, cy1 = min(W, b[2] + MARGIN), min(H, b[3] + MARGIN)
         crop = np.ascontiguousarray(img[cy0:cy1, cx0:cx1])
         cv2.imwrite(dst, crop)
-        rows.append(dict(path=r.path, crop=name, bx0=b[0] - cx0, by0=b[1] - cy0, bx1=b[2] - cx0, by1=b[3] - cy0,
-                         cx0=cx0, cy0=cy0, iso=r.iso))
+        rows.append(
+            dict(
+                path=r.path,
+                crop=name,
+                bx0=b[0] - cx0,
+                by0=b[1] - cy0,
+                bx1=b[2] - cx0,
+                by1=b[3] - cy0,
+                cx0=cx0,
+                cy0=cy0,
+                iso=r.iso,
+            )
+        )
         if i % 50 == 0:
             print(i, name, crop.shape, flush=True)
     pd.DataFrame(rows).to_csv(os.path.join(a.out, 'index.csv'), index=False)

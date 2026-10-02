@@ -6,9 +6,12 @@
     run_tex.py crops  --crops DIR (extract_crops.py index) --prior ... --out rated_tx.csv
 Variants per row: grain = min(frame, prior) (tx), prior only (tx_p), frame only (tx_f).
 """
+
 import argparse, os, sys
 import numpy as np, pandas as pd, cv2
-HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import texlib
 
 MARG = 32
@@ -35,9 +38,14 @@ def all_variants(Y, box, iso, P, m, v, c, smax=2.0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('mode', choices=['real2', 'crops'])
-    ap.add_argument('--tex'); ap.add_argument('--crops'); ap.add_argument('--prior', required=True)
-    ap.add_argument('--out', required=True); ap.add_argument('--m', type=float, default=0.1); ap.add_argument('--v', type=float, default=0.25)
-    ap.add_argument('--c', type=float, default=1.25); ap.add_argument('--smax', type=float, default=2.0)
+    ap.add_argument('--tex')
+    ap.add_argument('--crops')
+    ap.add_argument('--prior', required=True)
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--m', type=float, default=0.1)
+    ap.add_argument('--v', type=float, default=0.25)
+    ap.add_argument('--c', type=float, default=1.25)
+    ap.add_argument('--smax', type=float, default=2.0)
     a = ap.parse_args()
     P = texlib.Prior(a.prior)
     rows = []
@@ -48,14 +56,16 @@ def main():
             for bn, bs in ((192, r.b192), (384, r.b384)):
                 box = [int(t) for t in bs.split(',')]
                 row = dict(file=r.file, iso=r.iso, scene=r.scene, focus=r.focus, exclude=r.exclude, box=bn)
-                row.update(all_variants(Y, box, r.iso, P, a.m, a.v, a.c, a.smax)); rows.append(row)
+                row.update(all_variants(Y, box, r.iso, P, a.m, a.v, a.c, a.smax))
+                rows.append(row)
     else:
         ix = pd.read_csv(os.path.join(a.crops, 'index.csv'))
         for r in ix.itertuples():
             f = os.path.join(a.crops, r.crop)
             Y = (np.load(f) if f.endswith('.npy') else cv2.imread(f, cv2.IMREAD_GRAYSCALE)).astype(np.float32)
             row = dict(path=r.path, iso=r.iso)
-            row.update(all_variants(Y, (r.bx0, r.by0, r.bx1, r.by1), r.iso, P, a.m, a.v, a.c, a.smax)); rows.append(row)
+            row.update(all_variants(Y, (r.bx0, r.by0, r.bx1, r.by1), r.iso, P, a.m, a.v, a.c, a.smax))
+            rows.append(row)
     pd.DataFrame(rows).to_csv(a.out, index=False)
     print('wrote', a.out, len(rows))
 

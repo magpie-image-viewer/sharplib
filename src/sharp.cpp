@@ -19,20 +19,22 @@
 #include <vector>
 
 #if defined(SHARP_HAVE_X86)
-#  if defined(_MSC_VER)
-#    include <intrin.h>
-#  else
-#    include <cpuid.h>
-#  endif
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
 #endif
 
 #if defined(SHARP_WITH_TURBOJPEG)
-#  include <turbojpeg.h>
+#include <turbojpeg.h>
 #endif
 
 using namespace sharp;
 
-namespace sharp { thread_local double g_stage_ms[16] = {0}; }
+namespace sharp {
+thread_local double g_stage_ms[16] = {0};
+}
 
 namespace {
 
@@ -150,10 +152,18 @@ static void model_legacy(sharp_model *m)
      * (tools/fa4_swap.py), so b_hf = 0.6478 * 1.5 and b0 = -6.2068 + 0.6478 * 0.75.
      * ob_n counts half-resolution outline samples, about 0.45 x fa4's count, so fa4's
      * OB_MIN_N 50 becomes 22 (agreement 1.000 on the same frames).  See README, "Accuracy". */
-    m->b0 = -5.72095f; m->b_es = 19.9578f; m->b_hf = 0.9717f; m->b_hp = 0.0f; m->b_ob = 0.0f; m->b_iso = 0.2835f;
+    m->b0 = -5.72095f;
+    m->b_es = 19.9578f;
+    m->b_hf = 0.9717f;
+    m->b_hp = 0.0f;
+    m->b_ob = 0.0f;
+    m->b_iso = 0.2835f;
     m->ob_missing = 0.0f;
-    m->t_sharp = 0.80f; m->t_likely = 0.50f; m->t_unsure = 0.20f;
-    m->ob_soft = 3.0f; m->ob_min_n = 22;
+    m->t_sharp = 0.80f;
+    m->t_likely = 0.50f;
+    m->t_unsure = 0.20f;
+    m->ob_soft = 3.0f;
+    m->ob_min_n = 22;
     m->kind = SHARP_MODEL_LEGACY;
     m->b_es2 = 0.0f;
 }
@@ -181,13 +191,21 @@ static void model_default(sharp_model *m)
     model_legacy(m);
     const char *tiles = getenv("SHARP_TILES");
     if (tiles && (!strcmp(tiles, "legacy") || !strcmp(tiles, "0"))) {
-        m->b0 = -0.90882f; m->b_es = 100.68669f; m->b_es2 = -103.24812f;
-        m->b_ob = -0.83117f; m->ob_missing = -0.98336f;
+        m->b0 = -0.90882f;
+        m->b_es = 100.68669f;
+        m->b_es2 = -103.24812f;
+        m->b_ob = -0.83117f;
+        m->ob_missing = -0.98336f;
     } else {
-        m->b0 = -0.76648f; m->b_es = 122.11794f; m->b_es2 = -127.61960f;
-        m->b_ob = -0.81939f; m->ob_missing = -0.96942f;   /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
+        m->b0 = -0.76648f;
+        m->b_es = 122.11794f;
+        m->b_es2 = -127.61960f;
+        m->b_ob = -0.81939f;
+        m->ob_missing = -0.96942f;   /* b_ob x median ob_q25: the ob term imputed when ob is not measured */
     }
-    m->b_hf = 0.0f; m->b_hp = 0.0f; m->b_iso = 0.0f;
+    m->b_hf = 0.0f;
+    m->b_hp = 0.0f;
+    m->b_iso = 0.0f;
     m->kind = SHARP_MODEL_CONTRAST;
 }
 
@@ -196,7 +214,10 @@ static void model_default(sharp_model *m)
 static sharp_model model()
 {
     std::lock_guard<std::mutex> lk(g_model_mutex);
-    if (!g_model_init) { model_default(&g_model); g_model_init = true; }
+    if (!g_model_init) {
+        model_default(&g_model);
+        g_model_init = true;
+    }
     return g_model;
 }
 
@@ -205,7 +226,10 @@ static sharp_model model()
 /* SHARP_TEX=0 disables the noedge fallback to p_tex (the fields are still filled) */
 static bool tex_fallback()
 {
-    static const bool on = [] { const char *e = std::getenv("SHARP_TEX"); return !(e && e[0] == '0'); }();
+    static const bool on = [] {
+        const char *e = std::getenv("SHARP_TEX");
+        return !(e && e[0] == '0');
+    }();
     return on;
 }
 
@@ -217,21 +241,28 @@ static void tex_prior_row(float iso, int b, double out[256])
     double row[16];
     const double x = std::log2(std::max(iso, 1.0f));
     const double L0 = std::log2((double)TX_PRIOR_ISO[0]), Ln = std::log2((double)TX_PRIOR_ISO[TX_PRIOR_N - 1]);
-    if (x <= L0) for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[0][b][i];
-    else if (x >= Ln) for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[TX_PRIOR_N - 1][b][i];
+    if (x <= L0)
+        for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[0][b][i];
+    else if (x >= Ln)
+        for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[TX_PRIOR_N - 1][b][i];
     else {
         int j = 0;
         while (j + 1 < TX_PRIOR_N - 1 && std::log2((double)TX_PRIOR_ISO[j + 1]) < x) j++;
         const double La = std::log2((double)TX_PRIOR_ISO[j]), Lb = std::log2((double)TX_PRIOR_ISO[j + 1]);
         const double t = (x - La) / (Lb - La);
         for (int i = 0; i < 16; i++)
-            row[i] = std::exp((1.0 - t) * std::log((double)TX_PRIOR[j][b][i]) + t * std::log((double)TX_PRIOR[j + 1][b][i]));
+            row[i] =
+                std::exp((1.0 - t) * std::log((double)TX_PRIOR[j][b][i]) + t * std::log((double)TX_PRIOR[j + 1][b][i]));
     }
     for (int g = 0; g < 256; g++) {
         const double u = (g - 8.0) / 16.0;
         if (u <= 0.0) out[g] = row[0];
         else if (u >= 15.0) out[g] = row[15];
-        else { const int i = (int)u; const double f = u - i; out[g] = (1.0 - f) * row[i] + f * row[i + 1]; }
+        else {
+            const int i = (int)u;
+            const double f = u - i;
+            out[g] = (1.0 - f) * row[i] + f * row[i + 1];
+        }
     }
 }
 
@@ -239,7 +270,10 @@ static void tex_prior_row(float iso, int b, double out[256])
  * that every ISA path gives the same result */
 static void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_features *f, double *G_out = nullptr)
 {
-    f->tx = NAN; f->tx_ok = 0; f->tx_s = NAN; f->p_tex = NAN;
+    f->tx = NAN;
+    f->tx_ok = 0;
+    f->tx_s = NAN;
+    f->p_tex = NAN;
     if (G_out) G_out[0] = G_out[1] = G_out[2] = NAN;
     if (!r.valid || r.nhist == 0) return;
     const bool have_p = iso > 0.0f;
@@ -250,7 +284,10 @@ static void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_fe
         double pr[256];
         if (have_p) tex_prior_row(iso, b, pr);
         const bool have_f = std::isfinite(kk[b]);
-        if (!have_p && !have_f) { G[b] = INFINITY; continue; }
+        if (!have_p && !have_f) {
+            G[b] = INFINITY;
+            continue;
+        }
         double acc = 0.0;
         for (int g = 0; g < 256; g++) {
             if (!r.hist[g]) continue;
@@ -262,7 +299,8 @@ static void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_fe
         G[b] = acc / r.nhist;
     }
     const double G2 = G[0], G3 = G[1], G0 = G[2];
-    if (G_out) for (int b = 0; b < 3; b++) G_out[b] = G[b];
+    if (G_out)
+        for (int b = 0; b < 3; b++) G_out[b] = G[b];
     const double s = std::isfinite(G0) && G0 > 0.0 ? std::min(std::max(r.E0 / G0, 1.0), (double)P.tx_smax) : 1.0;
     const double T2 = r.E2 - (1.0 + P.tx_m) * s * G2, T3 = r.E3 - (1.0 + P.tx_m) * s * G3;
     f->tx_s = (float)s;
@@ -278,7 +316,10 @@ static void classify(sharp_features *f, float iso, const sharp_model &m)
     f->p_sharp = NAN;
     f->band = SHARP_BAND_NODATA;
     const bool contrast = m.kind == SHARP_MODEL_CONTRAST, robust = contrast || m.kind == SHARP_MODEL_NOISE_ROBUST;
-    const float es = contrast ? f->es_c50 : robust ? f->es_n50 : f->es_q75, hf = robust ? f->hf_n : f->hf_snr, hp = robust ? f->hp_n : f->hp_snr;
+    const float es = contrast ? f->es_c50
+                     : robust ? f->es_n50
+                              : f->es_q75,
+                hf = robust ? f->hf_n : f->hf_snr, hp = robust ? f->hp_n : f->hp_snr;
     const float es2 = contrast ? f->es_n50 : NAN;
     const int tiles = contrast ? f->tiles_c : robust ? f->tiles_n : f->tiles;
     if (tiles == 0 && std::isfinite(hf)) {
@@ -287,7 +328,10 @@ static void classify(sharp_features *f, float iso, const sharp_model &m)
         if (robust && f->tx_ok && std::isfinite(f->p_tex) && tex_fallback()) {
             const float p = f->p_tex;
             f->p_sharp = p;
-            f->band = p >= m.t_sharp ? SHARP_BAND_SHARP : p >= m.t_likely ? SHARP_BAND_LIKELY : p >= m.t_unsure ? SHARP_BAND_UNSURE : SHARP_BAND_SOFT;
+            f->band = p >= m.t_sharp    ? SHARP_BAND_SHARP
+                      : p >= m.t_likely ? SHARP_BAND_LIKELY
+                      : p >= m.t_unsure ? SHARP_BAND_UNSURE
+                                        : SHARP_BAND_SOFT;
         }
         return;
     }
@@ -301,8 +345,12 @@ static void classify(sharp_features *f, float iso, const sharp_model &m)
     if (m.b_iso != 0.0f && iso > 0.0f) z += m.b_iso * (float)std::log2(iso / 1600.0);
     float p = 1.0f / (1.0f + std::exp(-z));
     f->p_sharp = p;
-    int b = p >= m.t_sharp ? SHARP_BAND_SHARP : p >= m.t_likely ? SHARP_BAND_LIKELY : p >= m.t_unsure ? SHARP_BAND_UNSURE : SHARP_BAND_SOFT;
-    if ((b == SHARP_BAND_SHARP || b == SHARP_BAND_LIKELY) && f->ob_n >= m.ob_min_n && std::isfinite(f->ob_med) && f->ob_med >= m.ob_soft)
+    int b = p >= m.t_sharp    ? SHARP_BAND_SHARP
+            : p >= m.t_likely ? SHARP_BAND_LIKELY
+            : p >= m.t_unsure ? SHARP_BAND_UNSURE
+                              : SHARP_BAND_SOFT;
+    if ((b == SHARP_BAND_SHARP || b == SHARP_BAND_LIKELY) && f->ob_n >= m.ob_min_n && std::isfinite(f->ob_med) &&
+        f->ob_med >= m.ob_soft)
         b = SHARP_BAND_WRONGPART;
     f->band = b;
 }
@@ -317,12 +365,15 @@ static bool region(int width, int height, const int box[4], int b[4], int R[4])
 {
     double x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
     double cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
-    x0 = std::max(x0, cx - MAX_BOX / 2.0); x1 = std::min(x1, cx + MAX_BOX / 2.0);
-    y0 = std::max(y0, cy - MAX_BOX / 2.0); y1 = std::min(y1, cy + MAX_BOX / 2.0);
-    b[0] = clampi((int)std::lround(x0), 0, width); b[2] = clampi((int)std::lround(x1), 0, width);
-    b[1] = clampi((int)std::lround(y0), 0, height); b[3] = clampi((int)std::lround(y1), 0, height);
-    if (b[2] - b[0] < MIN_BOX || b[3] - b[1] < MIN_BOX)
-        return false;
+    x0 = std::max(x0, cx - MAX_BOX / 2.0);
+    x1 = std::min(x1, cx + MAX_BOX / 2.0);
+    y0 = std::max(y0, cy - MAX_BOX / 2.0);
+    y1 = std::min(y1, cy + MAX_BOX / 2.0);
+    b[0] = clampi((int)std::lround(x0), 0, width);
+    b[2] = clampi((int)std::lround(x1), 0, width);
+    b[1] = clampi((int)std::lround(y0), 0, height);
+    b[3] = clampi((int)std::lround(y1), 0, height);
+    if (b[2] - b[0] < MIN_BOX || b[3] - b[1] < MIN_BOX) return false;
     R[0] = std::max(0, b[0] - MARGIN) & ~1;
     R[1] = std::max(0, b[1] - MARGIN) & ~1;
     R[2] = std::min(width, b[2] + MARGIN);
@@ -359,7 +410,8 @@ static TLS &tls()
     return t;
 }
 
-static int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const int bx[4], float iso, sharp_features *out)
+static int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const int bx[4], float iso,
+                           sharp_features *out)
 {
     auto t0 = std::chrono::steady_clock::now();
     const KernelTable *kt = table_for(current_isa());
@@ -367,7 +419,8 @@ static int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, 
     size_t n = (size_t)W * H;
     if (t.Y.size() < n) t.Y.resize(n);
     kt->to_f32(crop, stride, W, H, t.Y.data());
-    out->crop_w = W; out->crop_h = H;
+    out->crop_w = W;
+    out->crop_h = H;
     kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
     texture_finish(t.ws.tex, iso, params(), out);
     classify(out, iso, model());
@@ -381,7 +434,8 @@ static int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_feat
     auto t0 = std::chrono::steady_clock::now();
     const KernelTable *kt = table_for(current_isa());
     TLS &t = tls();
-    out->crop_w = W; out->crop_h = H;
+    out->crop_w = W;
+    out->crop_h = H;
     kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
     texture_finish(t.ws.tex, iso, params(), out);
     classify(out, iso, model());
@@ -409,7 +463,10 @@ template <class T> static T *dup_vec(const std::vector<T> &v, bool &ok)
 {
     if (v.empty()) return nullptr;
     T *p = (T *)malloc(sizeof(T) * v.size());
-    if (!p) { ok = false; return nullptr; }
+    if (!p) {
+        ok = false;
+        return nullptr;
+    }
     memcpy(p, v.data(), sizeof(T) * v.size());
     return p;
 }
@@ -419,11 +476,17 @@ template <class T> static T *dup_vec(const std::vector<T> &v, bool &ok)
 static void debug_terms(sharp_debug *d, const sharp_features &f, float iso, const sharp_model &m)
 {
     const bool contrast = m.kind == SHARP_MODEL_CONTRAST, robust = contrast || m.kind == SHARP_MODEL_NOISE_ROBUST;
-    const float es = contrast ? f.es_c50 : robust ? f.es_n50 : f.es_q75, hf = robust ? f.hf_n : f.hf_snr, hp = robust ? f.hp_n : f.hp_snr;
+    const float es = contrast ? f.es_c50
+                     : robust ? f.es_n50
+                              : f.es_q75,
+                hf = robust ? f.hf_n : f.hf_snr, hp = robust ? f.hp_n : f.hp_snr;
     const float es2 = contrast ? f.es_n50 : NAN;
     d->model = m;
     d->iso = iso;
-    d->es = es; d->es2 = es2; d->hf = hf; d->hp = hp;
+    d->es = es;
+    d->es2 = es2;
+    d->hf = hf;
+    d->hp = hp;
     d->t_b0 = d->t_es = d->t_es2 = d->t_hf = d->t_hp = d->t_ob = d->t_iso = 0.0f;
     d->ob_imputed = 0;
     d->z = NAN;
@@ -437,28 +500,44 @@ static void debug_terms(sharp_debug *d, const sharp_features &f, float iso, cons
     d->t_b0 = m.b0;
     d->t_es = m.b_es * es;
     float z = d->t_b0 + d->t_es;
-    if (m.b_es2 != 0.0f) { d->t_es2 = m.b_es2 * es2; z += d->t_es2; }
-    if (m.b_hf != 0.0f) { d->t_hf = m.b_hf * hf; z += d->t_hf; }
-    if (m.b_hp != 0.0f && std::isfinite(hp)) { d->t_hp = m.b_hp * hp; z += d->t_hp; }
+    if (m.b_es2 != 0.0f) {
+        d->t_es2 = m.b_es2 * es2;
+        z += d->t_es2;
+    }
+    if (m.b_hf != 0.0f) {
+        d->t_hf = m.b_hf * hf;
+        z += d->t_hf;
+    }
+    if (m.b_hp != 0.0f && std::isfinite(hp)) {
+        d->t_hp = m.b_hp * hp;
+        z += d->t_hp;
+    }
     if (m.b_ob != 0.0f) {
         if (std::isfinite(f.ob_q25)) d->t_ob = m.b_ob * f.ob_q25;
-        else { d->t_ob = m.ob_missing; d->ob_imputed = 1; }
+        else {
+            d->t_ob = m.ob_missing;
+            d->ob_imputed = 1;
+        }
         z += d->t_ob;
     }
-    if (m.b_iso != 0.0f && iso > 0.0f) { d->t_iso = m.b_iso * (float)std::log2(iso / 1600.0); z += d->t_iso; }
+    if (m.b_iso != 0.0f && iso > 0.0f) {
+        d->t_iso = m.b_iso * (float)std::log2(iso / 1600.0);
+        z += d->t_iso;
+    }
     d->z = z;
 }
 
 /* measure the float crop t.Y (W x H) with the debug kernel and fill *d; R: the region in image pixels */
 /* With band and mc (the mask call): the mask debug kernel on the half-res band map, recording into *mc too */
-static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], float iso, sharp_features *out, sharp_debug *d,
-                              const uint8_t *band = nullptr, MaskCapture *mc = nullptr)
+static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], float iso, sharp_features *out,
+                              sharp_debug *d, const uint8_t *band = nullptr, MaskCapture *mc = nullptr)
 {
     auto t0 = std::chrono::steady_clock::now();
     const int isa = current_isa();
     const KernelTable *kt = table_for(isa);
     TLS &t = tls();
-    out->crop_w = W; out->crop_h = H;
+    out->crop_w = W;
+    out->crop_h = H;
     DebugCapture dc;
     if (mc) kt->measure_mask_dbg(t.Y.data(), W, H, bx, iso, params(), t.ws, *out, band, *mc, dc);
     else kt->measure_dbg(t.Y.data(), W, H, bx, iso, params(), t.ws, *out, dc);
@@ -470,11 +549,16 @@ static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], flo
     bool ok = true;
     d->version = SHARP_DEBUG_VERSION;
     d->isa = isa;
-    d->x0 = R[0]; d->y0 = R[1]; d->w = W; d->h = H;
+    d->x0 = R[0];
+    d->y0 = R[1];
+    d->w = W;
+    d->h = H;
     memcpy(d->box, bx, sizeof(int) * 4);
     d->crop = (float *)malloc(sizeof(float) * (size_t)W * H);
-    if (d->crop) memcpy(d->crop, t.Y.data(), sizeof(float) * (size_t)W * H); else ok = false;
-    d->noise_ref = out->noise_ref; d->noise_sigma = out->noise_sigma;
+    if (d->crop) memcpy(d->crop, t.Y.data(), sizeof(float) * (size_t)W * H);
+    else ok = false;
+    d->noise_ref = out->noise_ref;
+    d->noise_sigma = out->noise_sigma;
     for (int k = 0; k < 5; k++) {
         d->grain_energy[k] = dc.nop[k];
         d->grain_measured[k] = dc.nop_measured[k];
@@ -489,27 +573,36 @@ static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], flo
         for (int b = 0; b < 3; b++) d->tex_grain[b] = (float)tex_g[b];
     }
     d->block = 16;
-    d->blocks_x = dc.blocks_x; d->blocks_y = dc.blocks_y;
+    d->blocks_x = dc.blocks_x;
+    d->blocks_y = dc.blocks_y;
     d->block_sigma = dup_vec(dc.block_sigma, ok);
     d->block_range = dup_vec(dc.block_range, ok);
     d->block_grey = dup_vec(dc.block_grey, ok);
     d->block_used = dup_vec(dc.block_used, ok);
     d->block_range_thr = dc.range_thr;
-    d->grain_w = W / 2; d->grain_h = H / 2;
+    d->grain_w = W / 2;
+    d->grain_h = H / 2;
     d->grain_sigma = dup_vec(dc.grain, ok);
-    d->tile = params().tile; d->cell = dc.cell; d->n_off = dc.n_off;
+    d->tile = params().tile;
+    d->cell = dc.cell;
+    d->n_off = dc.n_off;
     for (int i = 0; i < 8; i++) {   /* version 1 fields: the diagonal grids 0 .. n_off - 1 */
         const bool diag = i < dc.n_off;
         d->offsets[i] = diag ? dc.offsets[i] : 0;
-        d->es_c50_off[i] = diag ? dc.es_c50_off[i] : NAN; d->es_n50_off[i] = diag ? dc.es_n50_off[i] : NAN;
-        d->tiles_c_off[i] = diag ? dc.tiles_c_off[i] : 0; d->tiles_n_off[i] = diag ? dc.tiles_n_off[i] : 0;
+        d->es_c50_off[i] = diag ? dc.es_c50_off[i] : NAN;
+        d->es_n50_off[i] = diag ? dc.es_n50_off[i] : NAN;
+        d->tiles_c_off[i] = diag ? dc.tiles_c_off[i] : 0;
+        d->tiles_n_off[i] = diag ? dc.tiles_n_off[i] : 0;
     }
     d->n_grid = dc.n_grid;
     for (int i = 0; i < SHARP_DEBUG_MAX_GRIDS; i++) {
         const bool used = i < dc.n_grid;
-        d->grid_x[i] = used ? dc.offsets[i] : 0; d->grid_y[i] = used ? dc.offsets_y[i] : 0;
-        d->grid_es_c50[i] = used ? dc.es_c50_off[i] : NAN; d->grid_es_n50[i] = used ? dc.es_n50_off[i] : NAN;
-        d->grid_tiles_c[i] = used ? dc.tiles_c_off[i] : 0; d->grid_tiles_n[i] = used ? dc.tiles_n_off[i] : 0;
+        d->grid_x[i] = used ? dc.offsets[i] : 0;
+        d->grid_y[i] = used ? dc.offsets_y[i] : 0;
+        d->grid_es_c50[i] = used ? dc.es_c50_off[i] : NAN;
+        d->grid_es_n50[i] = used ? dc.es_n50_off[i] : NAN;
+        d->grid_tiles_c[i] = used ? dc.tiles_c_off[i] : 0;
+        d->grid_tiles_n[i] = used ? dc.tiles_n_off[i] : 0;
     }
     d->n_tiles = (int)dc.tiles.size();
     if (!dc.tiles.empty()) {
@@ -533,7 +626,8 @@ static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], flo
                 d->points[i] = {s.x, s.y, s.sigma, s.weight, s.ratio, s.amp, s.pass};
             }
     }
-    d->ob_amin = dc.ob_amin; d->ob_rstep = dc.ob_rstep;
+    d->ob_amin = dc.ob_amin;
+    d->ob_rstep = dc.ob_rstep;
     debug_terms(d, *out, iso, m);
     d->features = *out;
     return ok ? SHARP_OK : SHARP_E_NOMEM;
@@ -541,17 +635,28 @@ static int measure_crop_debug(int W, int H, const int R[4], const int bx[4], flo
 
 static void debug_release(sharp_debug *d)
 {
-    free(d->crop); free(d->block_sigma); free(d->block_range); free(d->block_grey); free(d->block_used);
-    free(d->grain_sigma); free(d->tiles); free(d->edge_c); free(d->edge_n); free(d->points);
+    free(d->crop);
+    free(d->block_sigma);
+    free(d->block_range);
+    free(d->block_grey);
+    free(d->block_used);
+    free(d->grain_sigma);
+    free(d->tiles);
+    free(d->edge_c);
+    free(d->edge_n);
+    free(d->points);
     memset(d, 0, sizeof *d);
 }
 
 /* ------------------------------------------------------------------ CR3 (ISO-BMFF) */
 
-static uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static uint32_t be32(const uint8_t *p)
+{ return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 static uint64_t be64(const uint8_t *p) { return ((uint64_t)be32(p) << 32) | be32(p + 4); }
 
-struct Box { uint64_t start, end; };   /* payload range */
+struct Box {
+    uint64_t start, end;
+};   /* payload range */
 
 /* The header before mdat is < 1 MB on every CR3 body seen; a box walk that reaches past this is a damaged
  * file, not a reason to allocate gigabytes. The full-size JPEG is < 64 MB on every body. A CR3 has fewer
@@ -634,8 +739,16 @@ static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
         const bool mdat = pos + 8 <= h.size() && !memcmp(&h[pos + 4], "mdat", 4);
         uint64_t size, hl;
         if (!box_header(h, pos, mdat ? UINT64_MAX : fsize, size, hl)) break;
-        if (mdat) { have_mdat = true; break; }
-        if (!memcmp(&h[pos + 4], "moov", 4)) { moov_at = pos; moov_hl = hl; moov_size = size; have_moov = true; }
+        if (mdat) {
+            have_mdat = true;
+            break;
+        }
+        if (!memcmp(&h[pos + 4], "moov", 4)) {
+            moov_at = pos;
+            moov_hl = hl;
+            moov_size = size;
+            have_moov = true;
+        }
         pos += size;
     }
     if (!have_moov || !have_mdat) return SHARP_E_FORMAT;
@@ -665,8 +778,7 @@ static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
     } else if (find_child(h, stbl.start, stbl.end, "stco", stco)) {
         if (stco.start + 12 > stco.end) return SHARP_E_FORMAT;
         offset = be32(&h[stco.start + 8]);
-    } else
-        return SHARP_E_FORMAT;
+    } else return SHARP_E_FORMAT;
     if (sample < 4 || sample > CR3_MAX_JPEG) return SHARP_E_FORMAT;
     *off = offset;
     *sz = sample;
@@ -677,7 +789,10 @@ static int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz)
 struct FileCloser {
     FILE *f;
     explicit FileCloser(FILE *fp) : f(fp) {}
-    ~FileCloser() { if (f) fclose(f); }
+    ~FileCloser()
+    {
+        if (f) fclose(f);
+    }
     FileCloser(const FileCloser &) = delete;
     FileCloser &operator=(const FileCloser &) = delete;
 };
@@ -712,7 +827,10 @@ static int cr3_read_jpeg(const char *path, std::vector<uint8_t> &jpg, uint64_t *
 struct TJ {
     tjhandle h = nullptr;
     std::vector<uint8_t> buf;
-    ~TJ() { if (h) tj3Destroy(h); }
+    ~TJ()
+    {
+        if (h) tj3Destroy(h);
+    }
 };
 static TJ &tj()
 {
@@ -725,7 +843,10 @@ static TJ &tj()
  * (jpeg_luma.cpp) with turbojpeg as the fallback for streams it does not support */
 static bool use_fast_jpeg()
 {
-    static const bool v = [] { const char *e = getenv("SHARP_JPEG"); return !(e && !strcmp(e, "turbo")); }();
+    static const bool v = [] {
+        const char *e = getenv("SHARP_JPEG");
+        return !(e && !strcmp(e, "turbo"));
+    }();
     return v;
 }
 
@@ -741,7 +862,8 @@ static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float i
             const int cw = R[2] - R[0], ch = R[3] - R[1];
             if (t.Y.size() < (size_t)cw * ch) t.Y.resize((size_t)cw * ch);
             if (jpeg_luma_crop((const uint8_t *)jpeg, size, R[0], R[1], R[2], R[3], t.Y.data()) == 0) {
-                g_stage_ms[9] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                g_stage_ms[9] +=
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
                 memcpy(out->box, b, sizeof(int) * 4);
                 return measure_crop_f32(cw, ch, bx, iso, out);
@@ -764,9 +886,15 @@ static int jpeg_measure(const void *jpeg, size_t size, const int box[4], float i
     if (crop) {
         const int mcuw = tjMCUWidth[ss];
         ax = R[0] - R[0] % mcuw;
-        cr.x = ax; cr.y = R[1]; cr.w = R[2] - ax; cr.h = R[3] - R[1];
+        cr.x = ax;
+        cr.y = R[1];
+        cr.w = R[2] - ax;
+        cr.h = R[3] - R[1];
     } else {
-        cr.x = 0; cr.y = 0; cr.w = W; cr.h = H;
+        cr.x = 0;
+        cr.y = 0;
+        cr.w = W;
+        cr.h = H;
     }
     tjscalingfactor one = {1, 1};
     tj3SetScalingFactor(t.h, one);
@@ -802,7 +930,8 @@ static float median_of(std::vector<float> &v)
 static float weighted_q(std::vector<std::pair<float, float>> &sw, double q)
 {
     if (sw.empty()) return NAN;
-    std::sort(sw.begin(), sw.end(), [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
+    std::sort(sw.begin(), sw.end(),
+              [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
     double tot = 0.0, acc = 0.0;
     for (auto &p : sw) tot += p.second;
     for (auto &p : sw) {
@@ -817,7 +946,8 @@ static float weighted_q(std::vector<std::pair<float, float>> &sw, double q)
  * the band when a mask pixel lies within 8 px (square) of one of its 2 x 2 pixels, that is when one of
  * the 9 x 9 half-res blocks around it holds a mask pixel. Returns false when the band's bounding box is
  * under MIN_BOX a side. */
-static bool mask_region(const uint8_t *mask, int width, int height, int dil, int R[4], int bx[4], std::vector<uint8_t> &band)
+static bool mask_region(const uint8_t *mask, int width, int height, int dil, int R[4], int bx[4],
+                        std::vector<uint8_t> &band)
 {
     int mx0 = width, my0 = height, mx1 = 0, my1 = 0;
     double cnt = 0.0;
@@ -835,8 +965,10 @@ static bool mask_region(const uint8_t *mask, int width, int height, int dil, int
         if (a >= width) continue;
         int b = width - 1;
         while (b > a && !row[b]) b--;
-        mx0 = std::min(mx0, a); mx1 = std::max(mx1, b + 1);
-        my0 = std::min(my0, y); my1 = y + 1;
+        mx0 = std::min(mx0, a);
+        mx1 = std::max(mx1, b + 1);
+        my0 = std::min(my0, y);
+        my1 = y + 1;
         long rc = 0;
         for (int x = a; x <= b; x++)
             if (row[x]) rc++;
@@ -846,14 +978,19 @@ static bool mask_region(const uint8_t *mask, int width, int height, int dil, int
     /* the band's bounding box: the whole mask, dilated, clipped to the image (no size cap) */
     const double b0 = mx0 - dil, b1 = my0 - dil, b2 = mx1 + dil, b3 = my1 + dil;
     int b[4];
-    b[0] = clampi((int)std::lround(b0), 0, width); b[2] = clampi((int)std::lround(b2), 0, width);
-    b[1] = clampi((int)std::lround(b1), 0, height); b[3] = clampi((int)std::lround(b3), 0, height);
+    b[0] = clampi((int)std::lround(b0), 0, width);
+    b[2] = clampi((int)std::lround(b2), 0, width);
+    b[1] = clampi((int)std::lround(b1), 0, height);
+    b[3] = clampi((int)std::lround(b3), 0, height);
     if (b[2] - b[0] < MIN_BOX || b[3] - b[1] < MIN_BOX) return false;
     R[0] = std::max(0, b[0] - MARGIN) & ~1;
     R[1] = std::max(0, b[1] - MARGIN) & ~1;
     R[2] = std::min(width, b[2] + MARGIN);
     R[3] = std::min(height, b[3] + MARGIN);
-    bx[0] = b[0] - R[0]; bx[1] = b[1] - R[1]; bx[2] = b[2] - R[0]; bx[3] = b[3] - R[1];
+    bx[0] = b[0] - R[0];
+    bx[1] = b[1] - R[1];
+    bx[2] = b[2] - R[0];
+    bx[3] = b[3] - R[1];
     /* block-any map over the crop's half-res samples extended by rb blocks on each side, clipped to the image */
     const int W = R[2] - R[0], H = R[3] - R[1], w = W / 2, h = H / 2;
     const int rb = (dil + 1) / 2;
@@ -909,8 +1046,9 @@ static void init_subject_features(sharp_subject_features *o)
  * keep (one per mc.tiles, or NULL = all) and pkeep (one per mc.points, or NULL = all): the tiles and
  * outline points left after occluder rejection; with them the *_all features are recomputed from the
  * capture (the kernel's own box features use every tile and point). */
-static void mask_features(const Features &f, const MaskCapture &mc, const Params &P, const int R[4], sharp_subject_features *o,
-                          const std::vector<uint8_t> *keep = nullptr, const std::vector<uint8_t> *pkeep = nullptr)
+static void mask_features(const Features &f, const MaskCapture &mc, const Params &P, const int R[4],
+                          sharp_subject_features *o, const std::vector<uint8_t> *keep = nullptr,
+                          const std::vector<uint8_t> *pkeep = nullptr)
 {
     auto kept = [&](size_t i) { return !keep || (*keep)[i]; };
     auto pkept = [&](size_t i) { return !pkeep || (*pkeep)[i]; };
@@ -925,7 +1063,8 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
         int kc = 0, kn = 0, tq = 0;
         std::vector<float> vc, vn;
         for (int g = 0; g < mc.n_grid; g++) {
-            vc.clear(); vn.clear();
+            vc.clear();
+            vn.clear();
             for (size_t i = 0; i < mc.tiles.size(); i++) {
                 const MaskTile &t = mc.tiles[i];
                 if (t.grid != g || !kept(i)) continue;
@@ -933,8 +1072,14 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
                 if (std::isfinite(t.es_n)) vn.push_back(t.es_n);
             }
             tq = std::max(tq, (int)vc.size());
-            if (!vc.empty()) { sc += median_of(vc); kc++; }
-            if (!vn.empty()) { sn += median_of(vn); kn++; }
+            if (!vc.empty()) {
+                sc += median_of(vc);
+                kc++;
+            }
+            if (!vn.empty()) {
+                sn += median_of(vn);
+                kn++;
+            }
         }
         o->es_c50_all = kc ? (float)(sc / kc) : NAN;
         o->es_n50_all = kn ? (float)(sn / kn) : NAN;
@@ -958,7 +1103,10 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
         /* this grid's tiles on their lattice */
         int nx = 0, ny = 0;
         for (const MaskTile &t : mc.tiles)
-            if (t.grid == g) { nx = std::max(nx, t.ix + 1); ny = std::max(ny, t.iy + 1); }
+            if (t.grid == g) {
+                nx = std::max(nx, t.ix + 1);
+                ny = std::max(ny, t.iy + 1);
+            }
         if (!nx) continue;
         std::vector<int> at((size_t)nx * ny, -1);
         for (size_t i = 0; i < mc.tiles.size(); i++)
@@ -968,7 +1116,8 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
         int gz[4] = {0, 0, 0, 0};
         for (int ay = 0; ay + zy <= ny; ay++)
             for (int ax = 0; ax + zx <= nx; ax++) {
-                vc.clear(); vn.clear();
+                vc.clear();
+                vn.clear();
                 int r[4] = {INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
                 for (int yy = ay; yy < ay + zy; yy++)
                     for (int xx = ax; xx < ax + zx; xx++) {
@@ -977,8 +1126,10 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
                         const MaskTile &t = mc.tiles[(size_t)i];
                         if (std::isfinite(t.es_c)) vc.push_back(t.es_c);
                         if (std::isfinite(t.es_n)) vn.push_back(t.es_n);
-                        r[0] = std::min(r[0], t.x0); r[1] = std::min(r[1], t.y0);
-                        r[2] = std::max(r[2], t.x1); r[3] = std::max(r[3], t.y1);
+                        r[0] = std::min(r[0], t.x0);
+                        r[1] = std::min(r[1], t.y0);
+                        r[2] = std::max(r[2], t.x1);
+                        r[3] = std::max(r[3], t.y1);
                     }
                 if ((int)vc.size() < need) continue;
                 const float v = median_of(vc);
@@ -989,9 +1140,16 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
                 }
             }
         if (!(gbest > -INFINITY)) continue;
-        sc += gbest; kc++;
-        if (std::isfinite(gbest_n)) { sn += gbest_n; kn++; }
-        if (gbest > best) { best = gbest; memcpy(zr, gz, sizeof zr); }
+        sc += gbest;
+        kc++;
+        if (std::isfinite(gbest_n)) {
+            sn += gbest_n;
+            kn++;
+        }
+        if (gbest > best) {
+            best = gbest;
+            memcpy(zr, gz, sizeof zr);
+        }
     }
     if (kc) o->es_c50_best = (float)(sc / kc);
     if (kn) o->es_n50_best = (float)(sn / kn);
@@ -1005,14 +1163,17 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
             if (p.pass) sw.emplace_back(p.sigma, p.weight);
         }
         if (cand >= P.ob_min_cand && (int)sw.size() >= P.ob_min_n) o->ob_q25_best = weighted_q(sw, 0.25);
-        o->zone[0] = zr[0] + R[0]; o->zone[1] = zr[1] + R[1];
-        o->zone[2] = zr[2] + R[0]; o->zone[3] = zr[3] + R[1];
+        o->zone[0] = zr[0] + R[0];
+        o->zone[1] = zr[1] + R[1];
+        o->zone[2] = zr[2] + R[0];
+        o->zone[3] = zr[3] + R[1];
     }
 }
 
 /* half-res block-any map (w x h) of a full-res width x height mask over the crop R: a sample is set when
  * one of its 2 x 2 pixels is */
-static void half_any(const uint8_t *mask, int width, int height, const int R[4], int w, int h, std::vector<uint8_t> &out)
+static void half_any(const uint8_t *mask, int width, int height, const int R[4], int w, int h,
+                     std::vector<uint8_t> &out)
 {
     out.assign((size_t)w * h, 0);
     for (int y = 0; y < h; y++)
@@ -1031,9 +1192,10 @@ static void half_any(const uint8_t *mask, int width, int height, const int R[4],
 /* occluder rejection on the capture: per tile the flagged share of its strongest candidates (frac) and
  * whether it is rejected, per point whether it is kept; returns the qualifying tiles rejected (summed
  * over the grids) */
-static int occluder_reject(const float *Y, int W, int H, const uint8_t *mask, const uint8_t *exclude, int width, int height,
-                           const int R[4], const std::vector<uint8_t> &band, const MaskCapture &mc, const Params &P,
-                           bool keep_all, std::vector<float> &frac, std::vector<uint8_t> &keep, std::vector<uint8_t> &pkeep)
+static int occluder_reject(const float *Y, int W, int H, const uint8_t *mask, const uint8_t *exclude, int width,
+                           int height, const int R[4], const std::vector<uint8_t> &band, const MaskCapture &mc,
+                           const Params &P, bool keep_all, std::vector<float> &frac, std::vector<uint8_t> &keep,
+                           std::vector<uint8_t> &pkeep)
 {
     OccMaps m;
     occluder_maps(Y, W, H, P, m);
@@ -1068,12 +1230,9 @@ static int occluder_reject(const float *Y, int W, int H, const uint8_t *mask, co
         const MaskTile &t = mc.tiles[i];
         const int ya = std::max(0, t.y0 / 2), yb = std::min(h, (t.y1 + 1) / 2);
         const int xa = std::max(0, t.x0 / 2), xb = std::min(w, (t.x1 + 1) / 2);
-        if (xa >= xb || ya >= yb || box_sum(ic, xa, ya, xb, yb) == 0)
-            frac[i] = NAN;
-        else if (box_sum(ifl, xa, ya, xb, yb) == 0)
-            frac[i] = 0.0f;
-        else
-            frac[i] = occluder_tile_frac(m, band.data(), flag, t.x0, t.y0, t.x1, t.y1, buf);
+        if (xa >= xb || ya >= yb || box_sum(ic, xa, ya, xb, yb) == 0) frac[i] = NAN;
+        else if (box_sum(ifl, xa, ya, xb, yb) == 0) frac[i] = 0.0f;
+        else frac[i] = occluder_tile_frac(m, band.data(), flag, t.x0, t.y0, t.x1, t.y1, buf);
         const bool q = std::isfinite(t.es_c);
         if (frac[i] >= P.occ_frac) {
             keep[i] = 0;
@@ -1119,7 +1278,8 @@ static int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t str
         const int rc = measure_crop_debug(W, H, R, bx, iso, &f, dbg, band.data(), &mc);
         if (rc != SHARP_OK) return rc;
     } else {
-        f.crop_w = W; f.crop_h = H;
+        f.crop_w = W;
+        f.crop_h = H;
         kt->measure_mask(t.Y.data(), W, H, bx, iso, P, t.ws, f, band.data(), mc);
     }
     if (!ex) {
@@ -1131,7 +1291,9 @@ static int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t str
     sharp_subject_features raw;
     init_subject_features(&raw);
     mask_features(f, mc, P, R, &raw);
-    ex->es_c50_all_raw = raw.es_c50_all; ex->es_n50_all_raw = raw.es_n50_all; ex->ob_q25_all_raw = raw.ob_q25_all;
+    ex->es_c50_all_raw = raw.es_c50_all;
+    ex->es_n50_all_raw = raw.es_n50_all;
+    ex->ob_q25_all_raw = raw.ob_q25_all;
     ex->tiles_q_raw = raw.tiles_q;
     std::vector<float> frac;
     std::vector<uint8_t> keep, pkeep;
@@ -1152,8 +1314,13 @@ static int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t str
         const MaskTile &m = mc.tiles[i];
         sharp_mask_tile &o = tiles[i];
         o.grid = m.grid;
-        o.box[0] = m.x0 + R[0]; o.box[1] = m.y0 + R[1]; o.box[2] = m.x1 + R[0]; o.box[3] = m.y1 + R[1];
-        o.es_c = m.es_c; o.es_n = m.es_n; o.cover = m.cover;
+        o.box[0] = m.x0 + R[0];
+        o.box[1] = m.y0 + R[1];
+        o.box[2] = m.x1 + R[0];
+        o.box[3] = m.y1 + R[1];
+        o.es_c = m.es_c;
+        o.es_n = m.es_n;
+        o.cover = m.cover;
         o.occ_frac = frac.empty() ? NAN : frac[i];
         o.rejected = keep.empty() ? 0 : !keep[i];
     }
@@ -1171,7 +1338,10 @@ SHARP_API int sharp_version(void) { return SHARP_VERSION; }
 
 SHARP_API void sharp_profile_ms(double *out16, int reset)
 {
-    for (int i = 0; i < 16; i++) { if (out16) out16[i] = g_stage_ms[i]; if (reset) g_stage_ms[i] = 0; }
+    for (int i = 0; i < 16; i++) {
+        if (out16) out16[i] = g_stage_ms[i];
+        if (reset) g_stage_ms[i] = 0;
+    }
 }
 
 SHARP_API const char *sharp_isa_name(int isa)
@@ -1185,7 +1355,10 @@ SHARP_API const char *sharp_isa_name(int isa)
 }
 
 SHARP_API int sharp_isa_available(int isa) { return isa >= 0 && isa <= best_isa() ? 1 : 0; }
-SHARP_API int sharp_get_isa(void) { return api_guard([] { return current_isa(); }); }
+SHARP_API int sharp_get_isa(void)
+{
+    return api_guard([] { return current_isa(); });
+}
 
 SHARP_API int sharp_set_isa(int isa)
 {
@@ -1201,11 +1374,21 @@ SHARP_API int sharp_set_isa(int isa)
     });
 }
 
-SHARP_API void sharp_model_default(sharp_model *m) { if (m) model_default(m); }
-SHARP_API void sharp_model_legacy(sharp_model *m) { if (m) model_legacy(m); }
+SHARP_API void sharp_model_default(sharp_model *m)
+{
+    if (m) model_default(m);
+}
+SHARP_API void sharp_model_legacy(sharp_model *m)
+{
+    if (m) model_legacy(m);
+}
 SHARP_API void sharp_model_get(sharp_model *m)
 {
-    if (m) (void)api_guard([&] { *m = model(); return SHARP_OK; });
+    if (m)
+        (void)api_guard([&] {
+            *m = model();
+            return SHARP_OK;
+        });
 }
 SHARP_API void sharp_model_set(const sharp_model *m)
 {
@@ -1219,7 +1402,11 @@ SHARP_API void sharp_model_set(const sharp_model *m)
 }
 SHARP_API void sharp_classify(sharp_features *f, float iso)
 {
-    if (f) (void)api_guard([&] { classify(f, iso, model()); return SHARP_OK; });
+    if (f)
+        (void)api_guard([&] {
+            classify(f, iso, model());
+            return SHARP_OK;
+        });
 }
 
 SHARP_API const char *sharp_band_name(int band)
@@ -1228,8 +1415,8 @@ SHARP_API const char *sharp_band_name(int band)
     return band >= 0 && band < 7 ? names[band] : "?";
 }
 
-SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
-                               const int box[4], float iso, sharp_features *out)
+SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
+                               sharp_features *out)
 {
     if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
     return api_guard([&] {
@@ -1242,8 +1429,8 @@ SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdif
     });
 }
 
-SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride,
-                                const int box[4], float iso, sharp_features *out)
+SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
+                                sharp_features *out)
 {
     if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
     return api_guard([&] {
@@ -1261,7 +1448,8 @@ SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff
         if (t.Y.size() < n) t.Y.resize(n);
         for (int y = 0; y < H; y++)
             memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
-        out->crop_w = W; out->crop_h = H;
+        out->crop_w = W;
+        out->crop_h = H;
         kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
         texture_finish(t.ws.tex, iso, params(), out);
         classify(out, iso, model());
@@ -1278,8 +1466,8 @@ SHARP_API void sharp_debug_free(sharp_debug *dbg)
 }
 
 /* sharp_measure_u8 / _f32 with the debug kernel: the same region, conversion and measurement */
-SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride,
-                                     const int box[4], float iso, sharp_features *out, sharp_debug *dbg)
+SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4],
+                                     float iso, sharp_features *out, sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
     if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
@@ -1299,8 +1487,8 @@ SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, 
     return rc;
 }
 
-SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride,
-                                      const int box[4], float iso, sharp_features *out, sharp_debug *dbg)
+SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride, const int box[4],
+                                      float iso, sharp_features *out, sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
     if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
@@ -1322,8 +1510,8 @@ SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, p
     return rc;
 }
 
-SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                    const uint8_t *mask, float iso, sharp_subject_features *out)
+SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride, const uint8_t *mask,
+                                    float iso, sharp_subject_features *out)
 {
     if (!image_ok(gray, width, height, stride, 1) || !mask || !out) return SHARP_E_ARG;
     return api_guard([&] { return measure_mask(gray, width, height, stride, mask, iso, out, nullptr); });
@@ -1368,7 +1556,10 @@ SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *he
         return SHARP_OK;
     });
 #else
-    (void)jpeg; (void)size; (void)width; (void)height;
+    (void)jpeg;
+    (void)size;
+    (void)width;
+    (void)height;
     return SHARP_E_JPEG;
 #endif
 }
@@ -1435,8 +1626,8 @@ SHARP_API int sharp_measure_cr3(const char *path, const int box[4], float iso, s
 #endif
 }
 
-SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int *boxes, const float *isos,
-                                      int threads, sharp_features *out, int *rc)
+SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int *boxes, const float *isos, int threads,
+                                      sharp_features *out, int *rc)
 {
     if (n <= 0 || !paths || !boxes || !out) return 0;
     if (threads <= 0) threads = (int)std::thread::hardware_concurrency();

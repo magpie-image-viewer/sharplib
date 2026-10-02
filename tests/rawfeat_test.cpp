@@ -12,10 +12,22 @@
 #include <vector>
 
 static int fails = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define CHECK(cond, ...)                                                                                               \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fails++;                                                                                                   \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                                \
+            printf(__VA_ARGS__);                                                                                       \
+            printf("\n");                                                                                              \
+        }                                                                                                              \
+    } while (0)
 
 static uint32_t rng = 7u;
-static uint32_t urand() { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
+static uint32_t urand()
+{
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+}
 static double gauss()
 {
     double s = 0;
@@ -89,11 +101,15 @@ static Ref reference(const uint16_t *m, int W, int H, ptrdiff_t stride, int cfa,
         double s = 0;
         int n = 0;
         for (int y = pr[p]; y < H; y += 2)
-            for (int x = pc[p]; x < W; x += 2) { s += m[y * stride + x] - black[p]; n++; }
+            for (int x = pc[p]; x < W; x += 2) {
+                s += m[y * stride + x] - black[p];
+                n++;
+            }
         r.mean[p] = s / n;
         for (int y = pr[p]; y < H; y += 2)
             for (int x = pc[p]; x < W; x += 2)
-                (p == 1 || p == 2 ? g : rb)[(size_t)y * W + x] = (m[y * stride + x] - black[p] - r.mean[p]) * hy[y] * hx[x];
+                (p == 1 || p == 2 ? g : rb)[(size_t)y * W + x] =
+                    (m[y * stride + x] - black[p] - r.mean[p]) * hy[y] * hx[x];
     }
     auto G = dft2(g, H, W), C = dft2(rb, H, W);
     for (int ky = 0; ky < H; ky++)
@@ -101,8 +117,16 @@ static Ref reference(const uint16_t *m, int W, int H, ptrdiff_t stride, int cfa,
             const double fy = (ky < H / 2 ? ky : ky - H) * (1.0 / H), fx = (kx < W / 2 ? kx : kx - W) * (1.0 / W);
             const double fr = std::hypot(fx, fy);
             const double X = std::real(G[(size_t)ky * W + kx] * std::conj(C[(size_t)ky * W + kx]));
-            if (fr >= 0.05 && fr < 0.1) { r.s_ref += X; r.n_ref += 1; r.abs_ref += std::fabs(X); }
-            if (fr >= 0.15 && fr < 0.25) { r.s_b2 += X; r.n_b2 += 1; r.abs_b2 += std::fabs(X); }
+            if (fr >= 0.05 && fr < 0.1) {
+                r.s_ref += X;
+                r.n_ref += 1;
+                r.abs_ref += std::fabs(X);
+            }
+            if (fr >= 0.15 && fr < 0.25) {
+                r.s_b2 += X;
+                r.n_b2 += 1;
+                r.abs_b2 += std::fabs(X);
+            }
         }
     return r;
 }
@@ -111,15 +135,16 @@ static bool near(double a, double b, double tol) { return std::fabs(a - b) <= to
 
 static void check_features(const sharp_rawfeat &f, const Ref &r, const double ob[4], double a, const char *what)
 {
-    const double w24 = r.w2 / 4, noise[4] = {(a * std::max(r.mean[0], 0.0) + ob[0]) * w24,
-                                             (a * std::max(r.mean[1], 0.0) + ob[1]) * w24,
-                                             (a * std::max(r.mean[2], 0.0) + ob[2]) * w24,
-                                             (a * std::max(r.mean[3], 0.0) + ob[3]) * w24};
+    const double w24 = r.w2 / 4,
+                 noise[4] = {(a * std::max(r.mean[0], 0.0) + ob[0]) * w24, (a * std::max(r.mean[1], 0.0) + ob[1]) * w24,
+                             (a * std::max(r.mean[2], 0.0) + ob[2]) * w24,
+                             (a * std::max(r.mean[3], 0.0) + ob[3]) * w24};
     const double vpb = (noise[1] + noise[2]) * (noise[0] + noise[3]);
     const double zr = r.s_ref / std::sqrt(std::max(vpb * r.n_ref, 1e-9));
     const double z2 = r.s_b2 / std::sqrt(std::max(vpb * r.n_b2, 1e-9));
     const double r2 = r.s_ref > 0 ? std::log10(std::max(r.s_b2, 1e-3 * std::fabs(r.s_ref)) / r.s_ref) : NAN;
-    const double v = (1 / std::pow(std::max(z2, 0.3), 2) + 1 / std::pow(std::max(zr, 0.3), 2)) / std::pow(std::log(10.0), 2);
+    const double v =
+        (1 / std::pow(std::max(z2, 0.3), 2) + 1 / std::pow(std::max(zr, 0.3), 2)) / std::pow(std::log(10.0), 2);
     const double post = ((std::isfinite(r2) ? r2 : -3.0) / v - 1.5 / 0.25) / (1 / v + 1 / 0.25);
     CHECK(f.n_ref == r.n_ref && f.n_b2 == r.n_b2, "%s cells %g %g vs %g %g", what, f.n_ref, f.n_b2, r.n_ref, r.n_b2);
     CHECK(near(f.s_ref, r.s_ref, 1e-10 * r.abs_ref), "%s s_ref %.12g vs %.12g", what, f.s_ref, r.s_ref);
@@ -143,8 +168,10 @@ int main()
     const int n = sharp_raw_noise_table(32, ti, ta);
     CHECK(n == 13 && ti[0] == 400 && ti[12] == 12800, "table n %d", n);
     CHECK(sharp_raw_noise_table(0, nullptr, nullptr) == n, "table size query");
-    CHECK(sharp_raw_noise_a(400, nullptr) == ta[0] && sharp_raw_noise_a(100, nullptr) == ta[0], "a at / below the table");
-    CHECK(sharp_raw_noise_a(12800, nullptr) == ta[12] && sharp_raw_noise_a(51200, nullptr) == ta[12], "a above the table");
+    CHECK(sharp_raw_noise_a(400, nullptr) == ta[0] && sharp_raw_noise_a(100, nullptr) == ta[0],
+          "a at / below the table");
+    CHECK(sharp_raw_noise_a(12800, nullptr) == ta[12] && sharp_raw_noise_a(51200, nullptr) == ta[12],
+          "a above the table");
     CHECK(near(sharp_raw_noise_a(7200, nullptr), 0.5 * (ta[9] + ta[10]), 1e-12), "a interpolated");
     CHECK(std::isnan(sharp_raw_noise_a(NAN, nullptr)), "a of NaN");
     const double xi[2] = {100, 200}, xa[2] = {1, 3}, bad[2] = {200, 100};
@@ -162,17 +189,21 @@ int main()
             char what[64];
             snprintf(what, sizeof what, "%dx%d cfa %d", W, H, cfa);
             sharp_rawfeat f;
-            CHECK(sharp_raw_lum_features(m.data(), W, H, W, cfa, black, ob, 3200, nullptr, 1, &f) == 0, "%s call", what);
+            CHECK(sharp_raw_lum_features(m.data(), W, H, W, cfa, black, ob, 3200, nullptr, 1, &f) == 0, "%s call",
+                  what);
             CHECK(f.version == SHARP_RAWFEAT_VERSION && f.width == (W & ~1) && f.height == (H & ~1), "%s size", what);
             Ref r = reference(m.data(), W, H, W, cfa, black);
             check_features(f, r, ob, sharp_raw_noise_a(3200, nullptr), what);
             /* bottom-up rows (negative stride) give the mirrored window: same values with the flipped phase */
             if (H % 2 == 0) {
                 std::vector<uint16_t> flip((size_t)W * H);
-                for (int y = 0; y < H; y++) std::copy(m.begin() + (size_t)y * W, m.begin() + (size_t)(y + 1) * W, flip.begin() + (size_t)(H - 1 - y) * W);
+                for (int y = 0; y < H; y++)
+                    std::copy(m.begin() + (size_t)y * W, m.begin() + (size_t)(y + 1) * W,
+                              flip.begin() + (size_t)(H - 1 - y) * W);
                 sharp_rawfeat g;
-                CHECK(sharp_raw_lum_features(flip.data() + (size_t)(H - 1) * W, W, H, -(ptrdiff_t)W, cfa, black, ob, 3200,
-                                             nullptr, 1, &g) == 0, "%s negative stride", what);
+                CHECK(sharp_raw_lum_features(flip.data() + (size_t)(H - 1) * W, W, H, -(ptrdiff_t)W, cfa, black, ob,
+                                             3200, nullptr, 1, &g) == 0,
+                      "%s negative stride", what);
                 CHECK(near(g.s_b2, f.s_b2, 1e-12 * r.abs_b2) && near(g.lum_r2post, f.lum_r2post, 1e-12),
                       "%s negative stride values", what);
             }
@@ -189,7 +220,7 @@ int main()
 
     /* ISA paths and threads agree with the scalar single-thread result */
     {
-        const int W = 612, H = 404;   /* half-res 306 x 202 = 61812 samples: threads engage */
+        const int W = 612, H = 404; /* half-res 306 x 202 = 61812 samples: threads engage */
         auto m = mosaic(W, H, 1, 20.0);
         sharp_rawfeat ref, f;
         CHECK(sharp_set_isa(SHARP_ISA_SCALAR) == SHARP_ISA_SCALAR, "set scalar");
@@ -198,10 +229,13 @@ int main()
             if (!sharp_isa_available(isa)) continue;
             CHECK(sharp_set_isa(isa) == isa, "set isa %d", isa);
             for (int th : {1, 0, 2, 4}) {
-                CHECK(sharp_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, th, &f) == 0, "isa %d", isa);
+                CHECK(sharp_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, th, &f) == 0, "isa %d",
+                      isa);
                 const double tol = isa == SHARP_ISA_SCALAR ? 0.0 : 1e-12;
-                CHECK(near(f.s_b2, ref.s_b2, tol * std::fabs(ref.s_ref)) && near(f.s_ref, ref.s_ref, tol * std::fabs(ref.s_ref)),
-                      "%s threads %d: s %.17g %.17g vs %.17g %.17g", sharp_isa_name(isa), th, f.s_ref, f.s_b2, ref.s_ref, ref.s_b2);
+                CHECK(near(f.s_b2, ref.s_b2, tol * std::fabs(ref.s_ref)) &&
+                          near(f.s_ref, ref.s_ref, tol * std::fabs(ref.s_ref)),
+                      "%s threads %d: s %.17g %.17g vs %.17g %.17g", sharp_isa_name(isa), th, f.s_ref, f.s_b2,
+                      ref.s_ref, ref.s_b2);
                 CHECK(near(f.lum_r2post, ref.lum_r2post, tol) && near(f.lum_z2_log10, ref.lum_z2_log10, tol),
                       "%s threads %d: features", sharp_isa_name(isa), th);
             }
@@ -214,7 +248,8 @@ int main()
         const int W = 37, H = 21;
         std::vector<uint16_t> o((size_t)W * H);
         for (int y = 0; y < H; y++)
-            for (int x = 0; x < W; x++) o[(size_t)y * W + x] = (uint16_t)(2048 + 3 * (x % 7) + 5 * gauss() + ((x & 1) ? 2 : 0));
+            for (int x = 0; x < W; x++)
+                o[(size_t)y * W + x] = (uint16_t)(2048 + 3 * (x % 7) + 5 * gauss() + ((x & 1) ? 2 : 0));
         for (int cfa = 0; cfa < 4; cfa++) {
             double v[4];
             CHECK(sharp_raw_ob_variance(o.data(), W, H, W, cfa, v) == 0, "ob call");
@@ -226,8 +261,15 @@ int main()
                 for (int x = pc[p]; x < W; x += 2) {
                     double s = 0;
                     int k = 0;
-                    for (int y = pr[p]; y < H; y += 2) { s += o[(size_t)y * W + x]; k++; }
-                    for (int y = pr[p]; y < H; y += 2) { double d = o[(size_t)y * W + x] - s / k; ss += d * d; cnt++; }
+                    for (int y = pr[p]; y < H; y += 2) {
+                        s += o[(size_t)y * W + x];
+                        k++;
+                    }
+                    for (int y = pr[p]; y < H; y += 2) {
+                        double d = o[(size_t)y * W + x] - s / k;
+                        ss += d * d;
+                        cnt++;
+                    }
                 }
                 CHECK(near(v[p], ss / cnt, 1e-10 * ss / cnt), "ob cfa %d plane %d %g vs %g", cfa, p, v[p], ss / cnt);
             }
@@ -239,25 +281,36 @@ int main()
         auto m = mosaic(64, 48, 0, 6.0);
         sharp_rawfeat f;
         const double nanb[4] = {NAN, 0, 0, 0};
-        CHECK(sharp_raw_lum_features(nullptr, 64, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "NULL win");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, 1, nullptr) == SHARP_E_ARG, "NULL out");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 63, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "short stride");
+        CHECK(sharp_raw_lum_features(nullptr, 64, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG,
+              "NULL win");
+        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, 1, nullptr) == SHARP_E_ARG,
+              "NULL out");
+        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 63, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG,
+              "short stride");
         CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 4, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "cfa 4");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, nanb, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "NaN black");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, nullptr, 800, nullptr, 1, &f) == SHARP_E_ARG, "NULL ob");
+        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, nanb, ob, 800, nullptr, 1, &f) == SHARP_E_ARG,
+              "NaN black");
+        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, nullptr, 800, nullptr, 1, &f) == SHARP_E_ARG,
+              "NULL ob");
         CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 0, nullptr, 1, &f) == SHARP_E_ARG, "iso 0");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, NAN, nullptr, 1, &f) == SHARP_E_ARG, "iso NaN");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, -1, &f) == SHARP_E_ARG, "threads -1");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, &tbad, 1, &f) == SHARP_E_ARG, "bad table");
+        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, NAN, nullptr, 1, &f) == SHARP_E_ARG,
+              "iso NaN");
+        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, -1, &f) == SHARP_E_ARG,
+              "threads -1");
+        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, &tbad, 1, &f) == SHARP_E_ARG,
+              "bad table");
         CHECK(sharp_raw_lum_features(m.data(), 64, 7, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_SMALL &&
-              f.width == 64 && f.height == 6 && std::isnan(f.lum_r2post) && std::isnan(f.lum_z2_log10), "small window");
+                  f.width == 64 && f.height == 6 && std::isnan(f.lum_r2post) && std::isnan(f.lum_z2_log10),
+              "small window");
         CHECK(sharp_raw_lum_features(m.data(), 9, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_OK &&
-              f.width == 8 && f.height == 48 && std::isfinite(f.lum_z2_log10), "9 px wide window uses 8");
+                  f.width == 8 && f.height == 48 && std::isfinite(f.lum_z2_log10),
+              "9 px wide window uses 8");
         double v[4];
         CHECK(sharp_raw_ob_variance(m.data(), 1, 48, 64, 0, v) == SHARP_E_SMALL, "ob too narrow");
         CHECK(sharp_raw_ob_variance(m.data(), 64, 48, 64, -1, v) == SHARP_E_ARG, "ob cfa");
         CHECK(sharp_raw_ob_variance(m.data(), 64, 48, 64, 0, nullptr) == SHARP_E_ARG, "ob NULL out");
-        CHECK(sharp_raw_noise_table(-1, ti, ta) == SHARP_E_ARG && sharp_raw_noise_table(2, nullptr, ta) == SHARP_E_ARG, "table args");
+        CHECK(sharp_raw_noise_table(-1, ti, ta) == SHARP_E_ARG && sharp_raw_noise_table(2, nullptr, ta) == SHARP_E_ARG,
+              "table args");
     }
 
     if (fails) {

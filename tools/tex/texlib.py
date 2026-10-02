@@ -16,16 +16,35 @@ Measure:
   tx   = max(T_2, 0) / T_3          when T_3 >= v G_3 (tx_ok), else NaN
 tx is a spectral slope of the texture above grain: defocus removes the finer band before the coarser.
 """
+
 import numpy as np, cv2
 
-NLF_SIGMA = [0.567, 0.681, 0.846, 0.975, 1.051, 1.048, 0.992, 0.918,
-             0.817, 0.801, 0.795, 0.793, 0.576, 0.446, 0.338, 0.231]
+NLF_SIGMA = [
+    0.567,
+    0.681,
+    0.846,
+    0.975,
+    1.051,
+    1.048,
+    0.992,
+    0.918,
+    0.817,
+    0.801,
+    0.795,
+    0.793,
+    0.576,
+    0.446,
+    0.338,
+    0.231,
+]
 
 
 def nlf2_table():
     t = np.zeros(256)
     for v in range(256):
-        u = (v - 8.0) / 16.0; i = int(np.floor(u)); f = u - i
+        u = (v - 8.0) / 16.0
+        i = int(np.floor(u))
+        f = u - i
         s = NLF_SIGMA[0] if i < 0 else NLF_SIGMA[15] if i >= 15 else (1 - f) * NLF_SIGMA[i] + f * NLF_SIGMA[i + 1]
         t[v] = s * s
     return t
@@ -43,7 +62,7 @@ def ops(Y):
     """Y float32 (H, W) -> dict(b2 full, Yb half, b3 half, RG half local range)"""
     H, W = Y.shape
     h, w = H // 2, W // 2
-    Yb = Y[:2 * h, :2 * w].reshape(h, 2, w, 2).mean(axis=(1, 3)).astype(np.float32)
+    Yb = Y[: 2 * h, : 2 * w].reshape(h, 2, w, 2).mean(axis=(1, 3)).astype(np.float32)
     b2 = gblur(Y, 1.0) - gblur(Y, 2.0)
     b3 = gblur(Yb, 1.0) - gblur(Yb, 2.0)
     b0 = Y - gblur(Y, 0.5)
@@ -60,12 +79,20 @@ def blocks(o):
     """per 16 px block: grey mean, mean local range, variance of b2 (16x16 full) and b3 (8x8 half)"""
     Yb, RG, b2, b3, b0 = o['Yb'], o['RG'], o['b2'], o['b3'], o['b0']
     nby, nbx = Yb.shape[0] // 8, Yb.shape[1] // 8
+
     def bh(a):  # half grid 8x8
-        return a[:nby * 8, :nbx * 8].reshape(nby, 8, nbx, 8)
+        return a[: nby * 8, : nbx * 8].reshape(nby, 8, nbx, 8)
+
     def bf(a):  # full grid 16x16
-        return a[:nby * 16, :nbx * 16].reshape(nby, 16, nbx, 16)
-    return dict(grey=bh(Yb).mean(axis=(1, 3)), rg=bh(RG).mean(axis=(1, 3)),
-                v2=bf(b2).var(axis=(1, 3)), v3=bh(b3).var(axis=(1, 3)), v0=bf(b0).var(axis=(1, 3)))
+        return a[: nby * 16, : nbx * 16].reshape(nby, 16, nbx, 16)
+
+    return dict(
+        grey=bh(Yb).mean(axis=(1, 3)),
+        rg=bh(RG).mean(axis=(1, 3)),
+        v2=bf(b2).var(axis=(1, 3)),
+        v3=bh(b3).var(axis=(1, 3)),
+        v0=bf(b0).var(axis=(1, 3)),
+    )
 
 
 def frame_k(o):
@@ -80,17 +107,21 @@ def frame_k(o):
 
 class Prior:
     """grain table E[iso][band][grey bin 0..15] (variance), linear in grey between bin centres"""
+
     def __init__(self, path):
         z = np.load(path)
-        self.iso = z['iso'].astype(float); self.E = z['E'].copy()
+        self.iso = z['iso'].astype(float)
+        self.E = z['E'].copy()
         for i in range(self.E.shape[0]):
             for b in range(self.E.shape[1]):
-                v = self.E[i, b]; ok = np.isfinite(v)
+                v = self.E[i, b]
+                ok = np.isfinite(v)
                 self.E[i, b] = np.interp(np.arange(16), np.where(ok)[0], v[ok])
 
     def table(self, iso, band):
         """grey-bin row at this ISO: log-linear in variance between the neighbouring table ISOs, clamped"""
-        L = np.log2(self.iso); x = np.log2(max(iso, 1.0))
+        L = np.log2(self.iso)
+        x = np.log2(max(iso, 1.0))
         if x <= L[0]:
             return self.E[0, band]
         if x >= L[-1]:
@@ -133,7 +164,8 @@ def measure(Y, box, iso, prior=None, m=0.1, v=0.25, use_frame=True, use_prior=Tr
         G.append(float(np.mean(np.minimum(f, p))))
     G2, G3, G0 = G
     s = min(max(E0 / G0, 1.0), smax) if np.isfinite(G0) and G0 > 0 else 1.0
-    T2 = E2 - (1 + m) * s * G2; T3 = E3 - (1 + m) * s * G3
+    T2 = E2 - (1 + m) * s * G2
+    T3 = E3 - (1 + m) * s * G3
     ok = bool(np.isfinite(T3) and T3 >= v * s * G3 and T3 > 0)
     tx = max(T2, 0.0) / T3 if ok else np.nan
     return dict(E2=E2, E3=E3, E0=E0, G2=G2, G3=G3, G0=G0, s=s, k2=k2, k3=k3, tx=tx, tx_ok=int(ok))

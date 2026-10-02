@@ -24,17 +24,15 @@ dn_fn dn_for_isa()
 }
 
 bool finite4(const double *v)
-{
-    return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]);
-}
+{ return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]); }
 
 bool params_ok(const sharp_dn_params &p)
 {
-    return p.est >= 0 && p.est <= 3 && p.gain >= 0 && p.gain <= 4 && (p.mono == 0 || p.mono == 1) &&
-           p.smooth >= 0 && p.smooth <= 4 && (p.calib == 0 || p.calib == 1) && (p.dc == 0 || p.dc == 1) &&
-           p.sectors >= 1 && p.sectors <= 16 && std::isfinite(p.k_sig) && std::isfinite(p.nscale) &&
-           p.nscale >= 0 && std::isfinite(p.taper) && p.taper > 0 && p.taper <= 0.5 && std::isfinite(p.wmin) &&
-           p.wmin >= 0 && p.wmin <= 1;
+    return p.est >= 0 && p.est <= 3 && p.gain >= 0 && p.gain <= 4 && (p.mono == 0 || p.mono == 1) && p.smooth >= 0 &&
+           p.smooth <= 4 && (p.calib == 0 || p.calib == 1) && (p.dc == 0 || p.dc == 1) && p.sectors >= 1 &&
+           p.sectors <= 16 && std::isfinite(p.k_sig) && std::isfinite(p.nscale) && p.nscale >= 0 &&
+           std::isfinite(p.taper) && p.taper > 0 && p.taper <= 0.5 && std::isfinite(p.wmin) && p.wmin >= 0 &&
+           p.wmin <= 1;
 }
 
 } // namespace
@@ -62,9 +60,9 @@ SHARP_API void sharp_dn_params_default(sharp_dn_params *p)
 }
 
 SHARP_API int sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
-                                     const double black[4], const double gain[4], const double ob_var[4],
-                                     double iso, const sharp_raw_noise *noise, const sharp_dn_params *par,
-                                     int threads, float *out, ptrdiff_t out_stride, sharp_dn_info *info)
+                                     const double black[4], const double gain[4], const double ob_var[4], double iso,
+                                     const sharp_raw_noise *noise, const sharp_dn_params *par, int threads, float *out,
+                                     ptrdiff_t out_stride, sharp_dn_info *info)
 {
     sharp_dn_params p;
     if (par) p = *par;

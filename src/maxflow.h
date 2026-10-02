@@ -29,7 +29,7 @@
 namespace sharp {
 
 class MaxFlow {
-public:
+  public:
     typedef int32_t cap_t;
 
     MaxFlow(int n, int edge_hint)
@@ -69,9 +69,15 @@ public:
             v.next = -1;
             v.ts = 0;
             if (v.tr > 0) {
-                v.sink = 0; v.parent = TERMINAL; set_active(i); v.dist = 1;
+                v.sink = 0;
+                v.parent = TERMINAL;
+                set_active(i);
+                v.dist = 1;
             } else if (v.tr < 0) {
-                v.sink = 1; v.parent = TERMINAL; set_active(i); v.dist = 1;
+                v.sink = 1;
+                v.parent = TERMINAL;
+                set_active(i);
+                v.dist = 1;
             } else {
                 v.parent = NONE;
             }
@@ -95,11 +101,19 @@ public:
                     int j = arcs_[a].head;
                     Node &u = nodes_[j];
                     if (u.parent == NONE) {
-                        u.sink = 0; u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1; set_active(j);
+                        u.sink = 0;
+                        u.parent = a ^ 1;
+                        u.phead = i;
+                        u.ts = v.ts;
+                        u.dist = v.dist + 1;
+                        set_active(j);
                     } else if (u.sink) {
                         break;
                     } else if (u.ts <= v.ts && u.dist > v.dist) {
-                        u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1;
+                        u.parent = a ^ 1;
+                        u.phead = i;
+                        u.ts = v.ts;
+                        u.dist = v.dist + 1;
                     }
                 }
             } else {
@@ -108,12 +122,20 @@ public:
                     int j = arcs_[a].head;
                     Node &u = nodes_[j];
                     if (u.parent == NONE) {
-                        u.sink = 1; u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1; set_active(j);
+                        u.sink = 1;
+                        u.parent = a ^ 1;
+                        u.phead = i;
+                        u.ts = v.ts;
+                        u.dist = v.dist + 1;
+                        set_active(j);
                     } else if (!u.sink) {
                         a = a ^ 1;
                         break;
                     } else if (u.ts <= v.ts && u.dist > v.dist) {
-                        u.parent = a ^ 1; u.phead = i; u.ts = v.ts; u.dist = v.dist + 1;
+                        u.parent = a ^ 1;
+                        u.phead = i;
+                        u.ts = v.ts;
+                        u.dist = v.dist + 1;
                     }
                 }
             }
@@ -139,7 +161,7 @@ public:
     /* after run(): 1 when node i ends on the source side (free nodes count as the sink side) */
     int is_source(int i) const { return nodes_[i].parent != NONE && !nodes_[i].sink; }
 
-private:
+  private:
     enum { NONE = -1, TERMINAL = -2, ORPHAN = -3 };
     static const int INF_D = 1 << 30;
     struct Node {
@@ -251,15 +273,28 @@ private:
             int d = 0;
             for (;;) {
                 Node &u = nodes_[j];
-                if (u.ts == time_) { d += u.dist; break; }
+                if (u.ts == time_) {
+                    d += u.dist;
+                    break;
+                }
                 int a = u.parent;
                 d++;
-                if (a == TERMINAL) { u.ts = time_; u.dist = 1; break; }
-                if (a == ORPHAN) { d = INF_D; break; }
+                if (a == TERMINAL) {
+                    u.ts = time_;
+                    u.dist = 1;
+                    break;
+                }
+                if (a == ORPHAN) {
+                    d = INF_D;
+                    break;
+                }
                 j = u.phead;
             }
             if (d < INF_D) {
-                if (d < d_min) { a0_min = a0; d_min = d; }
+                if (d < d_min) {
+                    a0_min = a0;
+                    d_min = d;
+                }
                 for (j = arcs_[a0].head; nodes_[j].ts != time_; j = nodes_[j].phead) {
                     nodes_[j].ts = time_;
                     nodes_[j].dist = d--;

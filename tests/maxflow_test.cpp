@@ -10,10 +10,22 @@
 #include <vector>
 
 static int fails = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define CHECK(cond, ...)                                                                                               \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fails++;                                                                                                   \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                                \
+            printf(__VA_ARGS__);                                                                                       \
+            printf("\n");                                                                                              \
+        }                                                                                                              \
+    } while (0)
 
 static uint32_t rng = 2024u;
-static uint32_t urand() { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
+static uint32_t urand()
+{
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+}
 
 struct Graph {
     int n = 0;
@@ -36,7 +48,8 @@ static Graph grid(int w, int h, int mode)
         for (int x = 0; x < w; x++) {
             int i = y * w + x;
             int u = mode == 2 ? (int)(urand() % 5) - 2 : (int)(urand() % 129) - 64;   /* net unary, small */
-            if (u > 0) g.cs[i] = u; else g.ck[i] = -u;
+            if (u > 0) g.cs[i] = u;
+            else g.ck[i] = -u;
             if (urand() % 97 == 0) g.cs[i] = 1 << 24;
             for (int d = 0; d < 4; d++) {
                 int xx = x + DX[d], yy = y + DY[d];
@@ -45,7 +58,9 @@ static Graph grid(int w, int h, int mode)
                 if (d >= 2) c = c * 7 / 10;
                 if (mode == 2) c = 64;
                 if (c <= 0) continue;
-                g.ei.push_back(i); g.ej.push_back(yy * w + xx); g.ec.push_back(c);
+                g.ei.push_back(i);
+                g.ej.push_back(yy * w + xx);
+                g.ec.push_back(c);
             }
         }
     return g;
@@ -56,12 +71,17 @@ static Graph grid(int w, int h, int mode)
 static std::vector<uint8_t> dinic_cut(const Graph &G, int64_t *flow)
 {
     const int S = G.n, T = G.n + 1, N = G.n + 2;
-    struct E { int to; int64_t c; };
+    struct E {
+        int to;
+        int64_t c;
+    };
     std::vector<E> es;
     std::vector<std::vector<int>> adj(N);
     auto add = [&](int a, int b, int64_t c, int64_t rc) {
-        adj[a].push_back((int)es.size()); es.push_back({b, c});
-        adj[b].push_back((int)es.size()); es.push_back({a, rc});
+        adj[a].push_back((int)es.size());
+        es.push_back({b, c});
+        adj[b].push_back((int)es.size());
+        es.push_back({a, rc});
     };
     for (int i = 0; i < G.n; i++) {
         if (G.cs[i]) add(S, i, G.cs[i], 0);
@@ -73,11 +93,16 @@ static std::vector<uint8_t> dinic_cut(const Graph &G, int64_t *flow)
     for (;;) {
         std::fill(lvl.begin(), lvl.end(), -1);
         std::queue<int> q;
-        lvl[S] = 0; q.push(S);
+        lvl[S] = 0;
+        q.push(S);
         while (!q.empty()) {
-            int v = q.front(); q.pop();
+            int v = q.front();
+            q.pop();
             for (int e : adj[v])
-                if (es[e].c > 0 && lvl[es[e].to] < 0) { lvl[es[e].to] = lvl[v] + 1; q.push(es[e].to); }
+                if (es[e].c > 0 && lvl[es[e].to] < 0) {
+                    lvl[es[e].to] = lvl[v] + 1;
+                    q.push(es[e].to);
+                }
         }
         if (lvl[T] < 0) break;
         std::fill(it.begin(), it.end(), 0);
@@ -87,16 +112,25 @@ static std::vector<uint8_t> dinic_cut(const Graph &G, int64_t *flow)
             int v = S;
             bool found = false;
             while (true) {
-                if (v == T) { found = true; break; }
+                if (v == T) {
+                    found = true;
+                    break;
+                }
                 bool adv = false;
                 for (; it[v] < (int)adj[v].size(); it[v]++) {
                     int e = adj[v][it[v]];
-                    if (es[e].c > 0 && lvl[es[e].to] == lvl[v] + 1) { path.push_back(e); v = es[e].to; adv = true; break; }
+                    if (es[e].c > 0 && lvl[es[e].to] == lvl[v] + 1) {
+                        path.push_back(e);
+                        v = es[e].to;
+                        adv = true;
+                        break;
+                    }
                 }
                 if (!adv) {
                     if (v == S) break;
                     lvl[v] = -1;   /* dead end */
-                    int e = path.back(); path.pop_back();
+                    int e = path.back();
+                    path.pop_back();
                     v = es[e ^ 1].to;
                     it[v]++;
                 }
@@ -104,17 +138,25 @@ static std::vector<uint8_t> dinic_cut(const Graph &G, int64_t *flow)
             if (!found) break;
             int64_t b = INT64_MAX;
             for (int e : path) b = std::min(b, es[e].c);
-            for (int e : path) { es[e].c -= b; es[e ^ 1].c += b; }
+            for (int e : path) {
+                es[e].c -= b;
+                es[e ^ 1].c += b;
+            }
             total += b;
         }
     }
     std::vector<uint8_t> src(G.n, 0), seen(N, 0);
     std::queue<int> q;
-    seen[S] = 1; q.push(S);
+    seen[S] = 1;
+    q.push(S);
     while (!q.empty()) {
-        int v = q.front(); q.pop();
+        int v = q.front();
+        q.pop();
         for (int e : adj[v])
-            if (es[e].c > 0 && !seen[es[e].to]) { seen[es[e].to] = 1; q.push(es[e].to); }
+            if (es[e].c > 0 && !seen[es[e].to]) {
+                seen[es[e].to] = 1;
+                q.push(es[e].to);
+            }
     }
     for (int i = 0; i < G.n; i++) src[i] = seen[i];
     *flow = total;
@@ -141,7 +183,8 @@ static void test_against_reference()
                 Graph G = grid(sz[0], sz[1], flat);
                 int64_t f0 = 0, f1 = 0;
                 std::vector<uint8_t> a = dinic_cut(G, &f0), b = bk_cut(G, &f1);
-                CHECK(f0 == f1, "flow %lld vs reference %lld (%dx%d flat %d)", (long long)f1, (long long)f0, sz[0], sz[1], flat);
+                CHECK(f0 == f1, "flow %lld vs reference %lld (%dx%d flat %d)", (long long)f1, (long long)f0, sz[0],
+                      sz[1], flat);
                 CHECK(a == b, "cut differs from the reference (%dx%d flat %d)", sz[0], sz[1], flat);
             }
 }
@@ -193,7 +236,10 @@ int main()
 {
     test_against_reference();
     test_reuse();
-    if (fails) { printf("%d failure(s)\n", fails); return 1; }
+    if (fails) {
+        printf("%d failure(s)\n", fails);
+        return 1;
+    }
     printf("maxflow_test: all passed\n");
     return 0;
 }

@@ -13,10 +13,22 @@
 #include <vector>
 
 static int fails = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define CHECK(cond, ...)                                                                                               \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fails++;                                                                                                   \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                                \
+            printf(__VA_ARGS__);                                                                                       \
+            printf("\n");                                                                                              \
+        }                                                                                                              \
+    } while (0)
 
 static uint32_t rng = 7u;
-static uint32_t urand() { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
+static uint32_t urand()
+{
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+}
 
 /* smooth random texture: sum of a few random sinusoids plus a little noise, 0..255 */
 static std::vector<uint8_t> texture(int w, int h)
@@ -24,7 +36,8 @@ static std::vector<uint8_t> texture(int w, int h)
     std::vector<uint8_t> im((size_t)w * h);
     double fx[6], fy[6], ph[6];
     for (int i = 0; i < 6; i++) {
-        fx[i] = 0.02 + (urand() % 1000) * 1e-4; fy[i] = 0.02 + (urand() % 1000) * 1e-4;
+        fx[i] = 0.02 + (urand() % 1000) * 1e-4;
+        fy[i] = 0.02 + (urand() % 1000) * 1e-4;
         ph[i] = (urand() % 628) * 0.01;
     }
     for (int y = 0; y < h; y++)
@@ -51,14 +64,13 @@ int main()
     /* found where it was cut: from an offset prediction, weighted and unweighted, one and three scales */
     for (int wv = 0; wv < 2; wv++) {
         const uint8_t *wp = wv ? wgt.data() : nullptr;
-        int n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wp, TW, cx + 9, cy - 7, 20, 20, s3, 3,
-                                  6, pk);
+        int n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wp, TW, cx + 9, cy - 7, 20, 20, s3, 3, 6,
+                                  pk);
         CHECK(n >= 1, "peaks n %d (weights %d)", n, wv);
         if (n >= 1) {
             CHECK(std::fabs(pk[0] - cx) <= 0.5f && std::fabs(pk[1] - cy) <= 0.5f && pk[2] == 1.f && pk[3] > 0.999f,
                   "best peak (%g, %g) scale %g score %g, want (%g, %g) 1 1", pk[0], pk[1], pk[2], pk[3], cx, cy);
-            for (int j = 1; j < n; j++)
-                CHECK(pk[4 * j + 3] <= pk[4 * (j - 1) + 3], "peaks not best first at %d", j);
+            for (int j = 1; j < n; j++) CHECK(pk[4 * j + 3] <= pk[4 * (j - 1) + 3], "peaks not best first at %d", j);
         }
         int rc = sharp_track_match(img.data(), W, H, W, tpl.data(), TW, TH, TW, wp, TW, cx, cy, 10, 10, s1, 1, o8);
         CHECK(rc == SHARP_OK && std::fabs(o8[0] - cx) <= 0.5f && std::fabs(o8[1] - cy) <= 0.5f && o8[3] > 0.999f,
@@ -66,8 +78,7 @@ int main()
         CHECK(rc != SHARP_OK || o8[4] < o8[3], "match second %g not below best %g", o8[4], o8[3]);
     }
     /* a window at the image edge, and a prediction far outside it: clipped, no out-of-bounds read */
-    int n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, 0, 0, 30, 30, s3, 3, 6,
-                              pk);
+    int n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, 0, 0, 30, 30, s3, 3, 6, pk);
     CHECK(n >= 1 || n == SHARP_E_SMALL, "corner window: %d", n);
     n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, -5000, 9000, 30, 30, s3, 3, 6,
                           pk);
@@ -86,7 +97,8 @@ int main()
         n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, b, s1, 1, 6, pk);
         CHECK(n < 0 || b == 1e30f, "ry %g: %d", b, n);
         const float sb[2] = {1.f, b};
-        n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, sb, 2, 6, pk);
+        n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, sb, 2, 6,
+                              pk);
         CHECK(b == 1e30f ? n >= 1 : n < 0, "scale %g: %d", b, n);     /* too big a scale is skipped */
     }
     /* a huge radius is a whole-image search, not an overflow */
@@ -96,9 +108,11 @@ int main()
           pk[0], pk[1]);
     const float zero[1] = {0.f}, neg[1] = {-1.f};
     CHECK(sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, zero, 1, 6,
-                            pk) < 0, "scale 0 accepted");
+                            pk) < 0,
+          "scale 0 accepted");
     CHECK(sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, neg, 1, 6,
-                            pk) < 0, "scale -1 accepted");
+                            pk) < 0,
+          "scale -1 accepted");
     /* a template larger than the image at every scale: nothing to search */
     std::vector<uint8_t> big((size_t)(W + 8) * (H + 8), 100);
     n = sharp_track_peaks(img.data(), W, H, W, big.data(), W + 8, H + 8, W + 8, nullptr, 0, cx, cy, 10, 10, s1, 1, 6,
@@ -116,13 +130,17 @@ int main()
     CHECK(n == SHARP_E_SMALL, "zero weights: %d", n);
     /* argument checks */
     CHECK(sharp_track_peaks(nullptr, W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 6, pk) ==
-          SHARP_E_ARG, "null image");
+              SHARP_E_ARG,
+          "null image");
     CHECK(sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 0, pk) ==
-          SHARP_E_ARG, "k 0");
+              SHARP_E_ARG,
+          "k 0");
     CHECK(sharp_track_peaks(img.data(), W, H, W - 1, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 6,
-                            pk) == SHARP_E_ARG, "stride < w");
-    CHECK(sharp_track_match(img.data(), W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1,
-                            nullptr) == SHARP_E_ARG, "null out8");
+                            pk) == SHARP_E_ARG,
+          "stride < w");
+    CHECK(sharp_track_match(img.data(), W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, nullptr) ==
+              SHARP_E_ARG,
+          "null out8");
     /* the smallest sizes the checks allow */
     std::vector<uint8_t> small = texture(8, 8);
     n = sharp_track_peaks(small.data(), 8, 8, 8, small.data(), 4, 4, 8, nullptr, 0, 2, 2, 8, 8, s3, 3, 6, pk);

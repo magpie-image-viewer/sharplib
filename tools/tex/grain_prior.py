@@ -6,6 +6,7 @@ frames of that ISO. Input: the blocks/ written by extract_real2.py.
 
     grain_prior.py BLOCKS_DIR INDEX.csv OUT.npz --series B,C,D
 """
+
 import argparse, os
 import numpy as np, pandas as pd
 
@@ -14,8 +15,11 @@ BANDS = ['b0', 'b1', 'b2', 'b3', 'hp']
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('blocks'); ap.add_argument('index'); ap.add_argument('out')
-    ap.add_argument('--manifest'); ap.add_argument('--series', default='B,C,D')
+    ap.add_argument('blocks')
+    ap.add_argument('index')
+    ap.add_argument('out')
+    ap.add_argument('--manifest')
+    ap.add_argument('--series', default='B,C,D')
     a = ap.parse_args()
     m = pd.read_csv(a.manifest)
     m = m[m.series.isin(a.series.split(',')) & (m.exclude.isna() | (m.exclude == 0))]

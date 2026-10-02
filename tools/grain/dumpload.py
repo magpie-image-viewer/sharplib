@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Load SHARP_GRAIN_DUMP block files into per-frame estimator tables (hiso-grain experiments)."""
+
 import numpy as np, pandas as pd
 
 OPS = ['hp', 'dog', 'gy', 'g2', 'g05']
@@ -24,6 +25,6 @@ def estimators(d, quants=(0.02, 0.05, 0.1, 0.25)):
             r[f'base_{op}'] = max(np.median(v), 0) if len(v) else np.nan
             a = g[op].dropna().to_numpy()
             for q in quants:
-                r[f'q{int(q*100):02d}_{op}'] = max(np.quantile(a, q), 0) if len(a) else np.nan
+                r[f'q{int(q * 100):02d}_{op}'] = max(np.quantile(a, q), 0) if len(a) else np.nan
         rows.append(r)
     return pd.DataFrame(rows)

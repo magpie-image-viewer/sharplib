@@ -57,7 +57,12 @@ namespace {
 struct Img {
     int w = 0, h = 0;
     std::vector<float> p;
-    void init(int W, int H) { w = W; h = H; p.assign((size_t)W * H, 0.0f); }
+    void init(int W, int H)
+    {
+        w = W;
+        h = H;
+        p.assign((size_t)W * H, 0.0f);
+    }
     float *row(int y) { return p.data() + (size_t)y * w; }
     const float *row(int y) const { return p.data() + (size_t)y * w; }
 };
@@ -102,7 +107,10 @@ void conv_h(const Img &in, const std::vector<float> &k, int r, Img &out)
     std::vector<float> buf((size_t)in.w + 2 * r);
     for (int y = 0; y < in.h; y++) {
         const float *s = in.row(y);
-        for (int i = 0; i < r; i++) { buf[i] = s[0]; buf[(size_t)in.w + r + i] = s[in.w - 1]; }
+        for (int i = 0; i < r; i++) {
+            buf[i] = s[0];
+            buf[(size_t)in.w + r + i] = s[in.w - 1];
+        }
         std::memcpy(&buf[r], s, sizeof(float) * in.w);
         float *o = out.row(y);
         for (int x = 0; x < in.w; x++) o[x] = 0.0f;
@@ -149,7 +157,8 @@ float noise_est(const Img &I)
     for (int y = 1; y + 1 < I.h; y += st) {
         const float *a = I.row(y - 1), *b = I.row(y), *c = I.row(y + 1);
         for (int x = 1; x + 1 < I.w; x += st) {
-            float m = a[x - 1] - 2 * a[x] + a[x + 1] - 2 * (b[x - 1] - 2 * b[x] + b[x + 1]) + c[x - 1] - 2 * c[x] + c[x + 1];
+            float m =
+                a[x - 1] - 2 * a[x] + a[x + 1] - 2 * (b[x - 1] - 2 * b[x] + b[x + 1]) + c[x - 1] - 2 * c[x] + c[x + 1];
             v.push_back(std::fabs(m));
         }
     }
@@ -199,7 +208,10 @@ const Table &table()
                 double gb = -1;
                 for (int i = c - 4; i <= c + 4; i++) {
                     double g = resp(T.k2, i);
-                    if (g > gb) { gb = g; ib = i; }
+                    if (g > gb) {
+                        gb = g;
+                        ib = i;
+                    }
                 }
                 double g1 = std::max(resp(T.k1, ib), std::max(resp(T.k1, ib - 1), resp(T.k1, ib + 1)));
                 racc += g1 / gb;
@@ -215,12 +227,19 @@ const Table &table()
 /* s for a ratio r (level px), and ds/dR there; s < 0 when r is below the table (blur beyond 8) */
 float table_inv(const Table &T, float r, float *slope)
 {
-    if (r >= T.R[0]) { *slope = TS / (T.R[0] - T.R[1]); return 0.0f; }
-    if (r <= T.R[TN - 1]) { *slope = 0; return -1.0f; }
+    if (r >= T.R[0]) {
+        *slope = TS / (T.R[0] - T.R[1]);
+        return 0.0f;
+    }
+    if (r <= T.R[TN - 1]) {
+        *slope = 0;
+        return -1.0f;
+    }
     int lo = 0, hi = TN - 1;           /* R[lo] > r >= R[hi] */
     while (hi - lo > 1) {
         int m = (lo + hi) / 2;
-        if (T.R[m] > r) lo = m; else hi = m;
+        if (T.R[m] > r) lo = m;
+        else hi = m;
     }
     float t = (T.R[lo] - r) / (T.R[lo] - T.R[hi]);
     *slope = TS / (T.R[lo] - T.R[hi]);
@@ -228,29 +247,44 @@ float table_inv(const Table &T, float r, float *slope)
 }
 
 /* recursive domain-transform filter, one horizontal and one vertical pass on a (num, den) pair */
-void rf_pass(std::vector<float> &num, std::vector<float> &den, const std::vector<float> &dh, const std::vector<float> &dv,
-             int w, int h, float sig_h)
+void rf_pass(std::vector<float> &num, std::vector<float> &den, const std::vector<float> &dh,
+             const std::vector<float> &dv, int w, int h, float sig_h)
 {
     const float a = std::exp(-std::sqrt(2.0f) / sig_h);
     std::vector<float> wh((size_t)w * h), wv((size_t)w * h);
-    for (size_t i = 0; i < wh.size(); i++) { wh[i] = std::pow(a, dh[i]); wv[i] = std::pow(a, dv[i]); }
+    for (size_t i = 0; i < wh.size(); i++) {
+        wh[i] = std::pow(a, dh[i]);
+        wv[i] = std::pow(a, dv[i]);
+    }
     /* horizontal: dh[y*w+x] = domain distance between x-1 and x */
     for (int y = 0; y < h; y++) {
         float *n = &num[(size_t)y * w], *d = &den[(size_t)y * w];
         const float *ww = &wh[(size_t)y * w];
-        for (int x = 1; x < w; x++) { n[x] += ww[x] * (n[x - 1] - n[x]); d[x] += ww[x] * (d[x - 1] - d[x]); }
-        for (int x = w - 2; x >= 0; x--) { n[x] += ww[x + 1] * (n[x + 1] - n[x]); d[x] += ww[x + 1] * (d[x + 1] - d[x]); }
+        for (int x = 1; x < w; x++) {
+            n[x] += ww[x] * (n[x - 1] - n[x]);
+            d[x] += ww[x] * (d[x - 1] - d[x]);
+        }
+        for (int x = w - 2; x >= 0; x--) {
+            n[x] += ww[x + 1] * (n[x + 1] - n[x]);
+            d[x] += ww[x + 1] * (d[x + 1] - d[x]);
+        }
     }
     /* vertical: dv[y*w+x] = domain distance between y-1 and y */
     for (int y = 1; y < h; y++) {
         float *n = &num[(size_t)y * w], *d = &den[(size_t)y * w];
         const float *np = n - w, *dp = d - w, *ww = &wv[(size_t)y * w];
-        for (int x = 0; x < w; x++) { n[x] += ww[x] * (np[x] - n[x]); d[x] += ww[x] * (dp[x] - d[x]); }
+        for (int x = 0; x < w; x++) {
+            n[x] += ww[x] * (np[x] - n[x]);
+            d[x] += ww[x] * (dp[x] - d[x]);
+        }
     }
     for (int y = h - 2; y >= 0; y--) {
         float *n = &num[(size_t)y * w], *d = &den[(size_t)y * w];
         const float *nn = n + w, *dn = d + w, *ww = &wv[(size_t)(y + 1) * w];
-        for (int x = 0; x < w; x++) { n[x] += ww[x] * (nn[x] - n[x]); d[x] += ww[x] * (dn[x] - d[x]); }
+        for (int x = 0; x < w; x++) {
+            n[x] += ww[x] * (nn[x] - n[x]);
+            d[x] += ww[x] * (dn[x] - d[x]);
+        }
     }
 }
 
@@ -272,16 +306,21 @@ void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
         for (int y = 0; y < h; y++) {
             std::fill(bk.begin(), bk.end(), -INFINITY);
             std::memcpy(&bk[r], key.row(y), sizeof(float) * w);
-            if (hp) { std::fill(bp.begin(), bp.end(), 0.0f); std::memcpy(&bp[r], pay->row(y), sizeof(float) * w); }
+            if (hp) {
+                std::fill(bp.begin(), bp.end(), 0.0f);
+                std::memcpy(&bp[r], pay->row(y), sizeof(float) * w);
+            }
             for (int j0 = 0; j0 < N; j0 += L) {
                 const int j1 = std::min(N, j0 + L);
-                pk[j0] = bk[j0]; pp[j0] = hp ? bp[j0] : 0.0f;
+                pk[j0] = bk[j0];
+                pp[j0] = hp ? bp[j0] : 0.0f;
                 for (int j = j0 + 1; j < j1; j++) {
                     const bool keep = pk[j - 1] >= bk[j];
                     pk[j] = keep ? pk[j - 1] : bk[j];
                     if (hp) pp[j] = keep ? pp[j - 1] : bp[j];
                 }
-                sk[j1 - 1] = bk[j1 - 1]; sp[j1 - 1] = hp ? bp[j1 - 1] : 0.0f;
+                sk[j1 - 1] = bk[j1 - 1];
+                sp[j1 - 1] = hp ? bp[j1 - 1] : 0.0f;
                 for (int j = j1 - 2; j >= j0; j--) {
                     const bool keep = sk[j + 1] > bk[j];
                     sk[j] = keep ? sk[j + 1] : bk[j];
@@ -299,10 +338,19 @@ void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
     /* columns: the same over padded row indices, vectorised across x */
     const int N = h + 2 * r;
     std::vector<float> PK((size_t)N * w), SK((size_t)N * w), PP, SP;
-    if (hp) { PP.resize((size_t)N * w); SP.resize((size_t)N * w); }
+    if (hp) {
+        PP.resize((size_t)N * w);
+        SP.resize((size_t)N * w);
+    }
     std::vector<float> ninf(w, -INFINITY), zero(w, 0.0f);
-    auto K = [&](int j) { int y = j - r; return (y >= 0 && y < h) ? k1.row(y) : ninf.data(); };
-    auto Pr = [&](int j) { int y = j - r; return (y >= 0 && y < h) ? p1.row(y) : zero.data(); };
+    auto K = [&](int j) {
+        int y = j - r;
+        return (y >= 0 && y < h) ? k1.row(y) : ninf.data();
+    };
+    auto Pr = [&](int j) {
+        int y = j - r;
+        return (y >= 0 && y < h) ? p1.row(y) : zero.data();
+    };
     for (int j0 = 0; j0 < N; j0 += L) {
         const int j1 = std::min(N, j0 + L);
         std::memcpy(&PK[(size_t)j0 * w], K(j0), sizeof(float) * w);
@@ -313,7 +361,11 @@ void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
             if (hp) {
                 const float *ap = &PP[(size_t)(j - 1) * w], *bpv = Pr(j);
                 float *op = &PP[(size_t)j * w];
-                for (int x = 0; x < w; x++) { const bool keep = a[x] >= b[x]; o[x] = keep ? a[x] : b[x]; op[x] = keep ? ap[x] : bpv[x]; }
+                for (int x = 0; x < w; x++) {
+                    const bool keep = a[x] >= b[x];
+                    o[x] = keep ? a[x] : b[x];
+                    op[x] = keep ? ap[x] : bpv[x];
+                }
             } else
                 for (int x = 0; x < w; x++) o[x] = std::max(a[x], b[x]);
         }
@@ -325,7 +377,11 @@ void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
             if (hp) {
                 const float *ap = &SP[(size_t)(j + 1) * w], *bpv = Pr(j);
                 float *op = &SP[(size_t)j * w];
-                for (int x = 0; x < w; x++) { const bool keep = a[x] > b[x]; o[x] = keep ? a[x] : b[x]; op[x] = keep ? ap[x] : bpv[x]; }
+                for (int x = 0; x < w; x++) {
+                    const bool keep = a[x] > b[x];
+                    o[x] = keep ? a[x] : b[x];
+                    op[x] = keep ? ap[x] : bpv[x];
+                }
             } else
                 for (int x = 0; x < w; x++) o[x] = std::max(a[x], b[x]);
         }
@@ -338,7 +394,11 @@ void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
         if (hp) {
             const float *sp_ = &SP[(size_t)y * w], *ppv = &PP[(size_t)(y + 2 * r) * w];
             float *op = opay->row(y);
-            for (int x = 0; x < w; x++) { const bool left = s[x] >= pv[x]; o[x] = left ? s[x] : pv[x]; op[x] = left ? sp_[x] : ppv[x]; }
+            for (int x = 0; x < w; x++) {
+                const bool left = s[x] >= pv[x];
+                o[x] = left ? s[x] : pv[x];
+                op[x] = left ? sp_[x] : ppv[x];
+            }
         } else
             for (int x = 0; x < w; x++) o[x] = std::max(s[x], pv[x]);
     }
@@ -347,7 +407,10 @@ void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
 /* running max (mx = true) or min over a (2 r + 1)^2 window, borders clipped */
 void run_ext(const Img &in, int r, bool mx, Img &out, Img &tmp)
 {
-    if (mx) { run_argmax(in, nullptr, r, out, nullptr); return; }
+    if (mx) {
+        run_argmax(in, nullptr, r, out, nullptr);
+        return;
+    }
     tmp.init(in.w, in.h);
     for (size_t i = 0; i < in.p.size(); i++) tmp.p[i] = -in.p[i];
     run_argmax(tmp, nullptr, r, out, nullptr);
@@ -398,7 +461,8 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
         for (int cx = 0; cx < gw; cx++) {
             const size_t ci = (size_t)cy * gw + cx;
             if (have[ci]) continue;
-            const int x = std::min(w - 1, (int)((cx + 0.5f) * step / scl)), y = std::min(h - 1, (int)((cy + 0.5f) * step / scl));
+            const int x = std::min(w - 1, (int)((cx + 0.5f) * step / scl)),
+                      y = std::min(h - 1, (int)((cy + 0.5f) * step / scl));
             const float sm_ = Sv.p[(size_t)y * w + x];
             if (!(sm_ >= P.rr_lo && sm_ <= P.rr_hi)) continue;
             /* the sigma-1 derivative kernel and the pixel aperture add 1 + 1/12 level px^2 */
@@ -447,15 +511,16 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
 {
     auto t0 = std::chrono::steady_clock::now();
     sharp_defocus_params P;
-    if (par) P = *par; else sharp_defocus_params_default(&P);
+    if (par) P = *par;
+    else sharp_defocus_params_default(&P);
     if (!gray || width < 16 || height < 16 || stride < width) return SHARP_E_ARG;
     if ((int64_t)width * height > ((int64_t)1 << 26)) return SHARP_E_ARG;
     int ls = 0;
     if (P.step < 1 || P.step > 16 || (P.step & (P.step - 1))) return SHARP_E_ARG;
     while ((1 << ls) < P.step) ls++;
     if (!(P.snr_min > 0) || !(P.fill_ss > 0) || !(P.fill_sr > 0) || P.fill_iters < 1 || P.fill_iters > 8 ||
-        !(P.conf_k > 0) || !(P.s_max > 0) || P.max_level < 0 || !std::isfinite(P.noise_sigma) ||
-        P.method < 0 || P.method > 1 || (P.method == 1 && (P.rr_win < 3 || P.rr_win > 63 || !(P.rr_hi > P.rr_lo) || !(P.rr_gsnr >= 0))))
+        !(P.conf_k > 0) || !(P.s_max > 0) || P.max_level < 0 || !std::isfinite(P.noise_sigma) || P.method < 0 ||
+        P.method > 1 || (P.method == 1 && (P.rr_win < 3 || P.rr_win > 63 || !(P.rr_hi > P.rr_lo) || !(P.rr_gsnr >= 0))))
         return SHARP_E_ARG;
     const int maxl = std::min(P.max_level, 6);
     const Table &T = table();
@@ -489,7 +554,8 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
     std::vector<float> num(gn, 0.0f), den(gn, 0.0f);
     sharp_defocus_info inf;
     std::memset(&inf, 0, sizeof(inf));
-    inf.gw = gw; inf.gh = gh;
+    inf.gw = gw;
+    inf.gh = gh;
     Img gx1, gy1, gx2, gy2, tmp;
     const float tan225 = 0.41421356f;
     if (P.method == 1) {
@@ -497,7 +563,10 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
         for (int l = 0; l < nl; l++) {
             float gnz = 0;
             int n = rr_level(L[l], T.k1, P, l, P.step, gw, gh, num, den, have, &gnz);
-            if (l < 6) { inf.points_level[l] = n; inf.noise_level[l] = gnz; }
+            if (l < 6) {
+                inf.points_level[l] = n;
+                inf.noise_level[l] = gnz;
+            }
             inf.points += n;
         }
     }
@@ -547,10 +616,19 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
                 if (v < thr2) continue;
                 float ax = std::fabs(cx[x]), ay = std::fabs(cy[x]);
                 float n1, n2;
-                if (tan225 * ax >= ay) { n1 = p[x - 1]; n2 = p[x + 1]; }
-                else if (tan225 * ay >= ax) { n1 = pu[x]; n2 = pd[x]; }
-                else if (cx[x] * cy[x] > 0.0f) { n1 = pu[x - 1]; n2 = pd[x + 1]; }
-                else { n1 = pu[x + 1]; n2 = pd[x - 1]; }
+                if (tan225 * ax >= ay) {
+                    n1 = p[x - 1];
+                    n2 = p[x + 1];
+                } else if (tan225 * ay >= ax) {
+                    n1 = pu[x];
+                    n2 = pd[x];
+                } else if (cx[x] * cy[x] > 0.0f) {
+                    n1 = pu[x - 1];
+                    n2 = pd[x + 1];
+                } else {
+                    n1 = pu[x + 1];
+                    n2 = pd[x - 1];
+                }
                 if (v >= n1 && v > n2) E[(size_t)y * w + x] = 1;
             }
         }
@@ -563,16 +641,26 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
                 size_t i = (size_t)y * w + x;
                 if (!E[i]) continue;
                 if (P.min_neigh > 0) {
-                    int nn = E[i - w - 1] + E[i - w] + E[i - w + 1] + E[i - 1] + E[i + 1] + E[i + w - 1] + E[i + w] + E[i + w + 1];
+                    int nn = E[i - w - 1] + E[i - w] + E[i - w + 1] + E[i - 1] + E[i + 1] + E[i + w - 1] + E[i + w] +
+                             E[i + w + 1];
                     if (nn < P.min_neigh) continue;
                 }
                 const float v = p[x];
                 float ax = std::fabs(cx[x]), ay = std::fabs(cy[x]);
                 int ox, oy;
-                if (tan225 * ax >= ay) { ox = 1; oy = 0; }
-                else if (tan225 * ay >= ax) { ox = 0; oy = 1; }
-                else if (cx[x] * cy[x] > 0.0f) { ox = 1; oy = 1; }
-                else { ox = -1; oy = 1; }
+                if (tan225 * ax >= ay) {
+                    ox = 1;
+                    oy = 0;
+                } else if (tan225 * ay >= ax) {
+                    ox = 0;
+                    oy = 1;
+                } else if (cx[x] * cy[x] > 0.0f) {
+                    ox = 1;
+                    oy = 1;
+                } else {
+                    ox = -1;
+                    oy = 1;
+                }
                 /* sigma-1 gradient: max of 3 samples along the normal */
                 float g1 = std::max(M1[i], std::max(M1[i - ox - (ptrdiff_t)oy * w], M1[i + ox + (ptrdiff_t)oy * w]));
                 float g1c = std::sqrt(std::max(g1 - b1, 0.0f)), g2c = std::sqrt(std::max(v - b2, 0.0f));
@@ -590,7 +678,8 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
                 float sig = std::max(s * scl, 0.25f);
                 /* full-res centre of the level pixel, then the grid cell */
                 float X = (x + 0.5f) * scl - 0.5f, Y = (y + 0.5f) * scl - 0.5f;
-                int gxx = std::min(gw - 1, std::max(0, (int)(X / P.step))), gyy = std::min(gh - 1, std::max(0, (int)(Y / P.step)));
+                int gxx = std::min(gw - 1, std::max(0, (int)(X / P.step))),
+                    gyy = std::min(gh - 1, std::max(0, (int)(Y / P.step)));
                 num[(size_t)gyy * gw + gxx] += wv * std::log(sig);
                 den[(size_t)gyy * gw + gxx] += wv;
                 npts++;
@@ -615,7 +704,8 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
             }
         const int N = P.fill_iters;
         for (int it = 0; it < N; it++) {
-            float sh = P.fill_ss * std::sqrt(3.0f) * std::pow(2.0f, (float)(N - it - 1)) / std::sqrt(std::pow(4.0f, (float)N) - 1.0f);
+            float sh = P.fill_ss * std::sqrt(3.0f) * std::pow(2.0f, (float)(N - it - 1)) /
+                       std::sqrt(std::pow(4.0f, (float)N) - 1.0f);
             rf_pass(num, den, dh, dv, gw, gh, sh);
         }
         for (size_t i = 0; i < gn; i++) {

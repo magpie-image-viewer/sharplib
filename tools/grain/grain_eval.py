@@ -16,6 +16,7 @@ Report:
   full set (249 rated frames): AUC of the shipped p_sharp (default coefficients) and LOBO OOF AUC / accuracy
     of es_c50 + es_n50 + ob_q25 refitted, paired against base with burst-cluster bootstrap CIs.
 """
+
 import argparse, os, subprocess, sys
 import numpy as np, pandas as pd
 
@@ -34,8 +35,10 @@ LADDER = f'{W}/hiso/A/ladder/ladder.csv'
 FULL = f'{W}/frames.csv'
 CLI = os.path.join(ROOT, 'build', 'sharp_cli')
 SPEC = ['es_c50', 'es_n50', 'ob_q25']
-auc2 = lambda a, b: float((np.asarray(a)[:, None] > np.asarray(b)[None, :]).mean()
-                          + 0.5 * (np.asarray(a)[:, None] == np.asarray(b)[None, :]).mean())
+auc2 = lambda a, b: float(
+    (np.asarray(a)[:, None] > np.asarray(b)[None, :]).mean()
+    + 0.5 * (np.asarray(a)[:, None] == np.asarray(b)[None, :]).mean()
+)
 
 
 def env_of(g):
@@ -77,8 +80,11 @@ def measure(tag, g, parts):
     if 'full' in parts:
         cli(env, FULL, f'{OUT}/full_{tag}.csv')
     if 'ladder' in parts:
-        subprocess.run([sys.executable, '-c', LADDER_CODE, LADDER, f'{OUT}/lad_{tag}.csv', os.path.join(HERE, '..', 'ladder')],
-                       env=env, check=True)
+        subprocess.run(
+            [sys.executable, '-c', LADDER_CODE, LADDER, f'{OUT}/lad_{tag}.csv', os.path.join(HERE, '..', 'ladder')],
+            env=env,
+            check=True,
+        )
 
 
 def real2_report(tag, box):
@@ -90,9 +96,13 @@ def real2_report(tag, box):
     for sc, g in d.groupby('scene'):
         lo = g[g.iso <= 1600]
         F, O = lo[lo.focus == 'F'].p_sharp, lo[lo.focus == 'O'].p_sharp
-        s = f'{sc:7s} F<=1600 mean {F.mean():.2f} min {F.min():.2f} | O<=1600 max {O.max():.2f} O all max {g[g.focus == "O"].p_sharp.max():.2f} | nr F/O lo {g[(g.iso<=200)&(g.focus=="F")].noise_ref.mean():.2f}/{g[(g.iso<=200)&(g.focus=="O")].noise_ref.mean():.2f}'
+        s = f'{sc:7s} F<=1600 mean {F.mean():.2f} min {F.min():.2f} | O<=1600 max {O.max():.2f} O all max {g[g.focus == "O"].p_sharp.max():.2f} | nr F/O lo {g[(g.iso <= 200) & (g.focus == "F")].noise_ref.mean():.2f}/{g[(g.iso <= 200) & (g.focus == "O")].noise_ref.mean():.2f}'
         aucs = []
-        for lab, sel in [('<=1600', g.iso <= 1600), ('3200-12800', g.iso.between(3200, 12800)), ('>=25600', g.iso >= 25600)]:
+        for lab, sel in [
+            ('<=1600', g.iso <= 1600),
+            ('3200-12800', g.iso.between(3200, 12800)),
+            ('>=25600', g.iso >= 25600),
+        ]:
             h = g[sel].dropna(subset=['p_sharp'])
             if h.focus.nunique() == 2:
                 aucs.append(f'{lab} {auc2(h[h.focus == "F"].p_sharp, h[h.focus == "O"].p_sharp):.2f}')
@@ -110,9 +120,12 @@ def real1_report(tag, box):
     a = d[d.series == 'A'].sort_values('iso')
     slope = np.polyfit(np.log2(a.iso.to_numpy(float)), a.p_sharp.to_numpy(float), 1)[0]
     bcd = d[d.series != 'A'].p_sharp.fillna(0)
-    return (f'A p lo {a[a.iso <= 1600].p_sharp.mean():.3f} hi {a[a.iso >= 3200].p_sharp.mean():.3f} slope/oct {slope:+.4f} '
-            f'con lo {a[a.iso <= 1600].con.mean():.4f} hi {a[a.iso >= 3200].con.mean():.4f} | BCD max p {bcd.max():.3f} '
-            f'AUC A vs BCD {auc2(a.p_sharp.fillna(0), bcd):.3f} | ' + ' '.join(f'{int(i)}:{p:.2f}' for i, p in zip(a.iso, a.p_sharp)))
+    return (
+        f'A p lo {a[a.iso <= 1600].p_sharp.mean():.3f} hi {a[a.iso >= 3200].p_sharp.mean():.3f} slope/oct {slope:+.4f} '
+        f'con lo {a[a.iso <= 1600].con.mean():.4f} hi {a[a.iso >= 3200].con.mean():.4f} | BCD max p {bcd.max():.3f} '
+        f'AUC A vs BCD {auc2(a.p_sharp.fillna(0), bcd):.3f} | '
+        + ' '.join(f'{int(i)}:{p:.2f}' for i, p in zip(a.iso, a.p_sharp))
+    )
 
 
 def ladder_report(tag):
@@ -124,7 +137,9 @@ def ladder_report(tag):
         x = L[L.rung == g].set_index('idx').reindex(c.index)
         xp = x['pass'].fillna(False).astype(bool)
         dp = (x.p_sharp - c.p_sharp).dropna()
-        res.append(f'{g}: agree {(xp == c["pass"]).mean():.3f} PF {int((c["pass"] & ~xp).sum())} FP {int((~c["pass"] & xp).sum())} dp {dp.median():+.3f}')
+        res.append(
+            f'{g}: agree {(xp == c["pass"]).mean():.3f} PF {int((c["pass"] & ~xp).sum())} FP {int((~c["pass"] & xp).sum())} dp {dp.median():+.3f}'
+        )
     return '  '.join(res)
 
 
@@ -143,11 +158,16 @@ def full_report(tag, boot=2000):
     y = (rb.rating == 'sharp').to_numpy(int)
     g = rb.grp.to_numpy()
     sp = ev.Spec('s', SPEC)
-    pb = ev.oof_predict(sp, rb, y, g); pv = ev.oof_predict(sp, rv, y, g)
-    pb = np.where(np.isfinite(pb), pb, 0.0); pv = np.where(np.isfinite(pv), pv, 0.0)
-    sb = rb.p_sharp.fillna(0).to_numpy(float); sv = rv.p_sharp.fillna(0).to_numpy(float)
-    passb = rb.band.isin(['sharp', 'likely']).to_numpy(); passv = rv.band.isin(['sharp', 'likely']).to_numpy()
-    ug = np.unique(g); by = {k: np.nonzero(g == k)[0] for k in ug}
+    pb = ev.oof_predict(sp, rb, y, g)
+    pv = ev.oof_predict(sp, rv, y, g)
+    pb = np.where(np.isfinite(pb), pb, 0.0)
+    pv = np.where(np.isfinite(pv), pv, 0.0)
+    sb = rb.p_sharp.fillna(0).to_numpy(float)
+    sv = rv.p_sharp.fillna(0).to_numpy(float)
+    passb = rb.band.isin(['sharp', 'likely']).to_numpy()
+    passv = rv.band.isin(['sharp', 'likely']).to_numpy()
+    ug = np.unique(g)
+    by = {k: np.nonzero(g == k)[0] for k in ug}
     rng = np.random.default_rng(7)
     da, dacc, ds, dsa = [], [], [], []
     for _ in range(boot):
@@ -157,13 +177,30 @@ def full_report(tag, boot=2000):
         ds.append(ev.auc(sv[ii], y[ii]) - ev.auc(sb[ii], y[ii]))
         dsa.append((passv[ii] == y[ii]).mean() - (passb[ii] == y[ii]).mean())
     q = lambda v: np.nanquantile(v, [0.025, 0.975])
-    return dict(oof_auc_b=ev.auc(pb, y), oof_auc_v=ev.auc(pv, y), ci_oof=q(da),
-                acc_b=((pb >= 0.5) == y).mean(), acc_v=((pv >= 0.5) == y).mean(), ci_acc=q(dacc),
-                def_auc_b=ev.auc(sb, y), def_auc_v=ev.auc(sv, y), ci_def=q(ds),
-                def_acc_b=(passb == y).mean(), def_acc_v=(passv == y).mean(), ci_defacc=q(dsa),
-                n_changed=int((np.abs(rv.noise_ref.fillna(-1) - rb.noise_ref.fillna(-1)) > 1e-6).sum()),
-                n_all_changed=int((np.abs(pd.read_csv(f'{OUT}/full_{tag}.csv').noise_ref.fillna(-1)
-                                          - pd.read_csv(f'{OUT}/full_base.csv').noise_ref.fillna(-1)) > 1e-6).sum()))
+    return dict(
+        oof_auc_b=ev.auc(pb, y),
+        oof_auc_v=ev.auc(pv, y),
+        ci_oof=q(da),
+        acc_b=((pb >= 0.5) == y).mean(),
+        acc_v=((pv >= 0.5) == y).mean(),
+        ci_acc=q(dacc),
+        def_auc_b=ev.auc(sb, y),
+        def_auc_v=ev.auc(sv, y),
+        ci_def=q(ds),
+        def_acc_b=(passb == y).mean(),
+        def_acc_v=(passv == y).mean(),
+        ci_defacc=q(dsa),
+        n_changed=int((np.abs(rv.noise_ref.fillna(-1) - rb.noise_ref.fillna(-1)) > 1e-6).sum()),
+        n_all_changed=int(
+            (
+                np.abs(
+                    pd.read_csv(f'{OUT}/full_{tag}.csv').noise_ref.fillna(-1)
+                    - pd.read_csv(f'{OUT}/full_base.csv').noise_ref.fillna(-1)
+                )
+                > 1e-6
+            ).sum()
+        ),
+    )
 
 
 def slice_report(tag):
@@ -198,11 +235,13 @@ def main():
             print(' ' + slice_report(tag))
         if 'full' in parts and os.path.exists(f'{OUT}/full_{tag}.csv'):
             fr = full_report(tag)
-            print(f' full: default-coef AUC {fr["def_auc_v"]:.3f} vs {fr["def_auc_b"]:.3f} [{fr["ci_def"][0]:+.3f}, {fr["ci_def"][1]:+.3f}]'
-                  f' acc {fr["def_acc_v"]:.3f} vs {fr["def_acc_b"]:.3f} [{fr["ci_defacc"][0]:+.3f}, {fr["ci_defacc"][1]:+.3f}]'
-                  f' | refit OOF AUC {fr["oof_auc_v"]:.3f} vs {fr["oof_auc_b"]:.3f} [{fr["ci_oof"][0]:+.3f}, {fr["ci_oof"][1]:+.3f}]'
-                  f' LOBO acc {fr["acc_v"]:.3f} vs {fr["acc_b"]:.3f} [{fr["ci_acc"][0]:+.3f}, {fr["ci_acc"][1]:+.3f}]'
-                  f' | grain changed on {fr["n_changed"]}/249 rated, {fr["n_all_changed"]}/837 all')
+            print(
+                f' full: default-coef AUC {fr["def_auc_v"]:.3f} vs {fr["def_auc_b"]:.3f} [{fr["ci_def"][0]:+.3f}, {fr["ci_def"][1]:+.3f}]'
+                f' acc {fr["def_acc_v"]:.3f} vs {fr["def_acc_b"]:.3f} [{fr["ci_defacc"][0]:+.3f}, {fr["ci_defacc"][1]:+.3f}]'
+                f' | refit OOF AUC {fr["oof_auc_v"]:.3f} vs {fr["oof_auc_b"]:.3f} [{fr["ci_oof"][0]:+.3f}, {fr["ci_oof"][1]:+.3f}]'
+                f' LOBO acc {fr["acc_v"]:.3f} vs {fr["acc_b"]:.3f} [{fr["ci_acc"][0]:+.3f}, {fr["ci_acc"][1]:+.3f}]'
+                f' | grain changed on {fr["n_changed"]}/249 rated, {fr["n_all_changed"]}/837 all'
+            )
 
 
 if __name__ == '__main__':

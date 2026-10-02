@@ -45,9 +45,21 @@
 #endif
 
 static std::atomic<int> fails{0};
-#define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define CHECK(cond, ...)                                                                                               \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fails++;                                                                                                   \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                                \
+            printf(__VA_ARGS__);                                                                                       \
+            printf("\n");                                                                                              \
+        }                                                                                                              \
+    } while (0)
 
-static uint32_t lcg(uint32_t &s) { s = s * 1664525u + 1013904223u; return s >> 8; }
+static uint32_t lcg(uint32_t &s)
+{
+    s = s * 1664525u + 1013904223u;
+    return s >> 8;
+}
 
 /* a small textured test image: blobs and stripes plus noise */
 static std::vector<uint8_t> scene(int W, int H, uint32_t seed)
@@ -56,7 +68,8 @@ static std::vector<uint8_t> scene(int W, int H, uint32_t seed)
     uint32_t s = seed;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
-            int v = 90 + ((x / 9 + y / 13) % 4 == 0 ? 110 : 0) + ((x - W / 2) * (x - W / 2) + (y - H / 2) * (y - H / 2) < 60 * 60 ? 40 : 0);
+            int v = 90 + ((x / 9 + y / 13) % 4 == 0 ? 110 : 0) +
+                    ((x - W / 2) * (x - W / 2) + (y - H / 2) * (y - H / 2) < 60 * 60 ? 40 : 0);
             v += (int)(lcg(s) % 9) - 4;
             a[(size_t)y * W + x] = (uint8_t)std::min(255, std::max(0, v));
         }
@@ -80,7 +93,8 @@ static void test_threads()
             });
         go.store(1);
         for (auto &t : th) t.join();
-        for (int i = 1; i < 8; i++) CHECK(got[i] == got[0], "thread %d saw isa state %d, thread 0 %d", i, got[i], got[0]);
+        for (int i = 1; i < 8; i++)
+            CHECK(got[i] == got[0], "thread %d saw isa state %d, thread 0 %d", i, got[i], got[0]);
     }
     /* measurements and sharp_model_get racing sharp_model_set: every result must come from one whole model */
     {
@@ -108,8 +122,10 @@ static void test_threads()
                 for (int k = 0; k < 12; k++) {
                     sharp_features f;
                     CHECK(sharp_measure_u8(img.data(), W, H, W, box, 1600.0f, &f) == SHARP_OK, "measure in thread");
-                    const bool ok = (f.p_sharp == fd.p_sharp && f.band == fd.band) || (f.p_sharp == fl.p_sharp && f.band == fl.band);
-                    CHECK(ok, "p_sharp %g band %d is neither model's (%g / %g)", f.p_sharp, f.band, fd.p_sharp, fl.p_sharp);
+                    const bool ok = (f.p_sharp == fd.p_sharp && f.band == fd.band) ||
+                                    (f.p_sharp == fl.p_sharp && f.band == fl.band);
+                    CHECK(ok, "p_sharp %g band %d is neither model's (%g / %g)", f.p_sharp, f.band, fd.p_sharp,
+                          fl.p_sharp);
                     for (int j = 0; j < 50; j++) {
                         sharp_model m;
                         sharp_model_get(&m);
@@ -129,7 +145,10 @@ static void test_jpeg()
 {
     int w = 0, h = 0;
     int rc = sharp_jpeg_size(jpeg_unknown_samp, jpeg_unknown_samp_len, &w, &h);
-    if (rc == SHARP_E_JPEG) { printf("  built without turbojpeg, skipped\n"); return; }
+    if (rc == SHARP_E_JPEG) {
+        printf("  built without turbojpeg, skipped\n");
+        return;
+    }
     CHECK(rc == SHARP_OK && w == 160 && h == 160, "jpeg size rc %d %dx%d", rc, w, h);
     /* boxes at several x positions: with a known subsampling the crop starts at an iMCU boundary left of x0 */
     for (int x0 : {0, 8, 37, 70}) {
@@ -139,14 +158,22 @@ static void test_jpeg()
         CHECK(rc == SHARP_OK, "unknown subsampling, box x0 %d: rc %d", x0, rc);
         if (rc == SHARP_OK)
             CHECK(f.box[0] == x0 && f.box[2] == x0 + 80 && f.crop_h == 160 && std::isfinite(f.noise_ref),
-                  "unknown subsampling, box x0 %d: box %d..%d crop %dx%d noise_ref %g", x0, f.box[0], f.box[2], f.crop_w, f.crop_h, f.noise_ref);
+                  "unknown subsampling, box x0 %d: box %d..%d crop %dx%d noise_ref %g", x0, f.box[0], f.box[2],
+                  f.crop_w, f.crop_h, f.noise_ref);
     }
 }
 
 /* ---------------------------------------------------------------- cr3 */
 typedef std::vector<uint8_t> Bytes;
-static void put32(Bytes &v, uint32_t x) { for (int i = 3; i >= 0; i--) v.push_back((uint8_t)(x >> (8 * i))); }
-static void put64(Bytes &v, uint64_t x) { put32(v, (uint32_t)(x >> 32)); put32(v, (uint32_t)x); }
+static void put32(Bytes &v, uint32_t x)
+{
+    for (int i = 3; i >= 0; i--) v.push_back((uint8_t)(x >> (8 * i)));
+}
+static void put64(Bytes &v, uint64_t x)
+{
+    put32(v, (uint32_t)(x >> 32));
+    put32(v, (uint32_t)x);
+}
 static Bytes bx(const char *type, const Bytes &payload)
 {
     Bytes v;
@@ -171,7 +198,10 @@ static Bytes cat(std::initializer_list<Bytes> parts)
     for (auto &p : parts) v.insert(v.end(), p.begin(), p.end());
     return v;
 }
-static void set32(Bytes &v, size_t at, uint32_t x) { for (int i = 0; i < 4; i++) v[at + i] = (uint8_t)(x >> (8 * (3 - i))); }
+static void set32(Bytes &v, size_t at, uint32_t x)
+{
+    for (int i = 0; i < 4; i++) v[at + i] = (uint8_t)(x >> (8 * (3 - i)));
+}
 static size_t find_type(const Bytes &v, const char *type)
 {
     for (size_t i = 4; i + 4 <= v.size(); i++)
@@ -191,12 +221,21 @@ static Bytes cr3_file(const Bytes &sample, const Cr3Opt &o = Cr3Opt())
 {
     Bytes entry(78, 0);
     auto stsd = bx("stsd", cat({{0, 0, 0, 0, 0, 0, 0, 1}, bx("CRAW", cat({entry, bx("JPEG", {0, 0, 0, 0})}))}));
-    Bytes stsz_p; put32(stsz_p, 0); put32(stsz_p, (uint32_t)sample.size()); put32(stsz_p, 1);
+    Bytes stsz_p;
+    put32(stsz_p, 0);
+    put32(stsz_p, (uint32_t)sample.size());
+    put32(stsz_p, 1);
     Bytes frees;
-    for (int i = 0; i < o.free_boxes; i++) { auto f = bx("free", {}); frees.insert(frees.end(), f.begin(), f.end()); }
+    for (int i = 0; i < o.free_boxes; i++) {
+        auto f = bx("free", {});
+        frees.insert(frees.end(), f.begin(), f.end());
+    }
     auto build = [&](uint64_t off) {
-        Bytes co_p; put32(co_p, 0); put32(co_p, 1);
-        if (o.co64) put64(co_p, off); else put32(co_p, (uint32_t)off);
+        Bytes co_p;
+        put32(co_p, 0);
+        put32(co_p, 1);
+        if (o.co64) put64(co_p, off);
+        else put32(co_p, (uint32_t)off);
         auto stbl = bx("stbl", cat({stsd, bx("stsz", stsz_p), bx(o.co64 ? "co64" : "stco", co_p)}));
         auto trak = bx("trak", bx("mdia", bx("minf", stbl)));
         if (o.trak0) set32(trak, 0, 0);
@@ -215,10 +254,12 @@ static bool write_file(const char *path, const Bytes &v)
     bool ok = fwrite(v.data(), 1, v.size(), fp) == v.size();
     return fclose(fp) == 0 && ok;
 }
-static bool be_one(const Bytes &v, size_t at) { return v[at] == 0 && v[at + 1] == 0 && v[at + 2] == 0 && v[at + 3] == 1; }
+static bool be_one(const Bytes &v, size_t at)
+{ return v[at] == 0 && v[at + 1] == 0 && v[at + 2] == 0 && v[at + 3] == 1; }
 static bool clean_rc(int rc)
 {
-    return rc == SHARP_OK || rc == SHARP_E_FORMAT || rc == SHARP_E_IO || rc == SHARP_E_HEVC || rc == SHARP_E_JPEG || rc == SHARP_E_SMALL;
+    return rc == SHARP_OK || rc == SHARP_E_FORMAT || rc == SHARP_E_IO || rc == SHARP_E_HEVC || rc == SHARP_E_JPEG ||
+           rc == SHARP_E_SMALL;
 }
 
 static void test_cr3()
@@ -226,7 +267,10 @@ static void test_cr3()
     const char *path = "robust_test_tmp.cr3";
     const Bytes jpg = {0xff, 0xd8, 0xff, 0xd9, 1, 2, 3, 4, 5, 6, 7, 8};
     auto locate = [&](const Bytes &file, uint64_t *off, uint64_t *sz) {
-        if (!write_file(path, file)) { CHECK(false, "write %s", path); return SHARP_E_IO; }
+        if (!write_file(path, file)) {
+            CHECK(false, "write %s", path);
+            return SHARP_E_IO;
+        }
         return sharp_cr3_jpeg(path, off, sz, nullptr);
     };
     uint64_t off = 0, sz = 0;
@@ -243,8 +287,8 @@ static void test_cr3()
             if (v == 5) o.free_boxes = 5;
             const Bytes f = cr3_file(jpg, o);
             rc = locate(f, &off, &sz);
-            CHECK(rc == SHARP_OK && sz == jpg.size() && off + sz == f.size(), "valid %s: rc %d off %llu sz %llu", names[v], rc,
-                  (unsigned long long)off, (unsigned long long)sz);
+            CHECK(rc == SHARP_OK && sz == jpg.size() && off + sz == f.size(), "valid %s: rc %d off %llu sz %llu",
+                  names[v], rc, (unsigned long long)off, (unsigned long long)sz);
             void *buf = nullptr;
             rc = sharp_cr3_jpeg(path, &off, &sz, &buf);
             CHECK(rc == SHARP_OK && buf && !memcmp(buf, jpg.data(), jpg.size()), "valid %s read: rc %d", names[v], rc);
@@ -255,9 +299,16 @@ static void test_cr3()
     {
         const Bytes good = cr3_file(jpg);
         const size_t moov = find_type(good, "moov"), trak = find_type(good, "trak"), stbl = find_type(good, "stbl");
-        struct Case { const char *name; Bytes file; };
+        struct Case {
+            const char *name;
+            Bytes file;
+        };
         std::vector<Case> cases;
-        auto patched = [&](size_t at, uint32_t v) { Bytes f = good; set32(f, at, v); return f; };
+        auto patched = [&](size_t at, uint32_t v) {
+            Bytes f = good;
+            set32(f, at, v);
+            return f;
+        };
         cases.push_back({"ftyp size 0 (runs to the end of the file)", patched(0, 0)});
         cases.push_back({"ftyp size 4 (< header)", patched(0, 4)});
         cases.push_back({"ftyp size past the end of the file", patched(0, 0x7fffffff)});
@@ -272,13 +323,14 @@ static void test_cr3()
         cases.push_back({"largesize wrapping to position 0", cat({ftyp, bx64("uuid", {}, 0 - (uint64_t)ftyp.size())})});
         cases.push_back({"largesize wrapping to its own header", cat({ftyp, bx64("uuid", {}, 0ull)})});
         cases.push_back({"largesize 2^60", cat({ftyp, bx64("uuid", {}, 1ull << 60), good})});
-        {   /* a child largesize inside moov that wraps back to the start of moov's payload */
+        { /* a child largesize inside moov that wraps back to the start of moov's payload */
             Bytes inner = bx64("uuid", {}, 0 - (uint64_t)0);
             Bytes f = cat({ftyp, bx("moov", cat({inner, bx("trak", {})})), bx("mdat", jpg)});
-            set32(f, ftyp.size() + 8 + 8, 0xffffffffu); set32(f, ftyp.size() + 8 + 12, 0xfffffff8u);   /* largesize 2^64 - 8 */
+            set32(f, ftyp.size() + 8 + 8, 0xffffffffu);
+            set32(f, ftyp.size() + 8 + 12, 0xfffffff8u); /* largesize 2^64 - 8 */
             cases.push_back({"child largesize wrapping", f});
         }
-        {   /* 100000 empty boxes before moov: bounded by the per-level box limit */
+        { /* 100000 empty boxes before moov: bounded by the per-level box limit */
             Cr3Opt o;
             o.free_boxes = 100000;
             cases.push_back({"100000 free boxes", cr3_file(jpg, o)});
@@ -293,8 +345,9 @@ static void test_cr3()
     {
         const Bytes good = cr3_file(jpg, Cr3Opt{true, false, false, false, 2});
         const size_t head = good.size() - jpg.size();
-        std::vector<size_t> hdrs;   /* offsets of the box size fields */
-        for (const char *t : {"ftyp", "free", "moov", "trak", "mdia", "minf", "stbl", "stsd", "CRAW", "JPEG", "stsz", "co64", "mdat"})
+        std::vector<size_t> hdrs; /* offsets of the box size fields */
+        for (const char *t :
+             {"ftyp", "free", "moov", "trak", "mdia", "minf", "stbl", "stsd", "CRAW", "JPEG", "stsz", "co64", "mdat"})
             hdrs.push_back(find_type(good, t));
         const uint32_t special[] = {0, 1, 2, 7, 8, 15, 16, 0x7fffffffu, 0xffffffffu, 0xfffffff0u};
         uint32_t s = 2024u;
@@ -307,7 +360,7 @@ static void test_cr3()
             } else if (kind == 1) {
                 const size_t at = hdrs[lcg(s) % hdrs.size()];
                 set32(f, at, (lcg(s) & 1) ? special[lcg(s) % 10] : (uint32_t)lcg(s) * 257u);
-                if (be_one(f, at) && lcg(s) % 2) {   /* size 1: make the following 8 bytes a hostile largesize */
+                if (be_one(f, at) && lcg(s) % 2) { /* size 1: make the following 8 bytes a hostile largesize */
                     for (int i = 0; i < 8; i++) f[at + 8 + i] = (uint8_t)((lcg(s) & 1) ? 0xff : lcg(s));
                 }
             } else {
@@ -318,10 +371,15 @@ static void test_cr3()
             CHECK(clean_rc(rc), "random %d: locate rc %d", it, rc);
             rc = sharp_cr3_jpeg(path, &off, &sz, &buf);
             CHECK(clean_rc(rc), "random %d: read rc %d", it, rc);
-            if (rc == SHARP_OK) { CHECK(buf && off + sz <= f.size(), "random %d: jpeg outside the file", it); n_ok++; }
-            else { CHECK(!buf, "random %d: buffer on error", it); n_fmt++; }
+            if (rc == SHARP_OK) {
+                CHECK(buf && off + sz <= f.size(), "random %d: jpeg outside the file", it);
+                n_ok++;
+            } else {
+                CHECK(!buf, "random %d: buffer on error", it);
+                n_fmt++;
+            }
             sharp_free(buf);
-            if (it % 8 == 0) {   /* the measuring front end too */
+            if (it % 8 == 0) { /* the measuring front end too */
                 const int box[4] = {0, 0, 64, 64};
                 sharp_features ft;
                 rc = sharp_measure_cr3(path, box, 0.0f, &ft);
@@ -346,7 +404,7 @@ static void test_nan()
     const std::vector<uint8_t> g = scene(W, H, 7u);
     std::vector<float> clean((size_t)W * H);
     for (size_t i = 0; i < clean.size(); i++) clean[i] = (float)g[i];
-    const int box[4] = {100, 100, 300, 300};   /* analysed region: box + 32 px margin = [68, 332) */
+    const int box[4] = {100, 100, 300, 300}; /* analysed region: box + 32 px margin = [68, 332) */
     const float bad[] = {NAN, INFINITY, -INFINITY};
     const char *bad_name[] = {"NaN", "+inf", "-inf"};
     const int inside[][2] = {{200, 200}, {68, 68}, {331, 331}, {150, 331}};
@@ -381,13 +439,15 @@ static void test_nan()
                     if (x < 60 || x >= 340 || y < 60 || y >= 340) img[(size_t)y * W + x] = bad[(x + y) % 3];
             sharp_features f;
             rc = sharp_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
-            CHECK(rc == SHARP_OK && same_features(f, ref), "%s: non-finite outside the region changed the result (rc %d)", in, rc);
+            CHECK(rc == SHARP_OK && same_features(f, ref),
+                  "%s: non-finite outside the region changed the result (rc %d)", in, rc);
             /* the same with a row stride longer than the width, the extra columns non-finite */
             const int S = W + 13;
             std::vector<float> wide((size_t)S * H, NAN);
             for (int y = 0; y < H; y++) memcpy(&wide[(size_t)y * S], &clean[(size_t)y * W], sizeof(float) * W);
             rc = sharp_measure_f32(wide.data(), W, H, S, box, 1600.0f, &f);
-            CHECK(rc == SHARP_OK && same_features(f, ref), "%s: non-finite stride padding changed the result (rc %d)", in, rc);
+            CHECK(rc == SHARP_OK && same_features(f, ref), "%s: non-finite stride padding changed the result (rc %d)",
+                  in, rc);
         }
         /* huge finite values: the measurement keys overflow to inf (and inf * 0 = NaN in the histogram
          * binning); the call must return a clean code without reading or writing out of range */
@@ -404,7 +464,7 @@ static void test_nan()
             rc = sharp_measure_debug_f32(img.data(), W, H, W, box, 1600.0f, &f, &d);
             CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: debug, huge %g: rc %d", in, hv, rc);
             sharp_debug_free(&d);
-            for (auto &v : img) v *= hv / 255.0f;   /* the whole image scaled up */
+            for (auto &v : img) v *= hv / 255.0f; /* the whole image scaled up */
             rc = sharp_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
             CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: scaled %g: rc %d", in, hv, rc);
         }
@@ -416,12 +476,18 @@ static void test_nan()
 /* the bad-image cases every image entry point must reject with SHARP_E_ARG: img NULL, width or height <= 0, and
  * row strides under one row (row elements per row, elem bytes per element; negative strides point at the last
  * memory row so that no case reads outside the buffer when checked), or so large that y * stride overflows */
-template <class F> static void bad_images(const char *name, const void *img, int W, int H, ptrdiff_t row, size_t elem,
-                                          bool negative_ok, F call)
+template <class F>
+static void bad_images(const char *name, const void *img, int W, int H, ptrdiff_t row, size_t elem, bool negative_ok,
+                       F call)
 {
     const void *last = (const char *)img + (size_t)(H - 1) * (size_t)row * elem;
     const ptrdiff_t big = PTRDIFF_MAX / H + 1;
-    struct Case { const void *p; int w, h; ptrdiff_t s; const char *what; };
+    struct Case {
+        const void *p;
+        int w, h;
+        ptrdiff_t s;
+        const char *what;
+    };
     std::vector<Case> cases = {
         {nullptr, W, H, row, "img NULL"},
         {img, 0, H, row, "width 0"},
@@ -441,9 +507,13 @@ template <class F> static void bad_images(const char *name, const void *img, int
         CHECK(rc == SHARP_E_ARG, "%s, %s: rc %d, expected SHARP_E_ARG", name, c.what, rc);
     }
 }
-#define EXPECT_ARG(call) do { const int rc_ = (call); CHECK(rc_ == SHARP_E_ARG, "%s: rc %d, expected SHARP_E_ARG", #call, rc_); } while (0)
+#define EXPECT_ARG(call)                                                                                               \
+    do {                                                                                                               \
+        const int rc_ = (call);                                                                                        \
+        CHECK(rc_ == SHARP_E_ARG, "%s: rc %d, expected SHARP_E_ARG", #call, rc_);                                      \
+    } while (0)
 
-template <class T> static bool same_bits(T a, T b)   /* bit identity of two result structs, the timings aside */
+template <class T> static bool same_bits(T a, T b) /* bit identity of two result structs, the timings aside */
 {
     a.ms = b.ms = 0;
     return !memcmp(&a, &b, sizeof a);
@@ -455,9 +525,14 @@ static void test_api()
     const auto img = scene(W, H, 11u);
     std::vector<float> imgf(img.begin(), img.end());
     std::vector<uint8_t> rgb((size_t)W * H * 3), mask((size_t)W * H, 0);
-    for (size_t i = 0; i < img.size(); i++) { rgb[3 * i] = img[i]; rgb[3 * i + 1] = (uint8_t)(255 - img[i]); rgb[3 * i + 2] = (uint8_t)(img[i] / 2); }
+    for (size_t i = 0; i < img.size(); i++) {
+        rgb[3 * i] = img[i];
+        rgb[3 * i + 1] = (uint8_t)(255 - img[i]);
+        rgb[3 * i + 2] = (uint8_t)(img[i] / 2);
+    }
     for (int y = 0; y < H; y++)
-        for (int x = 0; x < W; x++) mask[(size_t)y * W + x] = (x - W / 2) * (x - W / 2) + (y - H / 2) * (y - H / 2) < 100 * 100 ? 255 : 0;
+        for (int x = 0; x < W; x++)
+            mask[(size_t)y * W + x] = (x - W / 2) * (x - W / 2) + (y - H / 2) * (y - H / 2) < 100 * 100 ? 255 : 0;
     const int box[4] = {40, 40, 360, 320};
     const float iso = 1600.0f;
     sharp_features f;
@@ -469,25 +544,42 @@ static void test_api()
 
     /* the image entry points */
     bad_images("sharp_measure_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_u8((const uint8_t *)p, w, h, s, box, iso, &f); });
-    bad_images("sharp_measure_f32", imgf.data(), W, H, W, sizeof(float), true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_f32((const float *)p, w, h, s, box, iso, &f); });
+        return sharp_measure_u8((const uint8_t *)p, w, h, s, box, iso, &f);
+    });
+    bad_images("sharp_measure_f32", imgf.data(), W, H, W, sizeof(float), true,
+               [&](const void *p, int w, int h, ptrdiff_t s) {
+                   return sharp_measure_f32((const float *)p, w, h, s, box, iso, &f);
+               });
     bad_images("sharp_measure_debug_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_debug_u8((const uint8_t *)p, w, h, s, box, iso, &f, &dbg); });
-    bad_images("sharp_measure_debug_f32", imgf.data(), W, H, W, sizeof(float), true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_debug_f32((const float *)p, w, h, s, box, iso, &f, &dbg); });
+        return sharp_measure_debug_u8((const uint8_t *)p, w, h, s, box, iso, &f, &dbg);
+    });
+    bad_images("sharp_measure_debug_f32", imgf.data(), W, H, W, sizeof(float), true,
+               [&](const void *p, int w, int h, ptrdiff_t s) {
+                   return sharp_measure_debug_f32((const float *)p, w, h, s, box, iso, &f, &dbg);
+               });
     bad_images("sharp_measure_mask_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_mask_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf); });
-    bad_images("sharp_measure_mask_debug_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_mask_debug_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf, &dbg); });
+        return sharp_measure_mask_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf);
+    });
+    bad_images("sharp_measure_mask_debug_u8", img.data(), W, H, W, 1, true,
+               [&](const void *p, int w, int h, ptrdiff_t s) {
+                   return sharp_measure_mask_debug_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf, &dbg);
+               });
     bad_images("sharp_measure_mask_ex_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_mask_ex_u8((const uint8_t *)p, w, h, s, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &sf, &ex, tiles, 4, &dbg); });
+        return sharp_measure_mask_ex_u8((const uint8_t *)p, w, h, s, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &sf,
+                                        &ex, tiles, 4, &dbg);
+    });
     bad_images("sharp_subject_rgb", rgb.data(), W, H, 3 * W, 1, false, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_subject_rgb((const uint8_t *)p, w, h, s, box, &subj, nullptr); });
-    bad_images("sharp_subject_rgb_seeded", rgb.data(), W, H, 3 * W, 1, false, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_subject_rgb_seeded((const uint8_t *)p, w, h, s, box, mask.data(), &subj, nullptr); });
-    bad_images("sharp_subject_rgb_hybrid", rgb.data(), W, H, 3 * W, 1, false, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_subject_rgb_hybrid((const uint8_t *)p, w, h, s, box, mask.data(), nullptr, &subj, nullptr, nullptr); });
+        return sharp_subject_rgb((const uint8_t *)p, w, h, s, box, &subj, nullptr);
+    });
+    bad_images("sharp_subject_rgb_seeded", rgb.data(), W, H, 3 * W, 1, false,
+               [&](const void *p, int w, int h, ptrdiff_t s) {
+                   return sharp_subject_rgb_seeded((const uint8_t *)p, w, h, s, box, mask.data(), &subj, nullptr);
+               });
+    bad_images("sharp_subject_rgb_hybrid", rgb.data(), W, H, 3 * W, 1, false,
+               [&](const void *p, int w, int h, ptrdiff_t s) {
+                   return sharp_subject_rgb_hybrid((const uint8_t *)p, w, h, s, box, mask.data(), nullptr, &subj,
+                                                   nullptr, nullptr);
+               });
 
     /* the other required pointers */
     EXPECT_ARG(sharp_measure_u8(img.data(), W, H, W, nullptr, iso, &f));
@@ -501,9 +593,12 @@ static void test_api()
     EXPECT_ARG(sharp_measure_mask_u8(img.data(), W, H, W, nullptr, iso, &sf));
     EXPECT_ARG(sharp_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, nullptr));
     EXPECT_ARG(sharp_measure_mask_debug_u8(img.data(), W, H, W, mask.data(), iso, &sf, nullptr));
-    EXPECT_ARG(sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, nullptr, nullptr, 0, nullptr));
-    EXPECT_ARG(sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, -1, nullptr));
-    EXPECT_ARG(sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, 4, nullptr));
+    EXPECT_ARG(
+        sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, nullptr, nullptr, 0, nullptr));
+    EXPECT_ARG(
+        sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, -1, nullptr));
+    EXPECT_ARG(
+        sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, 4, nullptr));
     EXPECT_ARG(sharp_subject_rgb(rgb.data(), W, H, 3 * W, nullptr, &subj, nullptr));
     EXPECT_ARG(sharp_subject_rgb(rgb.data(), W, H, 3 * W, box, nullptr, nullptr));
     EXPECT_ARG(sharp_subject_rgb_hybrid(rgb.data(), W, H, 3 * W, box, nullptr, nullptr, nullptr, nullptr, nullptr));
@@ -555,28 +650,36 @@ static void test_api()
         const float *topf = downf.data() + (size_t)(H - 1) * S;
         sharp_features a, b;
         int ra = sharp_measure_u8(up.data(), W, H, S, box, iso, &a), rb = sharp_measure_u8(top, W, H, -S, box, iso, &b);
-        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "u8 pad %d, stride -%d: rc %d %d, p_sharp %g %g", pad, S, ra, rb, a.p_sharp, b.p_sharp);
-        ra = sharp_measure_f32(upf.data(), W, H, S, box, iso, &a); rb = sharp_measure_f32(topf, W, H, -S, box, iso, &b);
+        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "u8 pad %d, stride -%d: rc %d %d, p_sharp %g %g",
+              pad, S, ra, rb, a.p_sharp, b.p_sharp);
+        ra = sharp_measure_f32(upf.data(), W, H, S, box, iso, &a);
+        rb = sharp_measure_f32(topf, W, H, -S, box, iso, &b);
         CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "f32 pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
         ra = sharp_measure_debug_u8(up.data(), W, H, S, box, iso, &a, &dbg);
         sharp_debug_free(&dbg);
         rb = sharp_measure_debug_u8(top, W, H, -S, box, iso, &b, &dbg);
         sharp_debug_free(&dbg);
-        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "debug u8 pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
+        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "debug u8 pad %d, stride -%d: rc %d %d", pad, S, ra,
+              rb);
         ra = sharp_measure_debug_f32(upf.data(), W, H, S, box, iso, &a, &dbg);
         sharp_debug_free(&dbg);
         rb = sharp_measure_debug_f32(topf, W, H, -S, box, iso, &b, &dbg);
         sharp_debug_free(&dbg);
-        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "debug f32 pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
+        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "debug f32 pad %d, stride -%d: rc %d %d", pad, S, ra,
+              rb);
         sharp_subject_features ma, mb;
         ra = sharp_measure_mask_u8(up.data(), W, H, S, mask.data(), iso, &ma);
         rb = sharp_measure_mask_u8(top, W, H, -S, mask.data(), iso, &mb);
-        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(ma, mb), "mask pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
+        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(ma, mb), "mask pad %d, stride -%d: rc %d %d", pad, S, ra,
+              rb);
         sharp_subject_features_ex ea, eb;
-        ra = sharp_measure_mask_ex_u8(up.data(), W, H, S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &ma, &ea, nullptr, 0, nullptr);
-        rb = sharp_measure_mask_ex_u8(top, W, H, -S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &mb, &eb, nullptr, 0, nullptr);
+        ra = sharp_measure_mask_ex_u8(up.data(), W, H, S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &ma, &ea,
+                                      nullptr, 0, nullptr);
+        rb = sharp_measure_mask_ex_u8(top, W, H, -S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &mb, &eb, nullptr, 0,
+                                      nullptr);
         ea.reject_ms = eb.reject_ms = 0;
-        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(ma, mb) && !memcmp(&ea, &eb, sizeof ea), "mask ex pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
+        CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(ma, mb) && !memcmp(&ea, &eb, sizeof ea),
+              "mask ex pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
     }
 }
 
@@ -588,7 +691,10 @@ template <class F> static void in_child(const char *what, F body)
 {
     fflush(stdout);
     const pid_t pid = fork();
-    if (pid < 0) { CHECK(false, "%s: fork failed", what); return; }
+    if (pid < 0) {
+        CHECK(false, "%s: fork failed", what);
+        return;
+    }
     if (pid == 0) {
         const int before = fails.load();
         const int r = body();
@@ -596,10 +702,17 @@ template <class F> static void in_child(const char *what, F body)
         _exit(r == 77 ? 77 : std::min(fails.load() - before, 76));
     }
     int st = 0;
-    if (waitpid(pid, &st, 0) != pid) { CHECK(false, "%s: waitpid failed", what); return; }
-    if (WIFSIGNALED(st)) CHECK(false, "%s: the child died from signal %d (an exception crossed the C ABI?)", what, WTERMSIG(st));
+    if (waitpid(pid, &st, 0) != pid) {
+        CHECK(false, "%s: waitpid failed", what);
+        return;
+    }
+    if (WIFSIGNALED(st))
+        CHECK(false, "%s: the child died from signal %d (an exception crossed the C ABI?)", what, WTERMSIG(st));
     else if (WEXITSTATUS(st) == 77) printf("  %s: the resource limit had no effect here, skipped\n", what);
-    else if (WEXITSTATUS(st)) { fails += WEXITSTATUS(st); printf("  %s: %d failures in the child\n", what, WEXITSTATUS(st)); }
+    else if (WEXITSTATUS(st)) {
+        fails += WEXITSTATUS(st);
+        printf("  %s: %d failures in the child\n", what, WEXITSTATUS(st));
+    }
 }
 
 [[maybe_unused]] static long vm_size_bytes()
@@ -609,7 +722,10 @@ template <class F> static void in_child(const char *what, F body)
     char line[256];
     long kb = -1;
     while (fgets(line, sizeof line, fp))
-        if (!strncmp(line, "VmSize:", 7)) { kb = strtol(line + 7, nullptr, 10); break; }
+        if (!strncmp(line, "VmSize:", 7)) {
+            kb = strtol(line + 7, nullptr, 10);
+            break;
+        }
     fclose(fp);
     return kb < 0 ? -1 : kb * 1024;
 }
@@ -633,7 +749,7 @@ template <class F> static void in_child(const char *what, F body)
 static void test_nomem()
 {
     [[maybe_unused]] const int W = 1600, H = 1600;
-    const int box[4] = {200, 200, 1400, 1400};   /* a 1264 x 1264 region: 6.4 MB of float work buffers */
+    const int box[4] = {200, 200, 1400, 1400}; /* a 1264 x 1264 region: 6.4 MB of float work buffers */
     [[maybe_unused]] const float iso = 1600.0f;
 
 #if !defined(ROBUST_SANITIZED)
@@ -643,10 +759,17 @@ static void test_nomem()
         std::vector<uint8_t> mask((size_t)W * H, 0);
         for (int y = 300; y < 1300; y++) memset(&mask[(size_t)y * W + 300], 1, 1000);
         const char *path = "robust_test_nomem.cr3";
-        Bytes sample(8u << 20, 0x55);   /* a JPEG-looking 8 MB sample: the read buffer is resized to it */
-        sample[0] = 0xff; sample[1] = 0xd8;
-        if (!write_file(path, cr3_file(sample))) { CHECK(false, "write %s", path); return 0; }
-        { uint64_t o = 0, z = 0; CHECK(sharp_cr3_jpeg(path, &o, &z, nullptr) == SHARP_OK && z == sample.size(), "nomem cr3 fixture"); }
+        Bytes sample(8u << 20, 0x55); /* a JPEG-looking 8 MB sample: the read buffer is resized to it */
+        sample[0] = 0xff;
+        sample[1] = 0xd8;
+        if (!write_file(path, cr3_file(sample))) {
+            CHECK(false, "write %s", path);
+            return 0;
+        }
+        {
+            uint64_t o = 0, z = 0;
+            CHECK(sharp_cr3_jpeg(path, &o, &z, nullptr) == SHARP_OK && z == sample.size(), "nomem cr3 fixture");
+        }
         (void)sharp_get_isa();
         sharp_model m;
         sharp_model_get(&m);
@@ -654,14 +777,26 @@ static void test_nomem()
         fflush(stdout);
         const int fds = open_fds();
         const long vm = vm_size_bytes();
-        if (vm <= 0) { printf("  no VmSize, skipped\n"); remove(path); return 77; }
+        if (vm <= 0) {
+            printf("  no VmSize, skipped\n");
+            remove(path);
+            return 77;
+        }
         struct rlimit old_lim, lim;
         getrlimit(RLIMIT_AS, &old_lim);
         lim = old_lim;
         lim.rlim_cur = (rlim_t)vm + (1u << 20);
-        if (setrlimit(RLIMIT_AS, &lim) != 0) { remove(path); return 77; }
-        void *volatile probe = malloc(8u << 20);   /* volatile: the compiler may not drop the malloc/free pair */
-        if (probe) { free(probe); setrlimit(RLIMIT_AS, &old_lim); remove(path); return 77; }
+        if (setrlimit(RLIMIT_AS, &lim) != 0) {
+            remove(path);
+            return 77;
+        }
+        void *volatile probe = malloc(8u << 20); /* volatile: the compiler may not drop the malloc/free pair */
+        if (probe) {
+            free(probe);
+            setrlimit(RLIMIT_AS, &old_lim);
+            remove(path);
+            return 77;
+        }
 
         sharp_features f;
         int rc = sharp_measure_u8(img.data(), W, H, W, box, iso, &f);
@@ -683,8 +818,9 @@ static void test_nomem()
         CHECK(rc == SHARP_E_NOMEM && !buf, "nomem cr3_jpeg: rc %d", rc);
         rc = sharp_measure_cr3(path, box, iso, &f);
         CHECK(rc == SHARP_E_NOMEM || rc == SHARP_E_JPEG, "nomem measure_cr3: rc %d", rc);
-        CHECK(open_fds() == fds, "nomem: %d open file descriptors after the failed CR3 reads, %d before", open_fds(), fds);
-        sharp_cr3_jpeg(path, nullptr, nullptr, &buf);   /* a second round: the failed calls must not leave state behind */
+        CHECK(open_fds() == fds, "nomem: %d open file descriptors after the failed CR3 reads, %d before", open_fds(),
+              fds);
+        sharp_cr3_jpeg(path, nullptr, nullptr, &buf); /* a second round: the failed calls must not leave state behind */
         int brc = 0;
         const int ok = sharp_measure_cr3_batch(1, &path, box, &iso, 1, &f, &brc);
         CHECK(ok == 0 && brc == SHARP_E_NOMEM, "nomem batch: %d frames measured, rc %d", ok, brc);
@@ -707,12 +843,18 @@ static void test_nomem()
 #endif
 
     in_child("thread creation failure", [&]() {
-        if (geteuid() == 0) { printf("  root ignores RLIMIT_NPROC\n"); return 77; }
+        if (geteuid() == 0) {
+            printf("  root ignores RLIMIT_NPROC\n");
+            return 77;
+        }
         (void)sharp_get_isa();
         struct rlimit lim = {1, 1};
         if (setrlimit(RLIMIT_NPROC, &lim) != 0) return 77;
         bool started = false;
-        try { std::thread([] {}).join(); started = true; } catch (...) {}
+        try {
+            std::thread([] {}).join();
+            started = true;
+        } catch (...) {}
         if (started) return 77;
         const int n = 64;
         std::vector<const char *> paths(n, "robust_test_no_such_file.cr3");

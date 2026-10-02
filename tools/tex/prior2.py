@@ -5,11 +5,14 @@ defocused whole frames (read-only on the CR3s), bands b2, b3, b0: per ISO and 16
 
     prior2.py MANIFEST.csv OUT.npz --series B,C,D [--jobs 6]
 """
+
 import argparse, os, sys
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np, pandas as pd, cv2
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, '..', '..', 'python'))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'python'))
 import texlib, sharplib
 
 
@@ -23,8 +26,10 @@ def work(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('manifest'); ap.add_argument('out')
-    ap.add_argument('--series', default='B,C,D'); ap.add_argument('--jobs', type=int, default=6)
+    ap.add_argument('manifest')
+    ap.add_argument('out')
+    ap.add_argument('--series', default='B,C,D')
+    ap.add_argument('--jobs', type=int, default=6)
     a = ap.parse_args()
     m = pd.read_csv(a.manifest)
     # excluded frames are kept: their exclusion is a flicker band over the box, which only moves blocks
@@ -43,8 +48,15 @@ def main():
             for j in range(16):
                 if (k == j).sum() >= 300:
                     E[i, bi, j] = np.median(e[k == j])
-        print(iso, 'b2', ' '.join(f'{np.sqrt(x):.2f}' for x in E[i, 0]), '| b3', ' '.join(f'{np.sqrt(x):.2f}' for x in E[i, 1]),
-              '| b0', ' '.join(f'{np.sqrt(x):.2f}' for x in E[i, 2]))
+        print(
+            iso,
+            'b2',
+            ' '.join(f'{np.sqrt(x):.2f}' for x in E[i, 0]),
+            '| b3',
+            ' '.join(f'{np.sqrt(x):.2f}' for x in E[i, 1]),
+            '| b0',
+            ' '.join(f'{np.sqrt(x):.2f}' for x in E[i, 2]),
+        )
     np.savez(a.out, iso=np.array(isos, float), E=E)
 
 

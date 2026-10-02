@@ -8,8 +8,10 @@ gains pooled AUC without measuring sharpness).
 
     auc_diff.py feat.csv col_a col_b
 """
+
 import argparse, os, sys
 import numpy as np, pandas as pd
+
 sys.path.insert(0, os.path.dirname(__file__))
 from eval_b import load, BINS, W
 
@@ -20,7 +22,8 @@ def auc(s, y):
     if y.min() == y.max():
         return np.nan
     r = pd.Series(s).rank().to_numpy()
-    n1 = y.sum(); n0 = len(y) - n1
+    n1 = y.sum()
+    n0 = len(y) - n1
     return (r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)
 
 
@@ -28,7 +31,8 @@ def auc_strat(s, y, iso):
     num = den = 0.0
     for v in np.unique(iso):
         k = (iso == v) & np.isfinite(s)
-        n1 = y[k].sum(); n0 = k.sum() - n1
+        n1 = y[k].sum()
+        n0 = k.sum() - n1
         if n1 == 0 or n0 == 0:
             continue
         num += auc(s[k], y[k]) * n1 * n0
@@ -38,7 +42,9 @@ def auc_strat(s, y, iso):
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('box'); ap.add_argument('a'); ap.add_argument('b')
+    ap.add_argument('box')
+    ap.add_argument('a')
+    ap.add_argument('b')
     ap.add_argument('--boot', type=int, default=2000)
     x = ap.parse_args()
     _, r = load(f'{W}/frames.csv', x.box)
@@ -58,8 +64,10 @@ if __name__ == '__main__':
             ii = np.concatenate([idx_of[q][k[idx_of[q]]] for q in pick])
             ds.append(auc(sa[ii], y[ii]) - auc(sb[ii], y[ii]))
         lo_, hi_ = np.nanquantile(ds, [0.025, 0.975])
-        print(f'[{lo},{hi if hi < 1e8 else "inf"}) n={k.sum():3d}  AUC({x.a}) - AUC({x.b}) = {d0:+.3f} [{lo_:+.3f}, {hi_:+.3f}]'
-              f'   ({auc(sa[k], y[k]):.3f} vs {auc(sb[k], y[k]):.3f})')
+        print(
+            f'[{lo},{hi if hi < 1e8 else "inf"}) n={k.sum():3d}  AUC({x.a}) - AUC({x.b}) = {d0:+.3f} [{lo_:+.3f}, {hi_:+.3f}]'
+            f'   ({auc(sa[k], y[k]):.3f} vs {auc(sb[k], y[k]):.3f})'
+        )
     iso = r.iso.to_numpy(float)
     sa, sb = r[x.a].to_numpy(float), r[x.b].to_numpy(float)
     a0, b0 = auc_strat(sa, y, iso), auc_strat(sb, y, iso)

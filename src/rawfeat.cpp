@@ -18,10 +18,9 @@ namespace {
  * auto-minus-cross power of the green planes in 0.175-0.25 cycles per px (full precision, as the features
  * were built with; Magpie field/rawfeat.py NOISE_A) */
 const double kIso[] = {400, 500, 800, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800};
-const double kA[] = {1.8752656274920678, 1.4940422914687657, 4.876748384538295, 6.9965342447296335,
-                     9.064810625145892,  18.518557722656222, 14.484649245360378, 18.961551074159576,
-                     17.77366227248678,  14.505441116139215, 22.186598050687394, 45.03604019502843,
-                     49.04330407429533};
+const double kA[] = {1.8752656274920678, 1.4940422914687657, 4.876748384538295,  6.9965342447296335, 9.064810625145892,
+                     18.518557722656222, 14.484649245360378, 18.961551074159576, 17.77366227248678,  14.505441116139215,
+                     22.186598050687394, 45.03604019502843,  49.04330407429533};
 const int kNoiseN = (int)(sizeof(kIso) / sizeof(kIso[0]));
 
 const double kPriorR = -1.5, kPriorVar = 0.25, kZFloor = 0.3;
@@ -60,16 +59,18 @@ double noise_a(double iso, const sharp_raw_noise *t)
 void plane_offsets(int cfa, int r[4], int c[4])
 {
     const int rr = (cfa >> 1) & 1, rc = cfa & 1;
-    r[0] = rr;     c[0] = rc;
-    r[1] = rr;     c[1] = 1 - rc;
-    r[2] = 1 - rr; c[2] = rc;
-    r[3] = 1 - rr; c[3] = 1 - rc;
+    r[0] = rr;
+    c[0] = rc;
+    r[1] = rr;
+    c[1] = 1 - rc;
+    r[2] = 1 - rr;
+    c[2] = rc;
+    r[3] = 1 - rr;
+    c[3] = 1 - rc;
 }
 
 bool finite4(const double *v)
-{
-    return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]);
-}
+{ return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]) && std::isfinite(v[3]); }
 
 raw_spectrum_fn spectrum_for_isa()
 {
@@ -139,8 +140,7 @@ SHARP_API double sharp_raw_noise_a(double iso, const sharp_raw_noise *table)
     return noise_a(iso, table);
 }
 
-SHARP_API int sharp_raw_ob_variance(const uint16_t *ob, int width, int height, ptrdiff_t stride, int cfa,
-                                    double var[4])
+SHARP_API int sharp_raw_ob_variance(const uint16_t *ob, int width, int height, ptrdiff_t stride, int cfa, double var[4])
 {
     if (!image_ok(ob, width, height, stride, 1) || cfa < 0 || cfa > 3 || !var) return SHARP_E_ARG;
     if (width < 2 || height < 2) return SHARP_E_SMALL;
@@ -174,8 +174,8 @@ SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height,
                                      const double black[4], const double ob_var[4], double iso,
                                      const sharp_raw_noise *noise, int threads, sharp_rawfeat *out)
 {
-    if (!out || !image_ok(win, width, height, stride, 1) || cfa < 0 || cfa > 3 || !finite4(black) ||
-        !finite4(ob_var) || !std::isfinite(iso) || !(iso > 0) || threads < 0 || (noise && !table_ok(noise)))
+    if (!out || !image_ok(win, width, height, stride, 1) || cfa < 0 || cfa > 3 || !finite4(black) || !finite4(ob_var) ||
+        !std::isfinite(iso) || !(iso > 0) || threads < 0 || (noise && !table_ok(noise)))
         return SHARP_E_ARG;
     return api_guard([&] {
         const auto t0 = std::chrono::steady_clock::now();
@@ -198,8 +198,8 @@ SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height,
         job.red_row = (cfa >> 1) & 1;
         job.red_col = cfa & 1;
         for (int i = 0; i < 4; i++) job.black[i] = black[i];
-        int nt = threads == 0 ? (int)std::min(4u, std::max(1u, std::thread::hardware_concurrency()))
-                              : std::min(threads, 4);
+        int nt =
+            threads == 0 ? (int)std::min(4u, std::max(1u, std::thread::hardware_concurrency())) : std::min(threads, 4);
         if ((size_t)(job.H / 2) * (size_t)(job.W / 2) < kThreadMinPlane) nt = 1;
         job.threads = nt;
         job.buf = t_raw.get(raw_buf_doubles(job.H, job.W));

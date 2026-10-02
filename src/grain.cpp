@@ -40,9 +40,11 @@ const int PRIOR_N = 11;
 const float PRIOR_ISO[PRIOR_N] = {50, 100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 51200};
 const float PRIOR_E[NOP_COUNT][PRIOR_N] = {
     /* HP  */ {0.18309f, 0.18309f, 0.32235f, 1.1839f, 1.2302f, 1.9984f, 3.36f, 7.8879f, 13.087f, 16.843f, 44.154f},
-    /* DOG */ {0.073535f, 0.073535f, 0.13273f, 0.48563f, 0.52502f, 0.87617f, 1.4551f, 3.4333f, 5.5345f, 7.3704f, 18.59f},
+    /* DOG */
+    {0.073535f, 0.073535f, 0.13273f, 0.48563f, 0.52502f, 0.87617f, 1.4551f, 3.4333f, 5.5345f, 7.3704f, 18.59f},
     /* GY  */ {0.43458f, 0.43458f, 0.83081f, 2.8114f, 3.2042f, 5.1365f, 8.3272f, 18.637f, 29.669f, 41.361f, 102.77f},
-    /* G2  */ {0.043772f, 0.043772f, 0.044027f, 0.080239f, 0.091403f, 0.12465f, 0.18042f, 0.2999f, 0.50107f, 0.99099f, 2.4874f},
+    /* G2  */
+    {0.043772f, 0.043772f, 0.044027f, 0.080239f, 0.091403f, 0.12465f, 0.18042f, 0.2999f, 0.50107f, 0.99099f, 2.4874f},
     /* G05 */ {0.31495f, 0.31495f, 0.552f, 1.8387f, 2.0747f, 3.3369f, 5.2104f, 11.373f, 18.077f, 25.87f, 63.036f},
 };
 
@@ -62,7 +64,11 @@ const Env &env()
             double k = 0.0;
             int m = -1;
             const int n = sscanf(s, "%lf,%d", &k, &m);
-            if (n >= 1) { e.cap_set = true; e.cap = (float)k; e.mask = n >= 2 ? m : -1; }
+            if (n >= 1) {
+                e.cap_set = true;
+                e.cap = (float)k;
+                e.mask = n >= 2 ? m : -1;
+            }
         }
         e.dump = getenv("SHARP_GRAIN_DUMP");
         if (e.dump && !*e.dump) e.dump = nullptr;
@@ -126,8 +132,8 @@ void grain_estimate(GrainBlocks &b, float thr, float iso, const Params &P, int W
         if (fp) {
             const char *tag = g_grain_tag ? g_grain_tag : "";
             for (size_t i = 0; i < nbk; i++)
-                fprintf(fp, "%s,%g,%d,%d,%d,%d,%d,%d,%d,%g,%g,%g,%g,%g,%g,%g\n", tag, iso, W, H, box[0], box[1], box[2], box[3],
-                        (int)i, b.range[i], b.mean[i], b.e[0][i], b.e[1][i], b.e[2][i], b.e[3][i], b.e[4][i]);
+                fprintf(fp, "%s,%g,%d,%d,%d,%d,%d,%d,%d,%g,%g,%g,%g,%g,%g,%g\n", tag, iso, W, H, box[0], box[1], box[2],
+                        box[3], (int)i, b.range[i], b.mean[i], b.e[0][i], b.e[1][i], b.e[2][i], b.e[3][i], b.e[4][i]);
             fclose(fp);
         }
     }

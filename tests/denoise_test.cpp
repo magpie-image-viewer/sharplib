@@ -11,10 +11,22 @@
 #include <vector>
 
 static int fails = 0;
-#define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define CHECK(cond, ...)                                                                                               \
+    do {                                                                                                               \
+        if (!(cond)) {                                                                                                 \
+            fails++;                                                                                                   \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                                                                \
+            printf(__VA_ARGS__);                                                                                       \
+            printf("\n");                                                                                              \
+        }                                                                                                              \
+    } while (0)
 
 static uint32_t rng = 11u;
-static uint32_t urand() { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
+static uint32_t urand()
+{
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+}
 static double gauss()
 {
     double s = 0;
@@ -58,12 +70,12 @@ static std::vector<uint16_t> mosaic(int W, int H, int cfa, double a, double flat
     return m;
 }
 
-static int run(const std::vector<uint16_t> &m, int W, int H, int cfa, double iso, const sharp_dn_params *p,
-               int threads, std::vector<float> &out, sharp_dn_info *info)
+static int run(const std::vector<uint16_t> &m, int W, int H, int cfa, double iso, const sharp_dn_params *p, int threads,
+               std::vector<float> &out, sharp_dn_info *info)
 {
     out.assign((size_t)W * H, -1.0f);
-    return sharp_raw_denoise_grey(m.data(), W, H, W, cfa, kBlack, kGain, kOb, iso, nullptr, p, threads,
-                                  out.data(), W, info);
+    return sharp_raw_denoise_grey(m.data(), W, H, W, cfa, kBlack, kGain, kOb, iso, nullptr, p, threads, out.data(), W,
+                                  info);
 }
 
 int main()
@@ -115,7 +127,9 @@ int main()
         for (int y = 64; y < H - 64; y++)
             for (int x = 64; x < W - 64; x++) {
                 const double v = out[(size_t)y * W + x];
-                s += v; s2 += v * v; n += 1;
+                s += v;
+                s2 += v * v;
+                n += 1;
             }
         const double sd = std::sqrt(std::max(0.0, s2 / n - (s / n) * (s / n)));
         const double sd_in = std::sqrt(a * 1500 + 8.0);   /* green plane, gain 1 */
@@ -184,8 +198,9 @@ int main()
         sharp_dn_params p;
         sharp_dn_params_default(&p);
         CHECK(p.est == SHARP_DN_EST_GRB && p.gain == SHARP_DN_GAIN_MODEL && p.mono == 0 && p.smooth == 1 &&
-              p.calib == 1 && p.dc == 0 && p.sectors == 8 && p.k_sig == 0 && p.nscale == 1 &&
-              std::fabs(p.taper - 0.06) < 1e-12 && p.wmin == 0, "defaults");
+                  p.calib == 1 && p.dc == 0 && p.sectors == 8 && p.k_sig == 0 && p.nscale == 1 &&
+                  std::fabs(p.taper - 0.06) < 1e-12 && p.wmin == 0,
+              "defaults");
     }
 
     /* row strides: a window inside a wider mosaic, written to a wider output buffer, gives the same pixels,
@@ -215,20 +230,25 @@ int main()
         std::vector<uint16_t> m = mosaic(96, 96, 0, a, 800, nullptr);
         std::vector<float> out((size_t)96 * 96);
         sharp_dn_info info;
-        CHECK(sharp_raw_denoise_grey(m.data(), 62, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1,
-                                     out.data(), 96, &info) == SHARP_E_SMALL, "small");
+        CHECK(sharp_raw_denoise_grey(m.data(), 62, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(),
+                                     96, &info) == SHARP_E_SMALL,
+              "small");
         sharp_dn_params p;
         sharp_dn_params_default(&p);
         p.sectors = 0;
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, &p, 1,
-                                     out.data(), 96, &info) == SHARP_E_ARG, "sectors 0");
+        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, &p, 1, out.data(), 96,
+                                     &info) == SHARP_E_ARG,
+              "sectors 0");
         const double g0[4] = {1, 0, 1, 1};
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, g0, kOb, iso, nullptr, nullptr, 1,
-                                     out.data(), 96, &info) == SHARP_E_ARG, "gain 0");
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 4, kBlack, kGain, kOb, iso, nullptr, nullptr, 1,
-                                     out.data(), 96, &info) == SHARP_E_ARG, "cfa 4");
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1,
-                                     nullptr, 96, &info) == SHARP_E_ARG, "out NULL");
+        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, g0, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
+                                     &info) == SHARP_E_ARG,
+              "gain 0");
+        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 4, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(),
+                                     96, &info) == SHARP_E_ARG,
+              "cfa 4");
+        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, nullptr, 96,
+                                     &info) == SHARP_E_ARG,
+              "out NULL");
     }
 
     if (fails) {
