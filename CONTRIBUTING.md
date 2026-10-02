@@ -61,7 +61,26 @@ For speed changes, give the per-frame time for each ISA path before and after, m
 
 ## Style
 
-- C++17, 4-space indentation. Follow the style of the surrounding code.
+- C++17, 4-space indentation. Layout is set by the tools below, not by taste: a pre-commit hook checks the files
+  you stage and blocks the commit when one is not formatted.
+
+  | Files | Formatter | Settings |
+  |---|---|---|
+  | C and C++ (`*.cpp`, `*.h`, `*.inl`) | `clang-format`: 4 spaces, function braces on their own line, 120 columns | `.clang-format` |
+  | Python (`python/`, `tools/`) | [ruff](https://docs.astral.sh/ruff/) `format`: 120 columns, quotes as written | `pyproject.toml` |
+
+  `.editorconfig` makes editors agree with them. `src/third_party/` is never reformatted (it has its own
+  `.clang-format` with `DisableFormat: true`). Set up once per clone:
+
+  ```sh
+  python -m pip install -r requirements-dev.txt      # ruff and clang-format, pinned versions
+  python tools/install_hooks.py                      # sets core.hooksPath to tools/hooks
+  ```
+
+  The hook finds each tool in `PATH`, then in the virtual environments of the checkout; a tool it cannot find only
+  prints a warning with the install command. When it blocks, it prints the fix command (`clang-format -i <files>`
+  or `ruff format <files>`); run it, `git add` the files again and commit. A change that only reformats goes in its
+  own commit.
 - New source files start with an SPDX line: `/* SPDX-License-Identifier: GPL-3.0-or-later */` in C/C++,
   `# SPDX-License-Identifier: GPL-3.0-or-later` in Python and shell (below the shebang).
 - If you adapt code or a published method from elsewhere, say so in a comment and add it to

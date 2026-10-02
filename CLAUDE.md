@@ -43,6 +43,9 @@ With libjpeg-turbo, `ctest` runs 7 tests: `sharp_test`, `debug_test`, `subject_m
 `jpeg_test_chains1` to `jpeg_test_chains4`. `debug_test_real` is added only when
 `SHARP_TEST_MANIFEST` points at a manifest of real frames.
 
+Formatting is enforced by a pre-commit hook (`python tools/install_hooks.py` once per clone; tools pinned in
+`requirements-dev.txt`): `clang-format` for C and C++, `ruff format` for Python. See CONTRIBUTING.md, "Style".
+
 Run every test after any change to `src/`, and force each ISA path when a kernel changes:
 `SHARP_ISA=scalar`, `SHARP_ISA=avx2` and `SHARP_ISA=avx512` (a path the CPU lacks falls back).
 
