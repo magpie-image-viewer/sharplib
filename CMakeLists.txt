@@ -34,7 +34,7 @@ endif()
 set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp
     src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
-    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp)
+    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
 set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp
     src/rawfeat_avx2.cpp src/denoise_avx2.cpp)
@@ -84,6 +84,7 @@ endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_property(SOURCE src/rawfeat_scalar.cpp src/rawfeat_avx2.cpp src/rawfeat_avx512.cpp
                src/denoise_scalar.cpp src/denoise_avx2.cpp src/denoise_avx512.cpp src/motion.cpp
+               src/klt.cpp
                APPEND PROPERTY COMPILE_OPTIONS -Wno-maybe-uninitialized)
 endif()
 
@@ -186,6 +187,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(motion_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME motion_test COMMAND motion_test)
+  # Point Trails and Motion Blobs: a large pan, a subject held still by the pan, a still background, hostile arguments
+  add_executable(klt_test tests/klt_test.cpp)
+  target_link_libraries(klt_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(klt_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME klt_test COMMAND klt_test)
   # RAW luminance features against a direct full-resolution DFT, on every ISA path
   add_executable(rawfeat_test tests/rawfeat_test.cpp)
   target_link_libraries(rawfeat_test PRIVATE sharp)

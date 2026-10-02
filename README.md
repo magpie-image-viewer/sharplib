@@ -138,6 +138,7 @@ run.
 | `rawfeat_test` | RAW features against a direct full-resolution DFT on synthetic mosaics (all CFA phases, odd sizes, negative stride), ISA and thread agreement, optical-black variance, noise table, argument errors |
 | `denoise_test` | RAW denoiser: perfect reconstruction without a filter on all CFA phases, noise calibration on pure model noise, error against a clean scene, thread and ISA agreement, documented defaults, row strides, argument errors |
 | `motion_test` | Block Vectors: a known background shift and a held subject are recovered, flipped and wide row strides agree, odd sizes, argument errors, time per 2048 x 1366 pair |
+| `klt_test` | Point Trails and Motion Blobs: a large pan gives the pan as background step and no blob, a patch held still by the pan and a patch moving over a still background each come out as one blob with one id, argument errors, time per 2048 x 1366 frame |
 | `jpeg_test_chains1` to `jpeg_test_chains4` | the crop decoder against turbojpeg, with 1 to 4 interleaved Huffman skip chains (needs turbojpeg) |
 | `debug_test_real` | only with `SHARP_TEST_MANIFEST`: the debug API on real CR3 frames |
 
@@ -274,6 +275,8 @@ src/rawfeat_impl.inl       RAW features: per-plane transforms and band sums, com
 src/denoise.cpp            RAW denoiser: entry points, argument checks, per-ISA dispatch
 src/denoise_impl.inl       RAW denoiser: tile statistics and the Wiener filter, compiled once per path
 src/motion.cpp             Block Vectors: multi-hypothesis block matching of two burst frames (sharp_motion_mh)
+src/klt.cpp                Point Trails and Motion Blobs: multi-frame KLT tracker, RANSAC background, blob grouping (sharp_klt_*)
+src/motion_pc.h            the phase-correlation helpers motion.cpp shares with klt.cpp
 src/third_party/pocketfft  pocketfft (header-only C++ FFT, BSD-3-Clause), used by the RAW features, the denoiser and Block Vectors
 cli/sharp_cli.cpp          sharp_cli: manifest CSV to feature CSV, benchmarking, single-file mode
 tests/                     sharp_test, debug_test, subject_mode_test, jpeg_test
