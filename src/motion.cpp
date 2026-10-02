@@ -19,6 +19,7 @@
  * for example flat or leaving the frame). Scalar single-thread C++ at the baseline ISA, deterministic. It
  * reproduces the numpy prototype of the motion spike (analysis-scripts/motion/motionlib.py of Magpie), which
  * it replaces, up to float summation order. */
+#include "motion_pc.h"
 #include "sharp.h"
 
 #include <algorithm>
@@ -31,9 +32,8 @@
 #define POCKETFFT_NAMESPACE sharp_pocketfft_motion
 #include "third_party/pocketfft/pocketfft_hdronly.h"
 
-namespace {
+namespace sharp_motion {
 
-constexpr int MAX_HYP = SHARP_MH_MAX_HYP;
 
 std::vector<float> reduce2(const uint8_t *a, ptrdiff_t stride, int w2, int h2)
 {
@@ -45,10 +45,6 @@ std::vector<float> reduce2(const uint8_t *a, ptrdiff_t stride, int w2, int h2)
     }
     return o;
 }
-
-struct Peak {
-    int dx, dy;
-};
 
 /* the k strongest separated peaks of the phase correlation of A and B (w x h floats): dx, dy in px */
 std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float> &B, int w, int h, int k)
@@ -101,6 +97,16 @@ std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float>
     }
     return out;
 }
+
+} // namespace sharp_motion
+
+namespace {
+
+using sharp_motion::pc_peaks;
+using sharp_motion::Peak;
+using sharp_motion::reduce2;
+
+constexpr int MAX_HYP = SHARP_MH_MAX_HYP;
 
 /* (w+1) x (h+1) integral image of v(x, y) over a w x h image */
 template <class F> void integral(std::vector<double> &I, int w, int h, F v)
