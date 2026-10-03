@@ -260,7 +260,12 @@ Stages:
   hypotheses changed no metric).
 - Residual: `|blur(cur) - warp(blur(prev))| / (5 x 5 max of the larger gradient + eps)`, about the apparent shift
   in px. Frame 0 gets a residual against frame 1 warped back by the pan of frame 1. Border strips the warp
-  invented are zeroed.
+  invented are zeroed. With `min3` = 1 (the default, `SHARP_PDIFF_VERSION` 2) the residual of frame i is the
+  per-pixel minimum of the residual against the warped frame i-1 and against frame i+1 warped by the pan of frame
+  i+1 backwards, which removes the ghost a moving object leaves in the previous frame; where only one warp is
+  geometrically valid (a border strip) or at the ends of the burst the valid one is used. The cost is one frame of
+  latency: frame i is finished when frame i+1 is pushed (the last one in `sharp_pdiff_finish`). `min3` = 0 gives
+  the v1 residual.
 - Level and blobs: level = max(`r_floor`, median + `k_sig` x 1.4826 x MAD); `cell` px cells with more than
   `cell_frac` of their pixels over the level, cells with fewer than 3 set cells in their 3 x 3 dropped, one
   cell of dilation, 8-connected components of at least `min_cells` cells. A blob has a box, an area in cells,
@@ -275,10 +280,18 @@ Stages:
   `str_frac` x the track's running mean residual (EMA `str_ema`) is refused. A refusal is a held frame (box =
   prediction); more than `lost_n` in a row is lost (box 0); a later group of fitting area (`reacq_lo`..`reacq_hi`
   x the box area) re-acquires under a new `id` (state `SHARP_PDIFF_REACQ`). Tracks run forward and backward from
-  the seed frame.
+  the seed frame. Edge exit (`exit_x` > 0): after a frame's update, a box that lies beyond a frame edge inset by `exit_tol` x
+  the frame width, while the step moves toward that edge, and whose visible share of that inset frame is under
+  `exit_x`, ends the track (state lost); a held box with under `exit_x` of its area inside the frame, moving outward,
+  does the same. While the track is lost after such an exit, a re-acquired group must have its centre within
+  `exit_reacq` x the box diagonal of the edge it left by. `exit_x` = 0 and `exit_reacq` = 0 turn them off.
 
 Output records: `sharp_pdiff_frame` (pan, peak z-score, hypotheses and their residuals, level, median, MAD,
 blob count), `sharp_pdiff_blob`, `sharp_pdiff_target` (track, frame, state, id, box, blobs merged).
+Parameters added in version 2 (appended to the end of `sharp_pdiff_params`, defaults are the new behaviour; the
+old behaviour is `min3` 0, `nmin` 0, `size_cap` 0, `exit_x` 0, `exit_reacq` 0): `min3`, `nmin` (0.25), `size_cap` (3),
+`exit_x` (0.65), `exit_tol` (0.0183 of the frame width, about 150 px of an 8192 px frame), `exit_reacq` (1).
+`sharp_pdiff_version()` returns 2; a caller that only knows version 1 must not pass the longer struct.
 `sharp_pdiff_info` carries the per-stage times of the whole burst in ms (`ms_pan`, `ms_resid`, `ms_blobs`,
 `ms_assoc`). Invalid arguments, a push after `finish`, or a seed after `finish` return `SHARP_E_ARG`; a frame
 under 64 px on a side returns `SHARP_E_SMALL`.

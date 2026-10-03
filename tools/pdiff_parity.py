@@ -67,6 +67,12 @@ class Params(C.Structure):
         ('vel_smooth', C.c_float),
         ('keep_maps', C.c_int),
         ('map_div', C.c_int),
+        ('min3', C.c_int),  # version 2 fields
+        ('nmin', C.c_float),
+        ('size_cap', C.c_float),
+        ('exit_x', C.c_float),
+        ('exit_tol', C.c_float),
+        ('exit_reacq', C.c_float),
     ]
 
 
@@ -166,6 +172,8 @@ def run_cpp(lib, greys, seeds, **over):
     p = Params()
     lib.sharp_pdiff_params_default(C.byref(p))
     p.keep_maps = 2
+    for k in ('min3', 'nmin', 'size_cap', 'exit_x', 'exit_reacq'):  # the numpy reference is the version 1 tracker
+        setattr(p, k, 0)
     for k, v in over.items():
         setattr(p, k, v)
     h, w = greys[0].shape

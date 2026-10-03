@@ -139,7 +139,7 @@ run.
 | `denoise_test` | RAW denoiser: perfect reconstruction without a filter on all CFA phases, noise calibration on pure model noise, error against a clean scene, thread and ISA agreement, documented defaults, row strides, argument errors |
 | `motion_test` | Block Vectors: a known background shift and a held subject are recovered, flipped and wide row strides agree, odd sizes, argument errors, time per 2048 x 1366 pair |
 | `klt_test` | Point Trails and Motion Blobs: a large pan gives the pan as background step and no blob, a patch held still by the pan and a patch moving over a still background each come out as one blob with one id, argument errors, time per 2048 x 1366 frame |
-| `pdiff_test` | Pan Diff Blobs: a pan of a synthetic burst is recovered, a held patch is one blob id, the target track follows it, holds, is lost and re-acquires under a new id, two seeds and the automatic seed give two tracks, the residual map and chroma feature, argument errors, time per 2048 x 1366 frame |
+| `pdiff_test` | Pan Diff Blobs: a pan of a synthetic burst is recovered, a held patch is one blob id, the target track follows it, holds, is lost and re-acquires under a new id, two seeds and the automatic seed give two tracks, the min3 residual (on and off), the neighbour gate, the size cap and the edge exit, the residual map and chroma feature, argument errors, time per 2048 x 1366 frame |
 | `jpeg_test_chains1` to `jpeg_test_chains4` | the crop decoder against turbojpeg, with 1 to 4 interleaved Huffman skip chains (needs turbojpeg) |
 | `debug_test_real` | only with `SHARP_TEST_MANIFEST`: the debug API on real CR3 frames |
 
