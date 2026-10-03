@@ -46,41 +46,60 @@ std::vector<float> reduce2(const uint8_t *a, ptrdiff_t stride, int w2, int h2)
     return o;
 }
 
-/* the k strongest separated peaks of the phase correlation of A and B (w x h floats): dx, dy in px */
-std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float> &B, int w, int h, int k)
+/* the mean-free, Hann-windowed spectrum of A (w x h floats) */
+Spectrum pc_spectrum(const std::vector<float> &A, int w, int h)
 {
-    std::vector<float> a(A), b(B);
-    double ma = 0, mb = 0;
-    for (size_t i = 0; i < a.size(); i++) {
-        ma += a[i];
-        mb += b[i];
-    }
+    std::vector<float> a(A);
+    double ma = 0;
+    for (size_t i = 0; i < a.size(); i++) ma += a[i];
     ma /= (double)a.size();
-    mb /= (double)b.size();
     std::vector<float> hy(h), hx(w);
     for (int i = 0; i < h; i++) hy[i] = h > 1 ? 0.5f - 0.5f * std::cos(2 * 3.14159265f * i / (h - 1)) : 1.f;
     for (int i = 0; i < w; i++) hx[i] = w > 1 ? 0.5f - 0.5f * std::cos(2 * 3.14159265f * i / (w - 1)) : 1.f;
     for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            float wn = hy[y] * hx[x];
-            a[(size_t)y * w + x] = (a[(size_t)y * w + x] - (float)ma) * wn;
-            b[(size_t)y * w + x] = (b[(size_t)y * w + x] - (float)mb) * wn;
-        }
+        for (int x = 0; x < w; x++) a[(size_t)y * w + x] = (a[(size_t)y * w + x] - (float)ma) * (hy[y] * hx[x]);
     using namespace sharp_pocketfft_motion;
-    size_t wc = (size_t)w / 2 + 1;
-    std::vector<std::complex<float>> FA((size_t)h * wc), FB((size_t)h * wc);
+    const size_t wc = (size_t)w / 2 + 1;
+    Spectrum S;
+    S.w = w;
+    S.h = h;
+    S.F.resize((size_t)h * wc);
     shape_t sh{(size_t)h, (size_t)w};
     stride_t si{(ptrdiff_t)(w * sizeof(float)), (ptrdiff_t)sizeof(float)};
     stride_t so{(ptrdiff_t)(wc * sizeof(std::complex<float>)), (ptrdiff_t)sizeof(std::complex<float>)};
     shape_t ax{0, 1};
-    r2c(sh, si, so, ax, true, a.data(), FA.data(), 1.0f, 1);
-    r2c(sh, si, so, ax, true, b.data(), FB.data(), 1.0f, 1);
-    for (size_t i = 0; i < FA.size(); i++) {
-        std::complex<float> r = FB[i] * std::conj(FA[i]);
-        FA[i] = r / (std::abs(r) + 1e-6f);
+    r2c(sh, si, so, ax, true, a.data(), S.F.data(), 1.0f, 1);
+    return S;
+}
+
+/* the phase-correlation surface of two spectra of one size: the cross spectrum B conj(A) divided by
+ * |B conj(A)| + eps_abs + eps_rel max |B conj(A)|, inverse transformed (h x w floats) */
+std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel)
+{
+    const int w = A.w, h = A.h;
+    using namespace sharp_pocketfft_motion;
+    const size_t wc = (size_t)w / 2 + 1;
+    std::vector<std::complex<float>> R(A.F.size());
+    float mx = 0;
+    for (size_t i = 0; i < R.size(); i++) {
+        R[i] = B.F[i] * std::conj(A.F[i]);
+        if (eps_rel > 0) mx = std::max(mx, std::abs(R[i]));
     }
+    const float add = eps_abs + eps_rel * mx;
+    for (size_t i = 0; i < R.size(); i++) R[i] = R[i] / (std::abs(R[i]) + add);
     std::vector<float> c((size_t)h * w);
-    c2r(sh, so, si, ax, false, FA.data(), c.data(), 1.0f, 1);
+    shape_t sh{(size_t)h, (size_t)w};
+    stride_t si{(ptrdiff_t)(w * sizeof(float)), (ptrdiff_t)sizeof(float)};
+    stride_t so{(ptrdiff_t)(wc * sizeof(std::complex<float>)), (ptrdiff_t)sizeof(std::complex<float>)};
+    shape_t ax{0, 1};
+    c2r(sh, so, si, ax, false, R.data(), c.data(), 1.0f, 1);
+    return c;
+}
+
+/* the k strongest separated peaks (13 x 13 px apart) of the phase correlation of A and B (w x h floats) */
+std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float> &B, int w, int h, int k)
+{
+    std::vector<float> c = pc_surface(pc_spectrum(A, w, h), pc_spectrum(B, w, h), 1e-6f, 0.f);
     std::vector<Peak> out;
     for (int n = 0; n < k; n++) {
         size_t bi = 0;
@@ -94,6 +113,48 @@ std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float>
         out.push_back({x > w / 2 ? x - w : x, y > h / 2 ? y - h : y});
         for (int dy = -6; dy <= 6; dy++)
             for (int dx = -6; dx <= 6; dx++) c[(size_t)(((y + dy) % h + h) % h) * w + ((x + dx) % w + w) % w] = -1e30f;
+    }
+    return out;
+}
+
+/* the k strongest separated peaks of a surface from pc_surface, each refined to sub-pixel by a parabola through
+ * its row and column neighbours (wrapping at the edges), and its z-score (peak minus the surface mean, over the
+ * surface standard deviation) */
+std::vector<SubPeak> pc_peaks_sub(const std::vector<float> &c, int w, int h, int k)
+{
+    double s1 = 0, s2 = 0;
+    for (size_t i = 0; i < c.size(); i++) {
+        s1 += c[i];
+        s2 += (double)c[i] * c[i];
+    }
+    const double mean = s1 / (double)c.size();
+    const double sd = std::sqrt(std::max(0.0, s2 / (double)c.size() - mean * mean));
+    std::vector<float> cs(c);
+    std::vector<SubPeak> out;
+    for (int n = 0; n < k; n++) {
+        size_t bi = 0;
+        float bv = -1e30f;
+        for (size_t i = 0; i < cs.size(); i++)
+            if (cs[i] > bv) {
+                bv = cs[i];
+                bi = i;
+            }
+        if (bv <= -1e29f) break;
+        const int y = (int)(bi / w), x = (int)(bi % w);
+        const float m = c[bi];
+        auto at = [&](int yy, int xx) { return c[(size_t)((yy % h + h) % h) * w + (xx % w + w) % w]; };
+        float d[2];
+        for (int ax = 0; ax < 2; ax++) {
+            const float l = ax == 0 ? at(y - 1, x) : at(y, x - 1), r = ax == 0 ? at(y + 1, x) : at(y, x + 1);
+            const float den = l - 2 * m + r;
+            const float off = std::fabs(den) > 1e-12f ? 0.5f * (l - r) / den : 0.f;
+            const int i = ax == 0 ? y : x, nn = ax == 0 ? h : w;
+            const float v = (float)i + off;
+            d[ax] = v > (float)nn / 2 ? v - (float)nn : v;
+        }
+        out.push_back({d[1], d[0], (float)((m - mean) / (sd + 1e-12))});
+        for (int dy = -6; dy <= 6; dy++)
+            for (int dx = -6; dx <= 6; dx++) cs[(size_t)(((y + dy) % h + h) % h) * w + ((x + dx) % w + w) % w] = -1e30f;
     }
     return out;
 }

@@ -232,6 +232,56 @@ int  sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_
 - Invalid arguments (NULL pointers, a bad `cfa`, a non-finite or non-positive gain, parameters out of
   range such as `sectors` 0) return `SHARP_E_ARG`.
 
+## Pan Diff Blobs (`sharp_pdiff_*`, prototype)
+
+Pan-compensated frame differencing for a burst, a port of Magpie's numpy spike "idea F" (mode 2, each frame
+against the one before it). It does not touch `sharp_version()`; a caller probes the symbol `sharp_pdiff_open`.
+Scalar, single-threaded, deterministic (`-ffp-contract=off`); handles are independent, one handle is not
+thread safe. All lengths are in input pixels; feed it the grey frames at the scale you want to work at (Magpie
+uses the 1/4-scale decode, 2048 x 1366).
+
+Call order: `sharp_pdiff_params_default`, `sharp_pdiff_open(w, h, &params, &d)`, `sharp_pdiff_push` for every
+frame (uint8 grey, `ptrdiff_t` stride in bytes; optional `cb` / `cr` chroma planes of any size for the blob
+appearance feature), optionally `sharp_pdiff_seed(d, frame, box)` once per target (up to
+`SHARP_PDIFF_MAX_SEEDS`) or `sharp_pdiff_seed_auto(d, box_out)` (the largest blob of frame 0 that persists over
+frames 1 and 2, needs 3 frames), `sharp_pdiff_finish(d, &info)`, then `sharp_pdiff_get(d, frames, blobs,
+target)` into arrays sized `info.frames`, `info.blobs` and `info.targets * info.frames`, and optionally
+`sharp_pdiff_map` (u8 residual map, `keep_maps >= 1`, stride in bytes) and `sharp_pdiff_residual` (float
+residual, `keep_maps = 2`, stride in floats), then `sharp_pdiff_close`.
+
+Stages:
+
+- Pan: phase correlation of the input reduced by `pan_reduce` (Hann window, parabolic sub-pixel peak). With
+  `hyps` > 1 the strongest `hyps` peaks are hypotheses and the one whose pan-warped previous frame matches best
+  on a sample grid is taken. The default is 1, the strongest peak (on the three Magpie test bursts more
+  hypotheses changed no metric).
+- Residual: `|blur(cur) - warp(blur(prev))| / (5 x 5 max of the larger gradient + eps)`, about the apparent shift
+  in px. Frame 0 gets a residual against frame 1 warped back by the pan of frame 1. Border strips the warp
+  invented are zeroed.
+- Level and blobs: level = max(`r_floor`, median + `k_sig` x 1.4826 x MAD); `cell` px cells with more than
+  `cell_frac` of their pixels over the level, cells with fewer than 3 set cells in their 3 x 3 dropped, one
+  cell of dilation, 8-connected components of at least `min_cells` cells. A blob has a box, an area in cells,
+  a mean residual (pixels capped at 10), a residual-weighted centroid and an optional mean Cb / Cr.
+- Ids of all blobs: a gated constant-velocity association (pan-compensated) gives each blob a stable `id`,
+  `age` and velocity; an id may skip `blob_gap` frames.
+- Target tracks (`pdiffx::TargetSet`, `src/pdiff_assoc.cpp`, kept apart from the pixel stages): the predicted
+  centre is the box centre plus the pan plus the velocity. Blobs whose centre is inside the box inflated by
+  `gate` (grown by `gate_grow` per held frame) are candidates; with several tracks a blob goes to the track whose
+  prediction is nearest. `pick` = 1 takes the best candidate (area x mean residual, discounted by distance) plus
+  candidates within `neigh` box diagonals of it; `pick` = 0 merges all. A group whose mean residual is under
+  `str_frac` x the track's running mean residual (EMA `str_ema`) is refused. A refusal is a held frame (box =
+  prediction); more than `lost_n` in a row is lost (box 0); a later group of fitting area (`reacq_lo`..`reacq_hi`
+  x the box area) re-acquires under a new `id` (state `SHARP_PDIFF_REACQ`). Tracks run forward and backward from
+  the seed frame.
+
+Output records: `sharp_pdiff_frame` (pan, peak z-score, hypotheses and their residuals, level, median, MAD,
+blob count), `sharp_pdiff_blob`, `sharp_pdiff_target` (track, frame, state, id, box, blobs merged).
+`sharp_pdiff_info` carries the per-stage times of the whole burst in ms (`ms_pan`, `ms_resid`, `ms_blobs`,
+`ms_assoc`). Invalid arguments, a push after `finish`, or a seed after `finish` return `SHARP_E_ARG`; a frame
+under 64 px on a side returns `SHARP_E_SMALL`.
+
+`tools/pdiff_parity.py` compares the export with the numpy reference through ctypes (see the script header).
+
 ## Features (`sharp_features`)
 
 Version-1 features (fa4 ports; they are not noise-corrected and drift with ISO):
