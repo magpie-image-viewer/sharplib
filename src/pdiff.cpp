@@ -133,7 +133,7 @@ inline void gradmag_row(const float *up, const float *mid, const float *dn, int 
  * |bt - bw| / (5 x 5 max of max(|grad bt|, |grad bw|) + eps), in bands of rows on the pool's workers. Each band then
  * zeroes the border strips of its rows that the warp had to invent (mx columns on the side the shift came from, my
  * rows on top or at the bottom) and copies the rows y % SAMPLE == 0 at every SAMPLE-th column into sub (the level
- * statistics' sample, row-major, (w + SAMPLE - 1) / SAMPLE per row) */
+ * statistics' sample, row-major, (w + SAMPLE - 1) / SAMPLE per row; nullptr: not taken) */
 void residual_map(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *bt, const float *bp, int w, int h,
                   float sx, float sy, float eps, float *R, float *sub)
 {
@@ -183,12 +183,59 @@ void residual_map(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float 
             if (sy >= 0 ? y < my : y >= h - my) std::fill(o, o + w, 0.f);
             else if (sx >= 0) std::fill(o, o + mx, 0.f);
             else std::fill(o + w - mx, o + w, 0.f);
-            if (y % SAMPLE == 0) {
+            if (sub && y % SAMPLE == 0) {
                 float *d = sub + (size_t)(y / SAMPLE) * cols;
                 for (int x = 0; x < cols; x++) d[x] = o[x * SAMPLE];
             }
         }
     });
+}
+
+/* the pixels of a w x h residual that a warp by (sx, sy) did not have to invent, as the columns [a, b) of the row y
+ * (empty = the whole row is invented), the geometry residual_map zeroes. use = false (a pan that is not trusted):
+ * no pixel. */
+inline void valid_cols(bool use, int w, int h, float sx, float sy, int y, int &a, int &b)
+{
+    const int mx = std::min(w, (int)std::ceil(std::fabs(sx)) + 3), my = std::min(h, (int)std::ceil(std::fabs(sy)) + 3);
+    a = 0;
+    b = w;
+    if (!use || (sy >= 0 ? y < my : y >= h - my)) a = b = 0;
+    else if (sx >= 0) a = mx;
+    else b = w - mx;
+}
+
+/* the level statistics' sample of a w x h residual: the rows y % SAMPLE == 0 at every SAMPLE-th column */
+void sample_sub(const float *R, int w, int h, float *sub)
+{
+    const int cols = (w + SAMPLE - 1) / SAMPLE;
+    for (int y = 0; y < h; y += SAMPLE) {
+        const float *o = R + (size_t)y * w;
+        float *d = sub + (size_t)(y / SAMPLE) * cols;
+        for (int x = 0; x < cols; x++) d[x] = o[x * SAMPLE];
+    }
+}
+
+/* min3: the residual of a frame from its two neighbours. rf (against the frame before, warped by (fx, fy)) is kept;
+ * rb (against the frame after, warped by (bx, by)) is turned in place into the combined residual: the smaller of the
+ * two where both warps are valid, the valid one where only one is, 0 where neither is. Pointwise, so the result does
+ * not depend on the threads. Then the level statistics' sample is taken. */
+void combine_min3(sharp_par::Pool &pool, const float *rf, bool usef, float fx, float fy, float *rb, bool useb, float bx,
+                  float by, int w, int h, float *sub)
+{
+    pool.run((h + BAND - 1) / BAND, [&](int t, int) {
+        for (int y = t * BAND; y < std::min(h, t * BAND + BAND); y++) {
+            int fa, fb, ba, bb;
+            valid_cols(usef, w, h, fx, fy, y, fa, fb);
+            valid_cols(useb, w, h, bx, by, y, ba, bb);
+            const float *f = rf + (size_t)y * w;
+            float *o = rb + (size_t)y * w;
+            for (int x = 0; x < w; x++) {
+                const bool vf = x >= fa && x < fb, vb = x >= ba && x < bb;
+                o[x] = vf && vb ? std::min(f[x], o[x]) : (vf ? f[x] : (vb ? o[x] : 0.f));
+            }
+        }
+    });
+    if (sub) sample_sub(rb, w, h, sub);
 }
 
 /* the score of a pan hypothesis: the mean of the clipped normalised residual over a sample grid (positions whose
@@ -373,6 +420,12 @@ struct sharp_pdiff {
     int push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc);
     int finish();
     void analyse(int f, const float *cur, const float *prev, float sx, float sy, bool use, const Chroma &cc);
+    void blobs_stage(int f, bool use, const Chroma &cc);
+    void hold_chroma(const Chroma &cc);
+    Chroma held() const;
+    std::vector<float> Rf; // min3: the residual of frame nframes - 1 against its predecessor, until its successor comes
+    std::vector<uint8_t> hcb, hcr; // min3: the chroma planes of that frame
+    int hw = 0, hh = 0;
     std::vector<uint8_t> c0cb, c0cr; // chroma planes of frame 0, until frame 1 gives it its residual
     int c0w = 0, c0h = 0;
 };
@@ -533,15 +586,20 @@ void blobs_of(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *R, 
 void sharp_pdiff::analyse(int f, const float *cur, const float *prev, float sx, float sy, bool use, const Chroma &cc)
 {
     auto t0 = Clock::now();
-    sharp_pdiff_frame &fr = frames[f];
     const size_t npx = (size_t)W * H;
     R.resize(npx);
     sub.resize((size_t)((W + SAMPLE - 1) / SAMPLE) * ((H + SAMPLE - 1) / SAMPLE));
     // the residual, with the border strips zeroed and the level statistics' sample taken in the same bands
     residual_map(*pool, scr, cur, prev, W, H, sx, sy, P.eps, R.data(), sub.data());
     ms_resid += ms_since(t0);
+    blobs_stage(f, use, cc);
+}
 
-    t0 = Clock::now();
+/* the level, blobs and maps of frame f from the residual in R (and its sample in sub) */
+void sharp_pdiff::blobs_stage(int f, bool use, const Chroma &cc)
+{
+    sharp_pdiff_frame &fr = frames[f];
+    auto t0 = Clock::now();
     {
         const float med = median_pool(*pool, scr, sub.data(), sub.size());
         dev.resize(sub.size());
@@ -572,6 +630,34 @@ void sharp_pdiff::analyse(int f, const float *cur, const float *prev, float sx, 
     }
     if (P.keep_maps >= 2) resid[f] = R;
     ms_blobs += ms_since(t0);
+}
+
+void sharp_pdiff::hold_chroma(const Chroma &cc)
+{
+    hcb.clear();
+    hcr.clear();
+    if (!cc.cb) return;
+    hw = cc.cw;
+    hh = cc.ch;
+    hcb.resize((size_t)hw * hh);
+    hcr.resize((size_t)hw * hh);
+    for (int y = 0; y < hh; y++) {
+        std::memcpy(&hcb[(size_t)y * hw], cc.cb + (ptrdiff_t)y * cc.cs, (size_t)hw);
+        std::memcpy(&hcr[(size_t)y * hw], cc.cr + (ptrdiff_t)y * cc.cs, (size_t)hw);
+    }
+}
+
+Chroma sharp_pdiff::held() const
+{
+    Chroma c;
+    if (!hcb.empty()) {
+        c.cb = hcb.data();
+        c.cr = hcr.data();
+        c.cw = hw;
+        c.ch = hh;
+        c.cs = hw;
+    }
+    return c;
 }
 
 void sharp_pdiff::ensure_pool()
@@ -665,8 +751,26 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
         fr.pan_z = pk[best].z;
         ms_pan += ms_since(t0);
 
-        analyse(i, bt.data(), bp.data(), fr.pan_x, fr.pan_y, fr.pan_z >= P.pan_min_z, cc);
-        if (i == 1) { // frame 0 against frame 1 warped back by the pan of frame 1
+        if (P.min3) {
+            // frame i - 1 against frame i warped back, joined with the residual it kept from its own step
+            t0 = Clock::now();
+            R.resize(npx);
+            Rf.resize(npx);
+            sub.resize((size_t)((W + SAMPLE - 1) / SAMPLE) * ((H + SAMPLE - 1) / SAMPLE));
+            residual_map(*pool, scr, bp.data(), bt.data(), W, H, -fr.pan_x, -fr.pan_y, P.eps, R.data(), nullptr);
+            const bool hasf = i > 1;
+            const sharp_pdiff_frame &pf = frames[i - 1];
+            combine_min3(*pool, Rf.data(), hasf, pf.pan_x, pf.pan_y, R.data(), true, -fr.pan_x, -fr.pan_y, W, H,
+                         sub.data());
+            ms_resid += ms_since(t0);
+            blobs_stage(i - 1, (hasf && pf.pan_z >= P.pan_min_z) || fr.pan_z >= P.pan_min_z, held());
+            // frame i against frame i - 1, kept for the next step
+            t0 = Clock::now();
+            Rf.resize(npx);
+            residual_map(*pool, scr, bt.data(), bp.data(), W, H, fr.pan_x, fr.pan_y, P.eps, Rf.data(), nullptr);
+            ms_resid += ms_since(t0);
+        } else analyse(i, bt.data(), bp.data(), fr.pan_x, fr.pan_y, fr.pan_z >= P.pan_min_z, cc);
+        if (!P.min3 && i == 1) { // frame 0 against frame 1 warped back by the pan of frame 1
             Chroma c0;
             if (!c0cb.empty()) {
                 c0.cb = c0cb.data();
@@ -679,8 +783,10 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
             c0cb.clear();
             c0cr.clear();
         }
+        if (P.min3) hold_chroma(cc);
     } else {
-        if (cc.cb) { // frame 0 keeps its chroma until frame 1 arrives
+        if (P.min3) hold_chroma(cc);
+        else if (cc.cb) { // frame 0 keeps its chroma until frame 1 arrives
             c0w = cc.cw;
             c0h = cc.ch;
             c0cb.resize((size_t)cc.cw * cc.ch);
@@ -701,6 +807,14 @@ int sharp_pdiff::finish()
 {
     const auto t0 = Clock::now();
     const int n = nframes;
+    if (P.min3 && n >= 2) { // the last frame has no successor: its residual is the one against its predecessor
+        const size_t npx = (size_t)W * H;
+        const sharp_pdiff_frame &pf = frames[n - 1];
+        R.resize(npx);
+        sub.resize((size_t)((W + SAMPLE - 1) / SAMPLE) * ((H + SAMPLE - 1) / SAMPLE));
+        combine_min3(*pool, Rf.data(), true, pf.pan_x, pf.pan_y, R.data(), false, 0.f, 0.f, W, H, sub.data());
+        blobs_stage(n - 1, pf.pan_z >= P.pan_min_z, held());
+    }
     // ids for all blobs
     pdiffx::BlobIds ids(P);
     blobs.clear();
@@ -753,7 +867,7 @@ int sharp_pdiff::finish()
             t.nmerge = s.nmerge;
         };
         for (int dir = 1; dir >= -1; dir -= 2) {
-            pdiffx::TargetSet ts(P);
+            pdiffx::TargetSet ts(P, W, H);
             std::vector<int> member; // seed index of each track in ts
             for (int f = dir > 0 ? 0 : n - 1; f >= 0 && f < n; f += dir) {
                 if (!member.empty()) {
@@ -793,7 +907,9 @@ bool params_ok(const sharp_pdiff_params &p)
            fin(p.merge_max) && p.merge_max > 0 && fin(p.area_lo) && p.area_lo >= 0 && fin(p.area_hi) &&
            p.area_hi >= p.area_lo && fin(p.reacq_lo) && p.reacq_lo >= 0 && fin(p.reacq_hi) &&
            p.reacq_hi >= p.reacq_lo && fin(p.vel_smooth) && p.vel_smooth >= 0 && p.vel_smooth <= 1 &&
-           p.keep_maps >= 0 && p.keep_maps <= 2 && p.map_div >= 1 && p.map_div <= 16;
+           p.keep_maps >= 0 && p.keep_maps <= 2 && p.map_div >= 1 && p.map_div <= 16 && (p.min3 == 0 || p.min3 == 1) &&
+           fin(p.nmin) && p.nmin >= 0 && fin(p.size_cap) && p.size_cap >= 0 && fin(p.exit_x) && p.exit_x >= 0 &&
+           fin(p.exit_tol) && p.exit_tol >= 0 && fin(p.exit_reacq) && p.exit_reacq >= 0;
 }
 
 } // namespace
@@ -833,6 +949,12 @@ extern "C" SHARP_API void sharp_pdiff_params_default(sharp_pdiff_params *p)
     p->vel_smooth = 0.5f;
     p->keep_maps = 0;
     p->map_div = 4;
+    p->min3 = 1;
+    p->nmin = 0.25f;
+    p->size_cap = 3.f;
+    p->exit_x = 0.65f;
+    p->exit_tol = 0.0183f;
+    p->exit_reacq = 1.f;
 }
 
 extern "C" SHARP_API int sharp_pdiff_open(int width, int height, const sharp_pdiff_params *params, sharp_pdiff **out)
@@ -916,7 +1038,8 @@ extern "C" SHARP_API int sharp_pdiff_seed(sharp_pdiff *d, int frame, const float
 
 extern "C" SHARP_API int sharp_pdiff_seed_auto(sharp_pdiff *d, float box_out[4])
 {
-    if (!d || !box_out || d->finished || d->nframes < 3 || (int)d->seeds.size() >= SHARP_PDIFF_MAX_SEEDS)
+    if (!d || !box_out || d->finished || d->nframes < (d->P.min3 ? 4 : 3) ||
+        (int)d->seeds.size() >= SHARP_PDIFF_MAX_SEEDS)
         return SHARP_E_ARG;
     const float tol = 0.015f * (float)d->W;
     const pdiffx::Cand *best = nullptr;

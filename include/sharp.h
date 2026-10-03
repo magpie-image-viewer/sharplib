@@ -797,14 +797,16 @@ SHARP_API void sharp_klt_close(sharp_klt *k);
  *   and its velocity; the blobs whose centre lies inside the predicted box inflated by `gate` are its candidates
  *   (with several tracks a blob goes only to the track whose prediction is nearest). With `pick` = 1 the best
  *   candidate (area x mean residual, discounted by its distance from the prediction) and the candidates within
- *   `neigh` box diagonals of it are the measurement; with `pick` = 0 all candidates are merged. A measurement
+ *   `neigh` box diagonals of it (and with a mass of at least `nmin` x its) are the measurement; with `pick` = 0 all
+ *   candidates are merged. Version 2: the box size is capped at `size_cap` x the seed size; a box that leaves the
+ *   frame ends the track (`exit_x`); and the residual can be the minimum over both neighbour frames (`min3`). A measurement
  *   whose mean residual is under `str_frac` x the track's running mean residual is refused (the target is
  *   gone and the background shows). No measurement = the box is held (shifted by the pan); more than `lost_n`
  *   held frames in a row = lost; a later measurement of a fitting area re-acquires the target under a new id.
  *   Order of calls: open, push every frame, optionally seed, finish, get / map / residual, close. All lengths
  *   are input px, the pan is the shift of the background from the previous frame to this one. Scalar
  *   single-thread C++17, deterministic. Not thread safe per handle; handles are independent. */
-#define SHARP_PDIFF_VERSION 1
+#define SHARP_PDIFF_VERSION 2
 #define SHARP_PDIFF_MAX_HYP 4
 #define SHARP_PDIFF_MAX_SEEDS 16
 #define SHARP_PDIFF_FEAT 2 /* values of the per-blob appearance feature: mean Cb, mean Cr (0..255) */
@@ -846,6 +848,23 @@ typedef struct sharp_pdiff_params {
     /* outputs kept */
     int keep_maps; /* 0: none; 1: a downsampled u8 residual map per frame; 2: also the float residual (4 B / px) */
     int map_div; /* the u8 map is the residual averaged over map_div x map_div px (1..16; default 4) */
+    /* added in version 2 (a caller built for version 1 does not know them: probe sharp_pdiff_version) */
+    int min3; /* 1: the residual of a frame is the smaller of its residuals against the pan-warped frames before and
+                 after it (a ghost of the target on the earlier frame is not a difference on the later one); the
+                 frame at either end of the burst, and any pixel one warp had to invent, use the other one only.
+                 The blobs of a frame are then made when the next frame is pushed (one frame of delay; the last
+                 frame at sharp_pdiff_finish). 0: the previous frame only (version 1; default 1) */
+    float nmin; /* pick = 1: a neighbour joins the best candidate only when its mass (area x mean residual) is at
+                   least this x the best one's; stops a flood of small clutter blobs growing the box; 0 = off (0.25) */
+    float size_cap; /* the measured box is at most this x the seed size per axis, unless the best candidate alone is
+                       larger; 0 = off (3) */
+    float exit_x; /* edge exit: a held box, or a new box, that sticks out of the frame in the direction the target
+                     moves and has less than this share inside the frame ends the track at once (the target left the
+                     frame); 0 = off (0.65) */
+    float exit_tol; /* ... for a new box the frame is inset by this x the frame width on every side (0.0183: 150 px on
+                       an 8192 px frame) */
+    float exit_reacq; /* after an exit a re-acquiring group must lie within this x the box diagonal of the edge the
+                         target left by; 0 = off (1) */
 } sharp_pdiff_params;
 
 typedef struct sharp_pdiff_info {

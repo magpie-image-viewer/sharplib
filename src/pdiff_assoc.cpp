@@ -124,9 +124,10 @@ static float box_gap(const Box &a, const Box &b)
 }
 
 std::vector<const Cand *> choose_group(const sharp_pdiff_params &P, const std::vector<const Cand *> &cand, float pcx,
-                                       float pcy, float sw, float sh)
+                                       float pcy, float sw, float sh, const Cand **best_out)
 {
     std::vector<const Cand *> grp;
+    if (best_out) *best_out = nullptr;
     if (cand.empty()) return grp;
     if (!P.pick) { // every candidate; the nearest one alone when their union is too wide
         Box u = cand[0]->box;
@@ -155,17 +156,42 @@ std::vector<const Cand *> choose_group(const sharp_pdiff_params &P, const std::v
             best = g;
         }
     }
+    const float best_mass = (float)best->area * best->mean_res;
     for (const Cand *g : cand)
-        if (g == best || box_gap(g->box, best->box) <= P.neigh * diag) grp.push_back(g);
+        if (g == best ||
+            (box_gap(g->box, best->box) <= P.neigh * diag && (float)g->area * g->mean_res >= P.nmin * best_mass))
+            grp.push_back(g);
+    if (best_out) *best_out = best;
     return grp;
+}
+
+/* the share of the box b that lies inside the frame (0, 0, W, H) inset by t px on every side */
+static float visible_share(const Box &b, float W, float H, float t)
+{
+    const float a = std::max(0.f, b.w()) * std::max(0.f, b.h());
+    if (!(a > 0.f)) return 0.f;
+    const float v = std::max(0.f, std::min(b.x1, W - t) - std::max(b.x0, t)) *
+                    std::max(0.f, std::min(b.y1, H - t) - std::max(b.y0, t));
+    return v / a;
+}
+
+/* the first frame edge (0 left, 1 right, 2 top, 3 bottom) that the box b lies beyond (the frame inset by t) while the
+ * displacement (dx, dy) of the step points toward that edge; -1 when there is none */
+static int edge_crossed(const Box &b, float W, float H, float t, float dx, float dy)
+{
+    if (b.x0 < t && dx < 0) return 0;
+    if (b.x1 > W - t && dx > 0) return 1;
+    if (b.y0 < t && dy < 0) return 2;
+    if (b.y1 > H - t && dy > 0) return 3;
+    return -1;
 }
 
 void TargetSet::start(const Box &seed, const std::vector<Cand> &seed_frame_blobs)
 {
     Track t;
     t.box = seed;
-    t.sw = seed.w();
-    t.sh = seed.h();
+    t.sw = t.sw0 = seed.w();
+    t.sh = t.sh0 = seed.h();
     double s = 0;
     int n = 0;
     for (const Cand &b : seed_frame_blobs)
@@ -214,7 +240,9 @@ std::vector<TargetStep> TargetSet::step(const std::vector<Cand> &blobs, float pa
 TargetStep TargetSet::step_one(Track &t, const std::vector<const Cand *> &cand, float pcx, float pcy)
 {
     const bool relost = t.lost > P.lost_n; // already lost: a re-acquired measurement must look like the target
-    const std::vector<const Cand *> grp = choose_group(P, cand, pcx, pcy, t.sw, t.sh);
+    const float ocx = t.box.cx(), ocy = t.box.cy(); // the centre before this step
+    const Cand *best = nullptr;
+    const std::vector<const Cand *> grp = choose_group(P, cand, pcx, pcy, t.sw, t.sh, &best);
     bool have = false;
     Box meas{0, 0, 0, 0};
     float gm = 0;
@@ -232,6 +260,11 @@ TargetStep TargetSet::step_one(Track &t, const std::vector<const Cand *> &cand, 
         bool ok = ar >= lo && ar <= hi;
         // strength gate: the group must be about as strong as the target has been
         if (ok && P.str_frac > 0 && t.has_avg && gm < P.str_frac * t.mres_avg) ok = false;
+        // after an exit a re-acquired group must lie near the edge the target left by
+        if (ok && relost && P.exit_reacq > 0 && t.exit_edge >= 0) {
+            const float d[4] = {u.cx(), W - u.cx(), u.cy(), H - u.cy()};
+            if (d[t.exit_edge] > P.exit_reacq * std::hypot(t.sw, t.sh)) ok = false;
+        }
         if (ok) {
             meas = u;
             have = true;
@@ -242,18 +275,31 @@ TargetStep TargetSet::step_one(Track &t, const std::vector<const Cand *> &cand, 
         t.vx *= P.vel_smooth;
         t.vy *= P.vel_smooth;
         t.box = {pcx - 0.5f * t.sw, pcy - 0.5f * t.sh, pcx + 0.5f * t.sw, pcy + 0.5f * t.sh};
+        if (P.exit_x > 0 && !relost) { // the hold box has mostly left the frame, moving outward: the target is gone
+            const int e = edge_crossed(t.box, W, H, 0.f, pcx - ocx, pcy - ocy);
+            if (e >= 0 && visible_share(t.box, W, H, 0.f) < P.exit_x) {
+                t.lost = std::max(t.lost, P.lost_n + 1);
+                t.exit_edge = e;
+            }
+        }
         if (t.lost > P.lost_n) return {SHARP_PDIFF_LOST, {0, 0, 0, 0}, 0};
         return {SHARP_PDIFF_HELD, t.box, 0};
     }
     const float mcx = meas.cx(), mcy = meas.cy();
-    const float nw = std::min(std::max(meas.w(), P.size_lo * t.sw), P.size_hi * t.sw);
-    const float nh = std::min(std::max(meas.h(), P.size_lo * t.sh), P.size_hi * t.sh);
+    float mw = meas.w(), mh = meas.h();
+    if (P.size_cap > 0 && best) { // at most size_cap x the seed size, unless the picked blob alone is larger
+        mw = std::min(mw, std::max(P.size_cap * t.sw0, best->box.w()));
+        mh = std::min(mh, std::max(P.size_cap * t.sh0, best->box.h()));
+    }
+    const float nw = std::min(std::max(mw, P.size_lo * t.sw), P.size_hi * t.sw);
+    const float nh = std::min(std::max(mh, P.size_lo * t.sh), P.size_hi * t.sh);
     t.sw = P.size_smooth * t.sw + (1.f - P.size_smooth) * nw;
     t.sh = P.size_smooth * t.sh + (1.f - P.size_smooth) * nh;
     int state = SHARP_PDIFF_OK;
     if (relost) {
         t.id++;
         state = SHARP_PDIFF_REACQ;
+        t.exit_edge = -1;
     }
     t.lost = 0;
     // the pan is already inside the prediction: pcx = cx + pan + v, so the new velocity uses the measured shift
@@ -262,6 +308,15 @@ TargetStep TargetSet::step_one(Track &t, const std::vector<const Cand *> &cand, 
     t.mres_avg = t.has_avg ? (1.f - P.str_ema) * t.mres_avg + P.str_ema * gm : gm;
     t.has_avg = true;
     t.box = {mcx - 0.5f * t.sw, mcy - 0.5f * t.sh, mcx + 0.5f * t.sw, mcy + 0.5f * t.sh};
+    if (P.exit_x > 0) { // edge exit: the new box sticks out of the (inset) frame in the direction of motion
+        const float tol = P.exit_tol * W;
+        const int e = edge_crossed(t.box, W, H, tol, pcx - ocx, pcy - ocy);
+        if (e >= 0 && visible_share(t.box, W, H, tol) < P.exit_x) {
+            t.lost = P.lost_n + 1;
+            t.exit_edge = e;
+            return {SHARP_PDIFF_LOST, {0, 0, 0, 0}, 0};
+        }
+    }
     return {state, t.box, (int)grp.size()};
 }
 

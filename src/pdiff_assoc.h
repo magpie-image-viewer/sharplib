@@ -80,13 +80,16 @@ struct Track {
     int lost = 0; // misses in a row
     bool has_avg = false;
     float mres_avg = 0;
+    float sw0 = 0, sh0 = 0; // the seed size (the reference of the size cap)
+    int exit_edge = -1; // the frame edge (0 left, 1 right, 2 top, 3 bottom) the target left by, -1 none
 };
 
 /* The gate and the choice of the measurement of one track: from the candidates (blobs inside the gate) the group that
- * forms the measurement (pick = 1: the best-scoring blob plus those near it; pick = 0: all, or the nearest when
- * their union is too wide). */
+ * forms the measurement (pick = 1: the best-scoring blob plus those near it whose mass, area x mean residual, is at
+ * least nmin x the best one's; pick = 0: all, or the nearest when their union is too wide). *best_out gets the
+ * best-scoring blob (pick = 1), else nullptr. */
 std::vector<const Cand *> choose_group(const sharp_pdiff_params &P, const std::vector<const Cand *> &cand, float pcx,
-                                       float pcy, float sw, float sh);
+                                       float pcy, float sw, float sh, const Cand **best_out);
 
 /* The tracks of a burst, stepped together so that a blob belongs to one track only. start() adds a track (seeded at
  * a box with the mean residual of the blobs of its seed frame inside the box); step() gets the blobs of the next
@@ -94,7 +97,7 @@ std::vector<const Cand *> choose_group(const sharp_pdiff_params &P, const std::v
  * when it tracks backward in time) and returns one TargetStep per track in the order of start(). */
 class TargetSet {
   public:
-    explicit TargetSet(const sharp_pdiff_params &p) : P(p) {}
+    TargetSet(const sharp_pdiff_params &p, int width, int height) : P(p), W((float)width), H((float)height) {}
     void start(const Box &seed, const std::vector<Cand> &seed_frame_blobs);
     std::vector<TargetStep> step(const std::vector<Cand> &blobs, float pan_x, float pan_y);
     int size() const { return (int)tr.size(); }
@@ -103,6 +106,7 @@ class TargetSet {
   private:
     TargetStep step_one(Track &t, const std::vector<const Cand *> &cand, float pcx, float pcy);
     sharp_pdiff_params P;
+    float W, H; // the frame, input px (the edge exit rules)
     std::vector<Track> tr;
 };
 
