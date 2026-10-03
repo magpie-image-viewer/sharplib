@@ -139,6 +139,7 @@ run.
 | `denoise_test` | RAW denoiser: perfect reconstruction without a filter on all CFA phases, noise calibration on pure model noise, error against a clean scene, thread and ISA agreement, documented defaults, row strides, argument errors |
 | `motion_test` | Block Vectors: a known background shift and a held subject are recovered, flipped and wide row strides agree, odd sizes, argument errors, time per 2048 x 1366 pair |
 | `klt_test` | Point Trails and Motion Blobs: a large pan gives the pan as background step and no blob, a patch held still by the pan and a patch moving over a still background each come out as one blob with one id, argument errors, time per 2048 x 1366 frame |
+| `pdiff_test` | Pan Diff Blobs: a pan of a synthetic burst is recovered, a held patch is one blob id, the target track follows it, holds, is lost and re-acquires under a new id, two seeds and the automatic seed give two tracks, the residual map and chroma feature, argument errors, time per 2048 x 1366 frame |
 | `jpeg_test_chains1` to `jpeg_test_chains4` | the crop decoder against turbojpeg, with 1 to 4 interleaved Huffman skip chains (needs turbojpeg) |
 | `debug_test_real` | only with `SHARP_TEST_MANIFEST`: the debug API on real CR3 frames |
 
@@ -276,7 +277,9 @@ src/denoise.cpp            RAW denoiser: entry points, argument checks, per-ISA 
 src/denoise_impl.inl       RAW denoiser: tile statistics and the Wiener filter, compiled once per path
 src/motion.cpp             Block Vectors: multi-hypothesis block matching of two burst frames (sharp_motion_mh)
 src/klt.cpp                Point Trails and Motion Blobs: multi-frame KLT tracker, RANSAC background, blob grouping (sharp_klt_*)
-src/motion_pc.h            the phase-correlation helpers motion.cpp shares with klt.cpp
+src/pdiff.cpp              Pan Diff Blobs: pan-compensated differencing of a burst, residual, blobs (sharp_pdiff_*)
+src/pdiff_assoc.*          Pan Diff Blobs: blob ids and target tracks (the gate lives here)
+src/motion_pc.h            the phase-correlation helpers motion.cpp shares with klt.cpp and pdiff.cpp
 src/third_party/pocketfft  pocketfft (header-only C++ FFT, BSD-3-Clause), used by the RAW features, the denoiser and Block Vectors
 cli/sharp_cli.cpp          sharp_cli: manifest CSV to feature CSV, benchmarking, single-file mode
 tests/                     sharp_test, debug_test, subject_mode_test, jpeg_test
@@ -292,7 +295,7 @@ docs/RESEARCH-NOTES.md     method, evaluation, speed, experiments
 (`make_manifest.py`), the out-of-fold evaluation core (`evaluate.py`), the synthetic noise ladder
 (`ladder/`), the high-ISO work (`hiso/`), the tile-coverage and grain-cap studies (`cover/`, `grain/`),
 the texture measure (`tex/`, including the generator of `src/tex_prior.h`), the subject finder test set
-(`subject/`) and `bench.sh`. They are not needed to build or use the library.
+(`subject/`), `pdiff_parity.py` (the Pan Diff Blobs export against the numpy reference) and `bench.sh`. They are not needed to build or use the library.
 
 They need Python 3 with numpy, pandas and Pillow; a few scripts in `tools/hiso` and `tools/tex` also
 need opencv-python. Several scripts import modules from a Magpie checkout. The tools find their data
