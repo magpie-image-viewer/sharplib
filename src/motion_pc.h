@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "par.h"
+
 namespace sharp_motion {
 
 struct Peak {
@@ -30,12 +32,15 @@ std::vector<float> reduce2(const uint8_t *a, ptrdiff_t stride, int w2, int h2);
  * Hann window): the shift dx, dy of the content from A to B, in px, best first */
 std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float> &B, int w, int h, int k);
 
-/* the spectrum of A (w x h floats) */
-Spectrum pc_spectrum(const std::vector<float> &A, int w, int h);
+/* the spectrum of A (w x h floats). pool (optional): the windowing and the transform run on its workers (the result
+ * is the same); total (optional): the exact sum of A when the caller knows it, which saves the sequential sum */
+Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, sharp_par::Pool *pool = nullptr,
+                     const double *total = nullptr);
 
 /* the phase-correlation surface (h x w floats) of two spectra of one size; the cross spectrum is divided by
  * |cross| + eps_abs + eps_rel x max |cross| */
-std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel);
+std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel,
+                              sharp_par::Pool *pool = nullptr);
 
 /* the k strongest separated peaks of a surface from pc_surface, sub-pixel, best first (fewer when the surface is
  * exhausted) */
