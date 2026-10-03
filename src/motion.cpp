@@ -46,18 +46,35 @@ std::vector<float> reduce2(const uint8_t *a, ptrdiff_t stride, int w2, int h2)
     return o;
 }
 
-/* the mean-free, Hann-windowed spectrum of A (w x h floats) */
-Spectrum pc_spectrum(const std::vector<float> &A, int w, int h)
+/* |re + i im| as std::abs(std::complex<float>) gives it: the correctly rounded float hypotenuse */
+static inline float mag_of(float re, float im) { return (float)std::sqrt((double)re * re + (double)im * im); }
+
+/* the mean-free, Hann-windowed spectrum of A (w x h floats). pool (optional): the windowing and the transform run on
+ * its workers; total (optional): the exact sum of A when the caller knows it (an exact sum does not depend on the
+ * order of the additions, so it equals the sequential double sum below) */
+Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, sharp_par::Pool *pool, const double *total)
 {
-    std::vector<float> a(A);
+    std::vector<float> a(A.size());
     double ma = 0;
-    for (size_t i = 0; i < a.size(); i++) ma += a[i];
-    ma /= (double)a.size();
+    if (total) ma = *total;
+    else
+        for (size_t i = 0; i < A.size(); i++) ma += A[i];
+    ma /= (double)A.size();
     std::vector<float> hy(h), hx(w);
     for (int i = 0; i < h; i++) hy[i] = h > 1 ? 0.5f - 0.5f * std::cos(2 * 3.14159265f * i / (h - 1)) : 1.f;
     for (int i = 0; i < w; i++) hx[i] = w > 1 ? 0.5f - 0.5f * std::cos(2 * 3.14159265f * i / (w - 1)) : 1.f;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) a[(size_t)y * w + x] = (a[(size_t)y * w + x] - (float)ma) * (hy[y] * hx[x]);
+    const float mf = (float)ma;
+    auto rows = [&](int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            const float *s = A.data() + (size_t)y * w;
+            float *d = a.data() + (size_t)y * w;
+            const float hyy = hy[y];
+            for (int x = 0; x < w; x++) d[x] = (s[x] - mf) * (hyy * hx[x]);
+        }
+    };
+    const int nb = pool ? (h + 31) / 32 : 1;
+    if (pool) pool->run(nb, [&](int t, int) { rows(t * 32, std::min(h, t * 32 + 32)); });
+    else rows(0, h);
     using namespace sharp_pocketfft_motion;
     const size_t wc = (size_t)w / 2 + 1;
     Spectrum S;
@@ -68,31 +85,76 @@ Spectrum pc_spectrum(const std::vector<float> &A, int w, int h)
     stride_t si{(ptrdiff_t)(w * sizeof(float)), (ptrdiff_t)sizeof(float)};
     stride_t so{(ptrdiff_t)(wc * sizeof(std::complex<float>)), (ptrdiff_t)sizeof(std::complex<float>)};
     shape_t ax{0, 1};
-    r2c(sh, si, so, ax, true, a.data(), S.F.data(), 1.0f, 1);
+    r2c(sh, si, so, ax, true, a.data(), S.F.data(), 1.0f, pool ? (size_t)pool->threads() : 1);
     return S;
 }
 
 /* the phase-correlation surface of two spectra of one size: the cross spectrum B conj(A) divided by
- * |B conj(A)| + eps_abs + eps_rel max |B conj(A)|, inverse transformed (h x w floats) */
-std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel)
+ * |B conj(A)| + eps_abs + eps_rel max |B conj(A)|, inverse transformed (h x w floats). pool (optional): the loops
+ * and the transform run on its workers; the result is the same */
+std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel, sharp_par::Pool *pool)
 {
     const int w = A.w, h = A.h;
     using namespace sharp_pocketfft_motion;
     const size_t wc = (size_t)w / 2 + 1;
     std::vector<std::complex<float>> R(A.F.size());
+    // The cross spectrum and its magnitude are written out in float / double arithmetic that rounds exactly as
+    // B * conj(A) and std::abs of the complex product do (libgcc's complex multiply without NaN recovery; the double
+    // sum of two float squares is exact and its correctly rounded square root, rounded to float, is hypotf), so the
+    // loops vectorise and the surface stays bit-identical to the library-call form.
+    const size_t n = R.size();
+    const float *fa = reinterpret_cast<const float *>(A.F.data()), *fb = reinterpret_cast<const float *>(B.F.data());
+    float *r = reinterpret_cast<float *>(R.data());
+    const size_t CH = 16384; // complex values per task
+    const int nt = pool ? (int)((n + CH - 1) / CH) : 1;
+    auto span = [&](int t, size_t &i0, size_t &i1) {
+        i0 = pool ? (size_t)t * CH : 0;
+        i1 = pool ? std::min(n, i0 + CH) : n;
+    };
+    std::vector<float> part(nt, 0.f);
+    auto cross = [&](int t, int) {
+        size_t i0, i1;
+        span(t, i0, i1);
+        for (size_t i = i0; i < i1; i++) {
+            const float ar = fa[2 * i], ai = fa[2 * i + 1], br = fb[2 * i], bi = fb[2 * i + 1];
+            r[2 * i] = br * ar - bi * -ai;
+            r[2 * i + 1] = br * -ai + bi * ar;
+        }
+        if (eps_rel > 0) { // max is exact in any order (no NaN in the spectrum of a real frame)
+            float m0 = 0, m1 = 0, m2 = 0, m3 = 0;
+            size_t i = i0;
+            for (; i + 4 <= i1; i += 4) {
+                m0 = std::max(m0, mag_of(r[2 * i], r[2 * i + 1]));
+                m1 = std::max(m1, mag_of(r[2 * i + 2], r[2 * i + 3]));
+                m2 = std::max(m2, mag_of(r[2 * i + 4], r[2 * i + 5]));
+                m3 = std::max(m3, mag_of(r[2 * i + 6], r[2 * i + 7]));
+            }
+            for (; i < i1; i++) m0 = std::max(m0, mag_of(r[2 * i], r[2 * i + 1]));
+            part[t] = std::max(std::max(m0, m1), std::max(m2, m3));
+        }
+    };
+    if (pool) pool->run(nt, cross);
+    else cross(0, 0);
     float mx = 0;
-    for (size_t i = 0; i < R.size(); i++) {
-        R[i] = B.F[i] * std::conj(A.F[i]);
-        if (eps_rel > 0) mx = std::max(mx, std::abs(R[i]));
-    }
+    for (float m : part) mx = std::max(mx, m);
     const float add = eps_abs + eps_rel * mx;
-    for (size_t i = 0; i < R.size(); i++) R[i] = R[i] / (std::abs(R[i]) + add);
+    auto divide = [&](int t, int) {
+        size_t i0, i1;
+        span(t, i0, i1);
+        for (size_t i = i0; i < i1; i++) {
+            const float d = mag_of(r[2 * i], r[2 * i + 1]) + add;
+            r[2 * i] = r[2 * i] / d;
+            r[2 * i + 1] = r[2 * i + 1] / d;
+        }
+    };
+    if (pool) pool->run(nt, divide);
+    else divide(0, 0);
     std::vector<float> c((size_t)h * w);
     shape_t sh{(size_t)h, (size_t)w};
     stride_t si{(ptrdiff_t)(w * sizeof(float)), (ptrdiff_t)sizeof(float)};
     stride_t so{(ptrdiff_t)(wc * sizeof(std::complex<float>)), (ptrdiff_t)sizeof(std::complex<float>)};
     shape_t ax{0, 1};
-    c2r(sh, so, si, ax, false, R.data(), c.data(), 1.0f, 1);
+    c2r(sh, so, si, ax, false, R.data(), c.data(), 1.0f, pool ? (size_t)pool->threads() : 1);
     return c;
 }
 
@@ -132,14 +194,18 @@ std::vector<SubPeak> pc_peaks_sub(const std::vector<float> &c, int w, int h, int
     std::vector<float> cs(c);
     std::vector<SubPeak> out;
     for (int n = 0; n < k; n++) {
-        size_t bi = 0;
-        float bv = -1e30f;
-        for (size_t i = 0; i < cs.size(); i++)
-            if (cs[i] > bv) {
-                bv = cs[i];
-                bi = i;
-            }
+        // the first index of the largest value above -1e30: the maximum (exact in any order) with 8 running
+        // maxima, then the first element equal to it
+        float mv[8] = {-1e30f, -1e30f, -1e30f, -1e30f, -1e30f, -1e30f, -1e30f, -1e30f};
+        size_t i = 0;
+        for (; i + 8 <= cs.size(); i += 8)
+            for (int j = 0; j < 8; j++) mv[j] = std::max(mv[j], cs[i + j]);
+        for (; i < cs.size(); i++) mv[0] = std::max(mv[0], cs[i]);
+        float bv = mv[0];
+        for (int j = 1; j < 8; j++) bv = std::max(bv, mv[j]);
         if (bv <= -1e29f) break;
+        size_t bi = 0;
+        while (cs[bi] != bv) bi++;
         const int y = (int)(bi / w), x = (int)(bi % w);
         const float m = c[bi];
         auto at = [&](int yy, int xx) { return c[(size_t)((yy % h + h) % h) * w + (xx % w + w) % w]; };

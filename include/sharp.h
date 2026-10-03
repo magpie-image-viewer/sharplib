@@ -908,6 +908,13 @@ SHARP_API void sharp_pdiff_params_default(sharp_pdiff_params *p);
  * or under 16 px on the pan scale) or SHARP_E_NOMEM. */
 SHARP_API int sharp_pdiff_open(int width, int height, const sharp_pdiff_params *params, sharp_pdiff **out);
 
+/* sharp_pdiff_threads: the number of worker threads of the per-frame stages (pan, residual, blobs); call it after
+ * sharp_pdiff_open and before the first sharp_pdiff_push. 0 = auto (the smaller of 8 and the hardware threads, also
+ * what a handle gets that never calls this); 1 = the calling thread only; up to 64. The results are identical for
+ * every value. Returns SHARP_OK, or SHARP_E_ARG (a count outside 0..64, or a frame pushed already). Absent in
+ * libraries older than this export: a caller probes the symbol. */
+SHARP_API int sharp_pdiff_threads(sharp_pdiff *d, int threads);
+
 /* sharp_pdiff_push: the next frame (uint8 grey, row stride `stride` bytes, may be negative). cb, cr: optional
  * chroma planes of the same frame (both or neither; uint8, cw x ch, row stride cstride, any size: they are
  * sampled over the frame area) for the blob appearance feature; NULL when not available. Returns SHARP_OK,

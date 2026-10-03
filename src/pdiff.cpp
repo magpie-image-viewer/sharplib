@@ -21,6 +21,7 @@
  * The numerics follow the numpy spike in float32 with the same operation order (the FFT differs, and so does the
  * hypothesis choice when hyps > 1). Scalar single-thread C++17 at the baseline ISA, deterministic. */
 #include "motion_pc.h"
+#include "par.h"
 #include "pdiff_assoc.h"
 #include "sharp.h"
 
@@ -32,6 +33,7 @@
 #include <memory>
 #include <new>
 #include <numeric>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -52,24 +54,34 @@ inline int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v
 
 /* ---- blur, warp, residual ---------------------------------------------------------------------------------- */
 
+/* the scratch memory of one worker */
+struct Scratch {
+    std::vector<float> a, b, c; // row and band buffers
+    std::vector<int> cnt;
+    std::vector<uint32_t> hist;
+};
+
 /* the [1 2 1] / 4 blur of a uint8 grey image (row stride `stride` bytes, may be negative) in both directions, edges
- * replicated, into out (w x h floats); tmp: w floats x 3 */
-void blur_u8(const uint8_t *g, ptrdiff_t stride, int w, int h, float *out)
+ * replicated, into out (w x h floats), in bands of rows on the pool's workers: each row is blurred down the columns
+ * into a row buffer, then along the row */
+void blur_u8(sharp_par::Pool &pool, std::vector<Scratch> &scr, const uint8_t *g, ptrdiff_t stride, int w, int h,
+             float *out)
 {
-    std::vector<float> v((size_t)w * h);
-    for (int y = 0; y < h; y++) {
-        const uint8_t *a = g + (ptrdiff_t)std::max(y - 1, 0) * stride, *b = g + (ptrdiff_t)y * stride,
-                      *c = g + (ptrdiff_t)std::min(y + 1, h - 1) * stride;
-        float *d = v.data() + (size_t)y * w;
-        for (int x = 0; x < w; x++) d[x] = (float)((int)a[x] + 2 * (int)b[x] + (int)c[x]) * 0.25f;
-    }
-    for (int y = 0; y < h; y++) {
-        const float *s = v.data() + (size_t)y * w;
-        float *d = out + (size_t)y * w;
-        d[0] = (s[0] + 2 * s[0] + s[std::min(1, w - 1)]) * 0.25f;
-        for (int x = 1; x < w - 1; x++) d[x] = (s[x - 1] + 2 * s[x] + s[x + 1]) * 0.25f;
-        if (w > 1) d[w - 1] = (s[w - 2] + 2 * s[w - 1] + s[w - 1]) * 0.25f;
-    }
+    const int RB = 16, nb = (h + RB - 1) / RB;
+    pool.run(nb, [&](int t, int worker) {
+        std::vector<float> &v = scr[worker].a;
+        v.resize((size_t)w);
+        for (int y = t * RB; y < std::min(h, t * RB + RB); y++) {
+            const uint8_t *a = g + (ptrdiff_t)std::max(y - 1, 0) * stride, *b = g + (ptrdiff_t)y * stride,
+                          *c = g + (ptrdiff_t)std::min(y + 1, h - 1) * stride;
+            for (int x = 0; x < w; x++) v[x] = (float)((int)a[x] + 2 * (int)b[x] + (int)c[x]) * 0.25f;
+            const float *s = v.data();
+            float *d = out + (size_t)y * w;
+            d[0] = (s[0] + 2 * s[0] + s[std::min(1, w - 1)]) * 0.25f;
+            for (int x = 1; x < w - 1; x++) d[x] = (s[x - 1] + 2 * s[x] + s[x + 1]) * 0.25f;
+            if (w > 1) d[w - 1] = (s[w - 2] + 2 * s[w - 1] + s[w - 1]) * 0.25f;
+        }
+    });
 }
 
 /* b(x, y) = a(x - sx, y - sy): bilinear, coordinates clamped to the image (the numpy spike's warp) */
@@ -118,28 +130,39 @@ inline void gradmag_row(const float *up, const float *mid, const float *dn, int 
 }
 
 /* the residual R of the blurred frame bt against the blurred previous frame bp warped by (sx, sy) (w x h floats):
- * |bt - bw| / (5 x 5 max of max(|grad bt|, |grad bw|) + eps), in bands of rows */
-void residual_map(const float *bt, const float *bp, int w, int h, float sx, float sy, float eps, float *R)
+ * |bt - bw| / (5 x 5 max of max(|grad bt|, |grad bw|) + eps), in bands of rows on the pool's workers. Each band then
+ * zeroes the border strips of its rows that the warp had to invent (mx columns on the side the shift came from, my
+ * rows on top or at the bottom) and copies the rows y % SAMPLE == 0 at every SAMPLE-th column into sub (the level
+ * statistics' sample, row-major, (w + SAMPLE - 1) / SAMPLE per row) */
+void residual_map(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *bt, const float *bp, int w, int h,
+                  float sx, float sy, float eps, float *R, float *sub)
 {
     const Warp wp(w, h, sx, sy);
+    const int mx = std::min(w, (int)std::ceil(std::fabs(sx)) + 3), my = std::min(h, (int)std::ceil(std::fabs(sy)) + 3);
+    const int cols = (w + SAMPLE - 1) / SAMPLE;
     const int rows = BAND + 6;
-    std::vector<float> bw((size_t)rows * w), gm(w), gmh((size_t)(BAND + 4) * w);
-    for (int y0 = 0; y0 < h; y0 += BAND) {
+    pool.run((h + BAND - 1) / BAND, [&](int t, int worker) {
+        Scratch &sc = scr[worker];
+        sc.a.resize((size_t)rows * w); // warped rows
+        sc.b.resize((size_t)w);
+        sc.c.resize((size_t)(BAND + 4) * w); // horizontal max of the larger gradient
+        float *bw = sc.a.data(), *gm = sc.b.data(), *gmh = sc.c.data();
+        const int y0 = t * BAND;
         const int y1 = std::min(h, y0 + BAND);
         const int r0 = std::max(0, y0 - 3), r1 = std::min(h, y1 + 3); // warped rows
-        for (int r = r0; r < r1; r++) wp.row(bp, r, bw.data() + (size_t)(r - r0) * w);
+        for (int r = r0; r < r1; r++) wp.row(bp, r, bw + (size_t)(r - r0) * w);
         const int g0 = std::max(0, y0 - 2), g1 = std::min(h, y1 + 2); // rows of the horizontal max
         for (int r = g0; r < g1; r++) {
             const int rm = std::max(r - 1, 0), rp = std::min(r + 1, h - 1);
-            const float *wu = bw.data() + (size_t)(rm - r0) * w, *wm = bw.data() + (size_t)(r - r0) * w,
-                        *wd = bw.data() + (size_t)(rp - r0) * w;
+            const float *wu = bw + (size_t)(rm - r0) * w, *wm = bw + (size_t)(r - r0) * w,
+                        *wd = bw + (size_t)(rp - r0) * w;
             const float *tu = bt + (size_t)rm * w, *tm = bt + (size_t)r * w, *td = bt + (size_t)rp * w;
-            float *g = gmh.data() + (size_t)(r - g0) * w;
+            float *g = gmh + (size_t)(r - g0) * w;
             gradmag_row(tm == tu ? tm : tu, tm, td, w, g); // gradient of bt (into g, then merged)
-            gradmag_row(wu, wm, wd, w, gm.data());
+            gradmag_row(wu, wm, wd, w, gm);
             for (int x = 0; x < w; x++) g[x] = std::max(g[x], gm[x]);
             // horizontal 5-max, in place via gm as the source copy
-            std::memcpy(gm.data(), g, sizeof(float) * w);
+            std::memcpy(gm, g, sizeof(float) * w);
             for (int x = 0; x < w; x++) {
                 float m = gm[clampi(x - 2, 0, w - 1)];
                 for (int k = -1; k <= 2; k++) m = std::max(m, gm[clampi(x + k, 0, w - 1)]);
@@ -147,19 +170,25 @@ void residual_map(const float *bt, const float *bp, int w, int h, float sx, floa
             }
         }
         for (int y = y0; y < y1; y++) {
-            const float *p0 = gmh.data() + (size_t)(clampi(y - 2, 0, h - 1) - g0) * w,
-                        *p1 = gmh.data() + (size_t)(clampi(y - 1, 0, h - 1) - g0) * w,
-                        *p2 = gmh.data() + (size_t)(y - g0) * w,
-                        *p3 = gmh.data() + (size_t)(clampi(y + 1, 0, h - 1) - g0) * w,
-                        *p4 = gmh.data() + (size_t)(clampi(y + 2, 0, h - 1) - g0) * w;
-            const float *t = bt + (size_t)y * w, *b = bw.data() + (size_t)(y - r0) * w;
+            const float *p0 = gmh + (size_t)(clampi(y - 2, 0, h - 1) - g0) * w,
+                        *p1 = gmh + (size_t)(clampi(y - 1, 0, h - 1) - g0) * w, *p2 = gmh + (size_t)(y - g0) * w,
+                        *p3 = gmh + (size_t)(clampi(y + 1, 0, h - 1) - g0) * w,
+                        *p4 = gmh + (size_t)(clampi(y + 2, 0, h - 1) - g0) * w;
+            const float *tt = bt + (size_t)y * w, *b = bw + (size_t)(y - r0) * w;
             float *o = R + (size_t)y * w;
             for (int x = 0; x < w; x++) {
                 const float m = std::max(std::max(std::max(p0[x], p1[x]), std::max(p2[x], p3[x])), p4[x]);
-                o[x] = std::fabs(t[x] - b[x]) / (m + eps);
+                o[x] = std::fabs(tt[x] - b[x]) / (m + eps);
+            }
+            if (sy >= 0 ? y < my : y >= h - my) std::fill(o, o + w, 0.f);
+            else if (sx >= 0) std::fill(o, o + mx, 0.f);
+            else std::fill(o + w - mx, o + w, 0.f);
+            if (y % SAMPLE == 0) {
+                float *d = sub + (size_t)(y / SAMPLE) * cols;
+                for (int x = 0; x < cols; x++) d[x] = o[x * SAMPLE];
             }
         }
-    }
+    });
 }
 
 /* the score of a pan hypothesis: the mean of the clipped normalised residual over a sample grid (positions whose
@@ -203,6 +232,96 @@ float median_of(std::vector<float> &v)
     return 0.5f * (lo + hi);
 }
 
+inline uint32_t fbits(float f)
+{
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    return u;
+}
+
+/* The sorted values at rank k - 1 (lo, only when want_lo) and rank k (hi) of the n floats v, found by counting: the
+ * values are non-negative finite floats, whose bit patterns sort like the values, so three passes of histograms
+ * over the bit fields 30..20, 19..8 and 7..0 fix hi bit by bit, and the exact value is the same one an
+ * nth_element gives. Every pass counts on the pool's workers (integer counts, so their order is irrelevant). Returns
+ * false (nothing set) when a value is negative, infinite or NaN; the caller then sorts. */
+bool rank_pair(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *v, size_t n, size_t k, bool want_lo,
+               float &lo, float &hi)
+{
+    const size_t CH = 16384;
+    const int nt = (int)((n + CH - 1) / CH);
+    const int NB = 4096;
+    std::vector<uint32_t> tot(NB);
+    // one histogram pass over the values whose bits >> pshift equal prefix: key = (bits >> kshift) & kmask; bad
+    // counts the values that are not finite non-negative (only checked when check is set)
+    auto pass = [&](int pshift, uint32_t prefix, int kshift, uint32_t kmask, bool check) {
+        for (Scratch &sc : scr) sc.hist.assign(NB + 1, 0); // NB: the count of bad values
+        pool.run(nt, [&](int t, int worker) {
+            uint32_t *hs = scr[worker].hist.data();
+            const size_t i1 = std::min(n, (size_t)t * CH + CH);
+            if (check) {
+                uint32_t bad = 0;
+                for (size_t i = (size_t)t * CH; i < i1; i++) {
+                    const uint32_t u = fbits(v[i]);
+                    if (u >= 0x7F800000u) bad++;
+                    else hs[(u >> kshift) & kmask]++;
+                }
+                hs[NB] += bad;
+            } else
+                for (size_t i = (size_t)t * CH; i < i1; i++) {
+                    const uint32_t u = fbits(v[i]);
+                    if ((u >> pshift) == prefix) hs[(u >> kshift) & kmask]++;
+                }
+        });
+        std::fill(tot.begin(), tot.end(), 0u);
+        uint32_t bad = 0;
+        for (const Scratch &sc : scr) {
+            for (int j = 0; j < NB; j++) tot[j] += sc.hist[j];
+            bad += sc.hist[NB];
+        }
+        return bad;
+    };
+    // the bin holding rank r (the counts below it are added to below)
+    auto locate = [&](size_t r, size_t &below) {
+        int j = 0;
+        while (below + tot[j] <= r) below += tot[j++];
+        return (uint32_t)j;
+    };
+    size_t below = 0;
+    if (pass(0, 0, 20, 0x7FFu, true)) return false;
+    const uint32_t b1 = locate(k, below);
+    pass(20, b1, 8, 0xFFFu, false);
+    const uint32_t b2 = locate(k, below);
+    pass(8, b1 << 12 | b2, 0, 0xFFu, false);
+    const uint32_t b3 = locate(k, below);
+    const uint32_t hb = b1 << 20 | b2 << 8 | b3;
+    std::memcpy(&hi, &hb, sizeof(hi));
+    lo = hi;
+    if (want_lo && below == k) { // rank k - 1 is the largest value below hi
+        std::vector<uint32_t> mx((size_t)nt, 0);
+        pool.run(nt, [&](int t, int) {
+            uint32_t m = 0;
+            for (size_t i = (size_t)t * CH; i < std::min(n, (size_t)t * CH + CH); i++) {
+                const uint32_t u = fbits(v[i]);
+                if (u < hb && u > m) m = u;
+            }
+            mx[t] = m;
+        });
+        const uint32_t lb = *std::max_element(mx.begin(), mx.end());
+        std::memcpy(&lo, &lb, sizeof(lo));
+    }
+    return true;
+}
+
+/* numpy.median of the n floats v (not reordered), on the pool when the values allow the counting select */
+float median_pool(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *v, size_t n)
+{
+    const size_t m = n / 2;
+    float lo, hi;
+    if (rank_pair(pool, scr, v, n, m, n % 2 == 0, lo, hi)) return n % 2 ? hi : 0.5f * (lo + hi);
+    std::vector<float> c(v, v + n);
+    return median_of(c);
+}
+
 /* the mean of a uint8 plane (cw x ch, row stride cs) over the input-px rect [x0, x1) x [y0, y1) of a w x h frame */
 inline void chroma_sum(const uint8_t *p, int cw, int ch, ptrdiff_t cs, int w, int h, int x0, int y0, int x1, int y1,
                        double &sum, long &n)
@@ -235,7 +354,12 @@ struct sharp_pdiff {
     std::vector<Seed> seeds;
     // per-frame working state
     sharp_motion::Spectrum spec_prev;
-    std::vector<float> bp, bt, R;
+    std::vector<float> bp, bt, R, sub, dev, pan_a;
+    // the worker pool (made by the first push, from `threads`) and its scratch memory
+    int threads = 0; // sharp_pdiff_threads: 0 = auto
+    std::unique_ptr<sharp_par::Pool> pool;
+    std::vector<Scratch> scr;
+    void ensure_pool();
     // results
     std::vector<sharp_pdiff_frame> frames;
     std::vector<std::vector<Cand>> cands;
@@ -256,26 +380,36 @@ struct sharp_pdiff {
 namespace {
 
 /* the cells of the mask -> the blobs: see the file header */
-void blobs_of(const float *R, int w, int h, float level, const sharp_pdiff_params &P, const Chroma &cc,
-              std::vector<Cand> &out)
+void blobs_of(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *R, int w, int h, float level,
+              const sharp_pdiff_params &P, const Chroma &cc, std::vector<Cand> &out)
 {
     const int C = P.cell, gw = w / C, gh = h / C;
     std::vector<uint8_t> m((size_t)gw * gh, 0);
     {
-        std::vector<int> cnt(gw);
         const double lim = (double)P.cell_frac * (double)(C * C);
-        for (int cy = 0; cy < gh; cy++) {
-            std::fill(cnt.begin(), cnt.end(), 0);
-            for (int y = cy * C; y < (cy + 1) * C; y++) {
-                const float *r = R + (size_t)y * w;
-                for (int cx = 0; cx < gw; cx++) {
-                    int c = 0;
-                    for (int k = 0; k < C; k++) c += r[cx * C + k] > level;
-                    cnt[cx] += c;
+        const int RB = 4; // cell rows per task
+        pool.run((gh + RB - 1) / RB, [&](int t, int worker) {
+            std::vector<int> &cnt = scr[worker].cnt;
+            cnt.resize((size_t)gw);
+            for (int cy = t * RB; cy < std::min(gh, t * RB + RB); cy++) {
+                std::fill(cnt.begin(), cnt.end(), 0);
+                for (int y = cy * C; y < (cy + 1) * C; y++) {
+                    const float *r = R + (size_t)y * w;
+                    if (C == 4)
+                        for (int cx = 0; cx < gw; cx++) {
+                            const float *q = r + cx * 4;
+                            cnt[cx] += (q[0] > level) + (q[1] > level) + (q[2] > level) + (q[3] > level);
+                        }
+                    else
+                        for (int cx = 0; cx < gw; cx++) {
+                            int c = 0;
+                            for (int k = 0; k < C; k++) c += r[cx * C + k] > level;
+                            cnt[cx] += c;
+                        }
                 }
+                for (int cx = 0; cx < gw; cx++) m[(size_t)cy * gw + cx] = (double)cnt[cx] > lim ? 1 : 0;
             }
-            for (int cx = 0; cx < gw; cx++) m[(size_t)cy * gw + cx] = (double)cnt[cx] > lim ? 1 : 0;
-        }
+        });
     }
     auto nbr = [&](const std::vector<uint8_t> &a, int x, int y) {
         int n = 0;
@@ -289,8 +423,12 @@ void blobs_of(const float *R, int w, int h, float level, const sharp_pdiff_param
     std::vector<uint8_t> k2((size_t)gw * gh, 0);
     for (int y = 0; y < gh; y++)
         for (int x = 0; x < gw; x++) k2[(size_t)y * gw + x] = m[(size_t)y * gw + x] && nbr(m, x, y) >= 3;
+    std::fill(m.begin(), m.end(), (uint8_t)0); // one-cell dilation: every cell next to (or in) a kept cell
     for (int y = 0; y < gh; y++)
-        for (int x = 0; x < gw; x++) m[(size_t)y * gw + x] = nbr(k2, x, y) > 0; // one-cell dilation
+        for (int x = 0; x < gw; x++)
+            if (k2[(size_t)y * gw + x])
+                for (int yy = std::max(y - 1, 0); yy <= std::min(y + 1, gh - 1); yy++)
+                    for (int xx = std::max(x - 1, 0); xx <= std::min(x + 1, gw - 1); xx++) m[(size_t)yy * gw + xx] = 1;
     // 8-connected components, labelled in raster order of their first cell
     std::vector<int> lab((size_t)gw * gh, 0), stack;
     int nl = 0;
@@ -398,83 +536,101 @@ void sharp_pdiff::analyse(int f, const float *cur, const float *prev, float sx, 
     sharp_pdiff_frame &fr = frames[f];
     const size_t npx = (size_t)W * H;
     R.resize(npx);
-    residual_map(cur, prev, W, H, sx, sy, P.eps, R.data());
-    // border strips the warp had to invent
-    {
-        const int mx = std::min(W, (int)std::ceil(std::fabs(sx)) + 3),
-                  my = std::min(H, (int)std::ceil(std::fabs(sy)) + 3);
-        for (int y = 0; y < H; y++) {
-            float *r = R.data() + (size_t)y * W;
-            if (sx >= 0) std::fill(r, r + mx, 0.f);
-            else std::fill(r + W - mx, r + W, 0.f);
-        }
-        if (sy >= 0) std::fill(R.begin(), R.begin() + (size_t)my * W, 0.f);
-        else std::fill(R.end() - (size_t)my * W, R.end(), 0.f);
-    }
+    sub.resize((size_t)((W + SAMPLE - 1) / SAMPLE) * ((H + SAMPLE - 1) / SAMPLE));
+    // the residual, with the border strips zeroed and the level statistics' sample taken in the same bands
+    residual_map(*pool, scr, cur, prev, W, H, sx, sy, P.eps, R.data(), sub.data());
     ms_resid += ms_since(t0);
 
     t0 = Clock::now();
     {
-        std::vector<float> v;
-        v.reserve((size_t)((H + SAMPLE - 1) / SAMPLE) * ((W + SAMPLE - 1) / SAMPLE));
-        for (int y = 0; y < H; y += SAMPLE)
-            for (int x = 0; x < W; x += SAMPLE) v.push_back(R[(size_t)y * W + x]);
-        const float med = median_of(v);
-        for (float &e : v) e = std::fabs(e - med);
-        const float mad = median_of(v);
+        const float med = median_pool(*pool, scr, sub.data(), sub.size());
+        dev.resize(sub.size());
+        for (size_t i = 0; i < sub.size(); i++) dev[i] = std::fabs(sub[i] - med);
+        const float mad = median_pool(*pool, scr, dev.data(), dev.size());
         fr.med = med;
         fr.mad = mad;
         fr.level = std::max(P.r_floor, med + P.k_sig * 1.4826f * mad);
     }
-    if (use) blobs_of(R.data(), W, H, fr.level, P, cc, cands[f]);
+    if (use) blobs_of(*pool, scr, R.data(), W, H, fr.level, P, cc, cands[f]);
     fr.nblobs = (int)cands[f].size();
     if (P.keep_maps >= 1) {
         std::vector<uint8_t> &mp = maps[f];
         const int D = P.map_div;
         mp.assign((size_t)map_w * map_h, 0);
         const float sc = 255.f / (3.f * fr.level);
-        for (int my = 0; my < map_h; my++)
-            for (int mx = 0; mx < map_w; mx++) {
-                const int x0 = mx * D, x1 = std::min(W, x0 + D), y0 = my * D, y1 = std::min(H, y0 + D);
-                double s = 0;
-                for (int y = y0; y < y1; y++)
-                    for (int x = x0; x < x1; x++) s += std::min(R[(size_t)y * W + x] * sc, 255.f);
-                mp[(size_t)my * map_w + mx] = (uint8_t)std::min(255.0, s / ((double)(x1 - x0) * (y1 - y0)) + 0.5);
-            }
+        const int MB = 8; // map rows per task
+        pool->run((map_h + MB - 1) / MB, [&](int t, int) {
+            for (int my = t * MB; my < std::min(map_h, t * MB + MB); my++)
+                for (int mx = 0; mx < map_w; mx++) {
+                    const int x0 = mx * D, x1 = std::min(W, x0 + D), y0 = my * D, y1 = std::min(H, y0 + D);
+                    double s = 0;
+                    for (int y = y0; y < y1; y++)
+                        for (int x = x0; x < x1; x++) s += std::min(R[(size_t)y * W + x] * sc, 255.f);
+                    mp[(size_t)my * map_w + mx] = (uint8_t)std::min(255.0, s / ((double)(x1 - x0) * (y1 - y0)) + 0.5);
+                }
+        });
     }
     if (P.keep_maps >= 2) resid[f] = R;
     ms_blobs += ms_since(t0);
+}
+
+void sharp_pdiff::ensure_pool()
+{
+    if (pool) return;
+    int n = threads;
+    if (n <= 0) n = (int)std::min(8u, std::max(1u, std::thread::hardware_concurrency()));
+    pool.reset(new sharp_par::Pool(std::min(n, 64)));
+    scr.resize((size_t)pool->threads());
 }
 
 int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
 {
     const int i = nframes;
     const size_t npx = (size_t)W * H;
+    ensure_pool();
     auto t0 = Clock::now();
     // pan scale frame
     sharp_motion::Spectrum spec;
     {
         const int r = P.pan_reduce;
-        std::vector<float> a;
-        if (r == 2) a = sharp_motion::reduce2(grey, stride, pw, ph);
-        else {
-            a.resize((size_t)pw * ph);
-            const float inv = 1.f / (float)(r * r);
-            for (int y = 0; y < ph; y++)
-                for (int x = 0; x < pw; x++) {
-                    int s = 0;
-                    for (int dy = 0; dy < r; dy++)
-                        for (int dx = 0; dx < r; dx++) s += grey[(ptrdiff_t)(y * r + dy) * stride + x * r + dx];
-                    a[(size_t)y * pw + x] = (float)s * inv;
-                }
-        }
-        spec = sharp_motion::pc_spectrum(a, pw, ph);
+        std::vector<float> &a = pan_a;
+        a.resize((size_t)pw * ph);
+        const float inv = 1.f / (float)(r * r);
+        const int RB = 16, nb = (ph + RB - 1) / RB;
+        std::vector<long long> part((size_t)nb, 0); // sums of the block sums: integers, so any order is exact
+        pool->run(nb, [&](int t, int) {
+            long long tot = 0;
+            for (int y = t * RB; y < std::min(ph, t * RB + RB); y++) {
+                float *d = a.data() + (size_t)y * pw;
+                if (r == 2) {
+                    const uint8_t *r0 = grey + (ptrdiff_t)(2 * y) * stride, *r1 = r0 + stride;
+                    for (int x = 0; x < pw; x++) {
+                        const int s = r0[2 * x] + r0[2 * x + 1] + r1[2 * x] + r1[2 * x + 1];
+                        d[x] = 0.25f * (float)s;
+                        tot += s;
+                    }
+                } else
+                    for (int x = 0; x < pw; x++) {
+                        int s = 0;
+                        for (int dy = 0; dy < r; dy++)
+                            for (int dx = 0; dx < r; dx++) s += grey[(ptrdiff_t)(y * r + dy) * stride + x * r + dx];
+                        d[x] = (float)s * inv;
+                        tot += s;
+                    }
+            }
+            part[t] = tot;
+        });
+        long long sum = 0;
+        for (long long v : part) sum += v;
+        // the blocks' means are multiples of 1 / (r x r), so their double sum is exact in any order
+        const double total = (double)sum * (double)inv;
+        spec = sharp_motion::pc_spectrum(a, pw, ph, pool.get(), &total);
     }
     float ms = ms_since(t0);
     ms_pan += ms;
     t0 = Clock::now();
     bt.resize(npx);
-    blur_u8(grey, stride, W, H, bt.data());
+    blur_u8(*pool, scr, grey, stride, W, H, bt.data());
     ms_resid += ms_since(t0);
 
     frames.emplace_back();
@@ -485,7 +641,7 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
     resid.emplace_back();
     if (i > 0) {
         t0 = Clock::now();
-        const std::vector<float> c = sharp_motion::pc_surface(spec_prev, spec, PAN_EPS_ABS, PAN_EPS_REL);
+        const std::vector<float> c = sharp_motion::pc_surface(spec_prev, spec, PAN_EPS_ABS, PAN_EPS_REL, pool.get());
         std::vector<sharp_motion::SubPeak> pk = sharp_motion::pc_peaks_sub(c, pw, ph, P.hyps);
         if (pk.empty()) pk.push_back({0.f, 0.f, 0.f});
         const float k = (float)P.pan_reduce;
@@ -494,7 +650,13 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
         for (int j = 0; j < fr.nhyp; j++) {
             fr.hyp_x[j] = k * pk[j].dx;
             fr.hyp_y[j] = k * pk[j].dy;
-            fr.hyp_res[j] = fr.nhyp > 1 ? hyp_score(bt.data(), bp.data(), W, H, fr.hyp_x[j], fr.hyp_y[j], P.eps) : 0.f;
+        }
+        if (fr.nhyp > 1) // the hypotheses are scored independently
+            pool->run(fr.nhyp, [&](int j, int) {
+                fr.hyp_res[j] = hyp_score(bt.data(), bp.data(), W, H, fr.hyp_x[j], fr.hyp_y[j], P.eps);
+            });
+        for (int j = 0; j < fr.nhyp; j++) {
+            if (fr.nhyp == 1) fr.hyp_res[j] = 0.f;
             if (fr.hyp_res[j] < fr.hyp_res[best]) best = j;
         }
         fr.hyp = best;
@@ -704,6 +866,13 @@ extern "C" SHARP_API int sharp_pdiff_open(int width, int height, const sharp_pdi
     } catch (...) {
         return SHARP_E_INTERNAL;
     }
+}
+
+extern "C" SHARP_API int sharp_pdiff_threads(sharp_pdiff *d, int threads)
+{
+    if (!d || threads < 0 || threads > 64 || d->nframes > 0 || d->finished) return SHARP_E_ARG;
+    d->threads = threads;
+    return SHARP_OK;
 }
 
 extern "C" SHARP_API int sharp_pdiff_push(sharp_pdiff *d, const uint8_t *grey, ptrdiff_t stride, const uint8_t *cb,

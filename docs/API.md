@@ -236,11 +236,14 @@ int  sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_
 
 Pan-compensated frame differencing for a burst, a port of Magpie's numpy spike "idea F" (mode 2, each frame
 against the one before it). It does not touch `sharp_version()`; a caller probes the symbol `sharp_pdiff_open`.
-Scalar, single-threaded, deterministic (`-ffp-contract=off`); handles are independent, one handle is not
-thread safe. All lengths are in input pixels; feed it the grey frames at the scale you want to work at (Magpie
+Deterministic (`-ffp-contract=off`) and bit-identical for every thread count; handles are independent, one handle
+is not thread safe. The per-frame stages run in bands of rows on a small worker pool (see `sharp_pdiff_threads`). All lengths are in input pixels; feed it the grey frames at the scale you want to work at (Magpie
 uses the 1/4-scale decode, 2048 x 1366).
 
-Call order: `sharp_pdiff_params_default`, `sharp_pdiff_open(w, h, &params, &d)`, `sharp_pdiff_push` for every
+Call order: `sharp_pdiff_params_default`, `sharp_pdiff_open(w, h, &params, &d)`, optionally
+`sharp_pdiff_threads(d, n)` (before the first push: `n` = 0 auto, the smaller of 8 and the hardware threads, which
+is also what a handle that never calls it gets; 1 = the calling thread only; at most 64; `SHARP_E_ARG` outside that
+or after a push; callers probe the symbol, `sharp_version()` stays 3), `sharp_pdiff_push` for every
 frame (uint8 grey, `ptrdiff_t` stride in bytes; optional `cb` / `cr` chroma planes of any size for the blob
 appearance feature), optionally `sharp_pdiff_seed(d, frame, box)` once per target (up to
 `SHARP_PDIFF_MAX_SEEDS`) or `sharp_pdiff_seed_auto(d, box_out)` (the largest blob of frame 0 that persists over

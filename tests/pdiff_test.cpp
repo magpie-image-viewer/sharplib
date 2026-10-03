@@ -314,6 +314,51 @@ int main()
         sharp_pdiff_close(d);
     }
 
+    // thread counts: threads 1 and 4 (and the auto default) give the same bytes, with maps and residuals kept
+    {
+        sharp_pdiff_params tp = p;
+        tp.keep_maps = 2;
+        std::vector<std::vector<unsigned char>> dumps;
+        const int counts[3] = {1, 4, -1}; // -1: never call sharp_pdiff_threads (auto)
+        for (int k = 0; k < 3; k++) {
+            sharp_pdiff *dt = nullptr;
+            CHECK(sharp_pdiff_open(w, h, &tp, &dt) == 0, "open threads");
+            if (counts[k] >= 0) CHECK(sharp_pdiff_threads(dt, counts[k]) == SHARP_OK, "threads %d", counts[k]);
+            for (auto &f : fr) sharp_pdiff_push(dt, f.data(), w, nullptr, nullptr, 0, 0, 0);
+            sharp_pdiff_seed(dt, 2, seed);
+            sharp_pdiff_info it;
+            CHECK(sharp_pdiff_finish(dt, &it) == 0, "finish threads");
+            std::vector<sharp_pdiff_frame> TF(it.frames);
+            std::vector<sharp_pdiff_blob> TB(it.blobs);
+            std::vector<sharp_pdiff_target> TT((size_t)it.targets * it.frames);
+            CHECK(sharp_pdiff_get(dt, TF.data(), TB.data(), TT.empty() ? nullptr : TT.data()) == 0, "get threads");
+            std::vector<unsigned char> bytes;
+            auto add_bytes = [&](const void *a, size_t n) {
+                bytes.insert(bytes.end(), (const unsigned char *)a, (const unsigned char *)a + n);
+            };
+            add_bytes(TF.data(), TF.size() * sizeof(TF[0]));
+            add_bytes(TB.data(), TB.size() * sizeof(TB[0]));
+            add_bytes(TT.data(), TT.size() * sizeof(TT[0]));
+            std::vector<float> r((size_t)w * h);
+            std::vector<unsigned char> m((size_t)it.map_w * it.map_h);
+            for (int f = 0; f < it.frames; f++) {
+                CHECK(sharp_pdiff_residual(dt, f, r.data(), w) == 0, "residual threads");
+                CHECK(sharp_pdiff_map(dt, f, m.data(), it.map_w) == 0, "map threads");
+                add_bytes(r.data(), r.size() * sizeof(float));
+                add_bytes(m.data(), m.size());
+            }
+            sharp_pdiff_close(dt);
+            dumps.push_back(bytes);
+        }
+        CHECK(!dumps[0].empty() && dumps[0] == dumps[1], "threads 1 and 4 differ");
+        CHECK(dumps[0] == dumps[2], "threads 1 and auto differ");
+        sharp_pdiff *de = nullptr;
+        sharp_pdiff_open(w, h, &p, &de);
+        CHECK(sharp_pdiff_threads(de, -1) == SHARP_E_ARG, "threads -1");
+        CHECK(sharp_pdiff_threads(nullptr, 1) == SHARP_E_ARG, "threads null");
+        sharp_pdiff_close(de);
+    }
+
     // time at 2048 x 1366
     {
         const int W = 2048, H = 1366, N = 6, WW = W + SX * 8, WH = H + SY * 8;
