@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (c) 2026 the magpie-image-viewer authors
 """Pre-commit check: the staged files must be formatted (see CONTRIBUTING.md, "Style").
 
 Checks the staged content, not the working tree, of
@@ -145,6 +146,23 @@ def check_c(root, files, problems, warnings):
         problems.append(('C and C++', bad, 'clang-format -i ' + ' '.join(bad)))
 
 
+def check_format_copy(root, problems, warnings):
+    """sharplib and crxfast carry a copy of imgcore's .clang-format; it must not drift"""
+    if os.path.basename(root) == 'imgcore' or not os.path.exists(os.path.join(root, '.clang-format')):
+        return
+    canon = os.environ.get('IMGCORE_DIR') or os.path.join(os.path.dirname(root), 'imgcore')
+    ref = os.path.join(canon, '.clang-format')
+    if not os.path.exists(ref):
+        warnings.append(
+            f'{ref} not found, so .clang-format was not compared with the canonical copy '
+            '(set IMGCORE_DIR to the imgcore checkout).'
+        )
+        return
+    with open(ref, 'rb') as a, open(os.path.join(root, '.clang-format'), 'rb') as b:
+        if a.read() != b.read():
+            problems.append(('.clang-format', ['.clang-format'], f'cp {ref} .clang-format'))
+
+
 def main():
     root = repo_root()
     files = staged_files(root)
@@ -155,6 +173,7 @@ def main():
         check_python(root, py, problems, warnings)
     if cc:
         check_c(root, cc, problems, warnings)
+    check_format_copy(root, problems, warnings)
     for w in warnings:
         print('pre-commit: warning: ' + w, file=sys.stderr)
     if not problems:

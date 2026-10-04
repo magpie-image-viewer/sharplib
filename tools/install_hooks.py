@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (c) 2026 the magpie-image-viewer authors
 """Turn on the repository's git hooks: sets core.hooksPath to tools/hooks in this clone.
 
 usage: python tools/install_hooks.py          (once per clone, from anywhere inside it)
