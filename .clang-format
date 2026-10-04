@@ -1,5 +1,5 @@
 # Style of the C and C++ in this repository: 4-space indent, function braces on their own line,
-# other braces attached, 120 columns. Run: clang-format -i <files>   (see CONTRIBUTING.md "Style")
+# other braces attached, 120 columns. Run: clang-format -i <files>   (see CONTRIBUTING.md, "Code style")
 BasedOnStyle: LLVM
 Language: Cpp
 IndentWidth: 4
