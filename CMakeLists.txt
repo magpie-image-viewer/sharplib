@@ -25,8 +25,11 @@ option(SHARP_BUILD_CLI "build sharp_cli" ON)
 option(SHARP_BUILD_TESTS "build the tests" ON)
 
 set(SHARP_X86 OFF)
+set(SHARP_NEON OFF)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86_64|AMD64|amd64|i[3-6]86|x86)")
   set(SHARP_X86 ON)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  set(SHARP_NEON ON) # NEON is part of the AArch64 baseline: no extra compile options
 endif()
 
 # kernels_<isa>_dbg.cpp: the debug kernel (sharp_measure_debug_*), kernels_<isa>_mask.cpp and _mask_dbg.cpp: the
@@ -34,14 +37,21 @@ endif()
 set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp
     src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
-    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt.cpp src/pdiff.cpp src/pdiff_assoc.cpp)
+    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt.cpp src/pdiff.cpp src/pdiff_assoc.cpp
+    src/vecops_scalar.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
+# vecops_<isa>.cpp: the image-map kernels (Defocus Map), bit-identical on every path (src/vecops.h)
 set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp
-    src/rawfeat_avx2.cpp src/denoise_avx2.cpp)
+    src/rawfeat_avx2.cpp src/denoise_avx2.cpp src/vecops_avx2.cpp)
 set(SHARP_AVX512_UNITS src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp src/kernels_avx512_mask.cpp
-    src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp src/denoise_avx512.cpp)
+    src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp src/denoise_avx512.cpp src/vecops_avx512.cpp)
+set(SHARP_NEON_UNITS src/vecops_neon.cpp)
+# The ISA units come after the baseline units: a COMDAT symbol (an inline function both define) is then
+# taken from a baseline unit, never from an AVX one.
 if(SHARP_X86)
   list(APPEND SHARP_SOURCES ${SHARP_AVX2_UNITS} ${SHARP_AVX512_UNITS})
+elseif(SHARP_NEON)
+  list(APPEND SHARP_SOURCES ${SHARP_NEON_UNITS})
 endif()
 
 add_library(sharp SHARED ${SHARP_SOURCES})
@@ -53,6 +63,8 @@ if(SHARP_SUBJ_TUNE)
 endif()
 if(SHARP_X86)
   target_compile_definitions(sharp PRIVATE SHARP_HAVE_X86=1)
+elseif(SHARP_NEON)
+  target_compile_definitions(sharp PRIVATE SHARP_HAVE_NEON=1)
 endif()
 
 # Per-path flags. The paths agree within a tolerance, not bit for bit. The AVX-512 unit's options are
@@ -215,6 +227,29 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(denoise_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME denoise_test COMMAND denoise_test)
+  # image-map kernels (src/vecops.h) on every ISA path against the scalar code, bit for bit; `isa_test bench`
+  # times them. The kernels are internal, so the test compiles the library's vecops units itself (the source
+  # properties above give them the same per-unit options).
+  set(SHARP_VECOPS_UNITS src/vecops_scalar.cpp)
+  if(SHARP_X86)
+    list(APPEND SHARP_VECOPS_UNITS src/vecops_avx2.cpp src/vecops_avx512.cpp)
+  elseif(SHARP_NEON)
+    list(APPEND SHARP_VECOPS_UNITS src/vecops_neon.cpp)
+  endif()
+  add_executable(isa_test tests/isa_test.cpp ${SHARP_VECOPS_UNITS})
+  target_include_directories(isa_test PRIVATE src)
+  target_link_libraries(isa_test PRIVATE sharp)
+  if(SHARP_X86)
+    target_compile_definitions(isa_test PRIVATE SHARP_HAVE_X86=1)
+  elseif(SHARP_NEON)
+    target_compile_definitions(isa_test PRIVATE SHARP_HAVE_NEON=1)
+  endif()
+  if(MSVC)
+    target_compile_options(isa_test PRIVATE /O2 /fp:precise /EHsc)
+  else()
+    target_compile_options(isa_test PRIVATE -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra)
+  endif()
+  add_test(NAME isa_test COMMAND isa_test)
   if(SHARP_TEST_MANIFEST AND TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     add_test(NAME debug_test_real COMMAND debug_test)
     set_tests_properties(debug_test_real PROPERTIES ENVIRONMENT "SHARP_TEST_MANIFEST=${SHARP_TEST_MANIFEST}")

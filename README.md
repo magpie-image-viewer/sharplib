@@ -27,7 +27,8 @@ to one kind of photograph.
   window from any RAW decoder, from the cross-spectrum of the green and red/blue planes (pocketfft).
 - RAW denoiser (display aid): a cross-channel Wiener filter from a Bayer window to a noise-reduced
   grey image at full resolution (`sharp_raw_denoise_grey`, own version `sharp_denoise_version()`).
-- One binary with three code paths chosen at load time: AVX-512, AVX2 + FMA, and portable scalar.
+- One binary with three code paths chosen at load time: AVX-512, AVX2 + FMA, and portable scalar
+  (on AArch64: NEON and scalar).
 - A ctypes Python binding with no required dependencies, a command-line tool for manifests, and tests.
 - No GPU, no scipy, no pybind11.
 
@@ -42,7 +43,7 @@ measurement conditions.
 |---|---|
 | Operating systems | Linux and Windows. The code is portable C++17; macOS is not tested. |
 | Compilers | GCC and Clang on Linux; MSVC (Visual Studio 2019 16.10 or later, or 2022) and clang-cl on Windows |
-| CPUs | Any x86-64 CPU. The best path is picked at load time. Non-x86 targets build the scalar path only. |
+| CPUs | Any x86-64 CPU. The best path is picked at load time. AArch64 builds a NEON path for the defocus map kernels and the scalar path for the rest; other targets build the scalar path only. |
 
 The three code paths are:
 
@@ -50,6 +51,9 @@ The three code paths are:
   Intel CPUs with AVX-512.
 - **AVX2 + FMA**, 8 lanes: Zen 3, Intel Skylake and later.
 - **Scalar**, 1 lane: the x86-64 baseline (SSE2), or any non-x86 CPU.
+- **NEON**, 4 lanes, AArch64 only (part of its baseline): the defocus map kernels (`src/vecops_impl.inl`);
+  the measurement kernels run the scalar code there. Compiled with Clang for AArch64 but not yet run on
+  an ARM CPU.
 
 All three paths are the same kernel source (`src/kernels_impl.inl`) compiled three times through a
 small vector abstraction (`src/simd.h`), with fused multiply-add disabled everywhere. Element-wise
@@ -220,7 +224,8 @@ The library reads these on first use:
 
 | Variable | Values | Effect |
 |---|---|---|
-| `SHARP_ISA` | `scalar`, `avx2`, `avx512` (or `0`, `1`, `2`) | Force a code path. A path the CPU cannot run is ignored. `sharp_set_isa()` does the same at run time. |
+| `SHARP_ISA` | `scalar`, `avx2`, `avx512`, `neon` (or `0` to `3`) | Force a code path. A path the CPU cannot run is ignored. `sharp_set_isa()` does the same at run time. |
+| `SHARP_SIMD` | as `SHARP_ISA` | Read only when `SHARP_ISA` is unset. |
 | `SHARP_JPEG` | `turbo` | Decode with turbojpeg instead of the crop decoder. |
 | `SHARP_JPEG_SERIAL` | `1` | Use the plain serial Huffman skip in the crop decoder. |
 | `SHARP_JPEG_CHAINS` | `1` to `4` (default `3`) | Number of interleaved Huffman skip chains. |
@@ -262,7 +267,9 @@ For a caller that needs Magpie's older "fa4" box features, the mapping is: `fa_t
 include/sharp.h            public C API
 src/sharp.cpp              dispatch (cpuid/xgetbv), models and bands, CR3 / JPEG front ends, thread pool
 src/jpeg_luma.cpp          luma-only crop decoder for baseline JPEGs (turbojpeg is the fallback)
-src/simd.h                 vector type: AVX-512 (16 lanes), AVX2 (8 lanes), scalar (1 lane)
+src/simd.h                 vector type: AVX-512 (16 lanes), AVX2 (8 lanes), NEON (4 lanes), scalar (1 lane)
+src/vecops_impl.inl        defocus map kernels (convolution, range ratio, sliding arg-max), once per path
+src/vecops_<isa>.cpp       one translation unit per path for them (scalar, avx2, avx512, neon)
 src/kernels_impl.inl       the measurement kernels, compiled once per path
 src/kernels_<isa>*.cpp     one translation unit per path, plus _dbg, _mask and _mask_dbg variants
 src/internal.h             parameters (including the noise level function), Gaussian kernels, workspace, timers
@@ -282,7 +289,7 @@ src/pdiff_assoc.*          Pan Diff Blobs: blob ids and target tracks (the gate 
 src/motion_pc.h            the phase-correlation helpers motion.cpp shares with klt.cpp and pdiff.cpp
 src/third_party/pocketfft  pocketfft (header-only C++ FFT, BSD-3-Clause), used by the RAW features, the denoiser and Block Vectors
 cli/sharp_cli.cpp          sharp_cli: manifest CSV to feature CSV, benchmarking, single-file mode
-tests/                     sharp_test, debug_test, subject_mode_test, jpeg_test
+tests/                     sharp_test, debug_test, subject_mode_test, jpeg_test, isa_test
 python/sharplib.py         ctypes binding
 tools/                     research and evaluation scripts (below)
 docs/API.md                full API, binding and CLI reference

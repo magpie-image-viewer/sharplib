@@ -20,6 +20,7 @@ main consumer is the Magpie project (a separate repository), which loads the lib
 | `src/sharp.cpp` | API entry points, runtime ISA dispatch (cpuid/xgetbv), JPEG/CR3 front ends, models. |
 | `src/kernels_impl.inl` | The measurement kernels, written once as a template. |
 | `src/kernels_<isa>*.cpp` | One unit per ISA (`scalar`, `avx2`, `avx512`) and variant (`_dbg` debug, `_mask` subject mask, `_mask_dbg`). Each includes `kernels_impl.inl` with different compile options. |
+| `src/vecops_impl.inl`, `src/vecops_<isa>.cpp`, `src/vecops.h` | Image-map kernels of the defocus map (separable convolution, range-ratio selection, sliding arg-max), one unit per ISA (`scalar`, `avx2`, `avx512`, `neon`), picked through `vecops()`. |
 | `src/jpeg_luma.cpp` | Crop-only baseline JPEG luma decoder. |
 | `src/subject.cpp`, `src/maxflow.h` | Subject finder and its max-flow solver. |
 | `src/occluder.cpp`, `src/grain.cpp`, `src/tex_prior.h` | Occluder detection, grain cap, texture prior. |
@@ -48,6 +49,8 @@ Formatting is enforced by a pre-commit hook (`python tools/install_hooks.py` onc
 
 Run every test after any change to `src/`, and force each ISA path when a kernel changes:
 `SHARP_ISA=scalar`, `SHARP_ISA=avx2` and `SHARP_ISA=avx512` (a path the CPU lacks falls back).
+`isa_test` compares every image-map kernel of every path on this CPU with the old scalar code, bit for
+bit; `isa_test bench [W H [REPS]]` times them. On AArch64 the NEON path is `SHARP_ISA=neon`.
 
 ## Invariants
 
