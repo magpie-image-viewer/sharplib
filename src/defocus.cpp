@@ -50,19 +50,34 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace {
 
+/* an allocator whose value-initialisation (vector::resize) leaves floats uninitialised: the image-wide
+   kernels overwrite their whole output, and zero-filling it first cost a few % of the map */
+template <class T> struct NoInit : std::allocator<T> {
+    template <class U> struct rebind {
+        using other = NoInit<U>;
+    };
+    NoInit() = default;
+    template <class U> NoInit(const NoInit<U> &) noexcept {}
+    template <class U> void construct(U *q) noexcept { ::new ((void *)q) U; }
+    template <class U, class... A> void construct(U *q, A &&...a) { ::new ((void *)q) U(std::forward<A>(a)...); }
+};
+using FBuf = std::vector<float, NoInit<float>>;
+
 struct Img {
     int w = 0, h = 0;
-    std::vector<float> p;
-    void init(int W, int H)
+    FBuf p;
+    void alloc(int W, int H)   /* contents undefined: every caller writes the whole image */
     {
         w = W;
         h = H;
-        p.assign((size_t)W * H, 0.0f);
+        p.resize((size_t)W * H);
     }
     float *row(int y) { return p.data() + (size_t)y * w; }
     const float *row(int y) const { return p.data() + (size_t)y * w; }
@@ -104,15 +119,15 @@ Kern make_kern(float s)
 /* horizontal correlation with replicated borders */
 void conv_h(const Img &in, const std::vector<float> &k, int r, Img &out)
 {
-    out.init(in.w, in.h);
-    std::vector<float> buf((size_t)in.w + 2 * r);
+    out.alloc(in.w, in.h);
+    FBuf buf((size_t)in.w + 2 * r);
     sharp::vecops().conv_h(in.p.data(), in.w, in.h, k.data(), r, out.p.data(), buf.data());
 }
 
 /* vertical correlation with replicated borders */
 void conv_v(const Img &in, const std::vector<float> &k, int r, Img &out)
 {
-    out.init(in.w, in.h);
+    out.alloc(in.w, in.h);
     sharp::vecops().conv_v(in.p.data(), in.w, in.h, k.data(), r, out.p.data());
 }
 
@@ -277,11 +292,11 @@ void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
     const int w = key.w, h = key.h;
     const bool hp = pay != nullptr;
     Img k1, p1;
-    k1.init(w, h);
-    if (hp) p1.init(w, h);
-    okey.init(w, h);
-    if (hp) opay->init(w, h);
-    std::vector<float> scr(V.argmax_scratch(w, h, r));
+    k1.alloc(w, h);
+    if (hp) p1.alloc(w, h);
+    okey.alloc(w, h);
+    if (hp) opay->alloc(w, h);
+    FBuf scr(V.argmax_scratch(w, h, r));
     V.argmax2d(key.p.data(), hp ? pay->p.data() : nullptr, w, h, r, okey.p.data(), hp ? opay->p.data() : nullptr,
                k1.p.data(), hp ? p1.p.data() : nullptr, scr.data());
 }
@@ -294,7 +309,7 @@ void run_ext(const Img &in, int r, bool mx, Img &out, Img &tmp)
         return;
     }
     const sharp::VecOps &V = sharp::vecops();
-    tmp.init(in.w, in.h);
+    tmp.alloc(in.w, in.h);
     V.neg(in.p.data(), in.p.size(), tmp.p.data());
     run_argmax(tmp, nullptr, r, out, nullptr);
     V.neg(out.p.data(), out.p.size(), out.p.data());
@@ -312,7 +327,7 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
     grad(I, k1, gx, gy, tmp);
     const int w = I.w, h = I.h;
     const sharp::VecOps &V = sharp::vecops();
-    G.init(w, h);
+    G.alloc(w, h);
     V.sqsum2(gx.p.data(), gy.p.data(), G.p.size(), G.p.data());
     float gn2;
     {
@@ -332,7 +347,7 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
     const float scl = (float)(1 << l), k = 1.0f / std::sqrt(2.0f * 3.14159265f);
     /* per pixel: the range centred on it and its blur estimate (NaN where not measurable) */
     Img S;
-    S.init(w, h);
+    S.alloc(w, h);
     V.rr_select(Amx.p.data(), Amn.p.data(), G.p.data(), S.p.size(), gn2, P.rr_amin, P.rr_gsnr * P.rr_gsnr * gn2, k,
                 S.p.data());
     /* each pixel takes the estimate of the strongest gradient within r (arg-max carry) */
@@ -409,7 +424,7 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
 
     /* pyramid */
     std::vector<Img> L(1);
-    L[0].init(width, height);
+    L[0].alloc(width, height);
     for (int y = 0; y < height; y++) {
         const uint8_t *s = gray + (ptrdiff_t)y * stride;
         float *o = L[0].row(y);
@@ -422,7 +437,7 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
             break;
         }
         Img b;
-        b.init(a.w / 2, a.h / 2);
+        b.alloc(a.w / 2, a.h / 2);
         for (int y = 0; y < b.h; y++) {
             const float *r0 = a.row(2 * y), *r1 = a.row(2 * y + 1);
             float *o = b.row(y);
