@@ -61,7 +61,7 @@ _FIELDS = [
 MODEL_LEGACY, MODEL_NOISE_ROBUST, MODEL_CONTRAST = 0, 1, 2
 DEBUG_VERSION = 3  # SHARP_DEBUG_VERSION the Debug structure below matches
 BANDS = ('nodata', 'soft', 'unsure', 'likely', 'sharp', 'noedge', 'wrongpart')
-ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2}
+ISAS = {'scalar': 0, 'avx2': 1, 'avx512': 2, 'neon': 3}
 ERRORS = {
     0: 'ok',
     -1: 'bad argument',
@@ -607,7 +607,7 @@ def available_isas():
 
 
 def set_isa(name):
-    """force a path ('scalar', 'avx2', 'avx512') or None for auto; returns the path in use"""
+    """force a path ('scalar', 'avx2', 'avx512', 'neon') or None for auto; returns the path in use"""
     lib = load()
     rc = lib.sharp_set_isa(-1 if name is None else ISAS[name])
     if rc < 0:

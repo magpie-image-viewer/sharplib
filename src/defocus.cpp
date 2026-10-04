@@ -40,28 +40,44 @@
  *
  * Thresholds use the noise magnitude of the sigma-1 gradient (the noisier of the two).
  * The noise sigma of each level comes from the median absolute response of the Immerkaer Laplacian
- * mask (robust to edges), or for level 0 from the caller. Scalar C++; the inner loops are contiguous
- * and vectorise. Prototype: no model feature depends on it and it need not be bit-identical across
- * ISA paths (it has only one). */
+ * mask (robust to edges), or for level 0 from the caller. The image-wide stages (the correlations, the
+ * running maxima, the element-wise maps) run the per-ISA kernels of vecops.h, which are bit-identical on
+ * every path; the rest is scalar C++. */
 #include "sharp.h"
+#include "vecops.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace {
 
+/* an allocator whose value-initialisation (vector::resize) leaves floats uninitialised: the image-wide
+   kernels overwrite their whole output, and zero-filling it first cost a few % of the map */
+template <class T> struct NoInit : std::allocator<T> {
+    template <class U> struct rebind {
+        using other = NoInit<U>;
+    };
+    NoInit() = default;
+    template <class U> NoInit(const NoInit<U> &) noexcept {}
+    template <class U> void construct(U *q) noexcept { ::new ((void *)q) U; }
+    template <class U, class... A> void construct(U *q, A &&...a) { ::new ((void *)q) U(std::forward<A>(a)...); }
+};
+using FBuf = std::vector<float, NoInit<float>>;
+
 struct Img {
     int w = 0, h = 0;
-    std::vector<float> p;
-    void init(int W, int H)
+    FBuf p;
+    void alloc(int W, int H)   /* contents undefined: every caller writes the whole image */
     {
         w = W;
         h = H;
-        p.assign((size_t)W * H, 0.0f);
+        p.resize((size_t)W * H);
     }
     float *row(int y) { return p.data() + (size_t)y * w; }
     const float *row(int y) const { return p.data() + (size_t)y * w; }
@@ -103,39 +119,16 @@ Kern make_kern(float s)
 /* horizontal correlation with replicated borders */
 void conv_h(const Img &in, const std::vector<float> &k, int r, Img &out)
 {
-    out.init(in.w, in.h);
-    std::vector<float> buf((size_t)in.w + 2 * r);
-    for (int y = 0; y < in.h; y++) {
-        const float *s = in.row(y);
-        for (int i = 0; i < r; i++) {
-            buf[i] = s[0];
-            buf[(size_t)in.w + r + i] = s[in.w - 1];
-        }
-        std::memcpy(&buf[r], s, sizeof(float) * in.w);
-        float *o = out.row(y);
-        for (int x = 0; x < in.w; x++) o[x] = 0.0f;
-        for (int j = 0; j <= 2 * r; j++) {
-            const float c = k[j];
-            if (c == 0.0f) continue;
-            const float *b = &buf[j];
-            for (int x = 0; x < in.w; x++) o[x] += c * b[x];
-        }
-    }
+    out.alloc(in.w, in.h);
+    FBuf buf((size_t)in.w + 2 * r);
+    sharp::vecops().conv_h(in.p.data(), in.w, in.h, k.data(), r, out.p.data(), buf.data());
 }
 
 /* vertical correlation with replicated borders */
 void conv_v(const Img &in, const std::vector<float> &k, int r, Img &out)
 {
-    out.init(in.w, in.h);
-    for (int y = 0; y < in.h; y++) {
-        float *o = out.row(y);
-        for (int j = 0; j <= 2 * r; j++) {
-            const float c = k[j];
-            if (c == 0.0f) continue;
-            const float *s = in.row(std::min(std::max(y + j - r, 0), in.h - 1));
-            for (int x = 0; x < in.w; x++) o[x] += c * s[x];
-        }
-    }
+    out.alloc(in.w, in.h);
+    sharp::vecops().conv_v(in.p.data(), in.w, in.h, k.data(), r, out.p.data());
 }
 
 /* squared gradient magnitude and its components at one scale */
@@ -295,113 +288,17 @@ void rf_pass(std::vector<float> &num, std::vector<float> &den, const std::vector
    loops are contiguous. Ties prefer the suffix side. */
 void run_argmax(const Img &key, const Img *pay, int r, Img &okey, Img *opay)
 {
-    const int w = key.w, h = key.h, L = 2 * r + 1;
+    const sharp::VecOps &V = sharp::vecops();
+    const int w = key.w, h = key.h;
     const bool hp = pay != nullptr;
     Img k1, p1;
-    k1.init(w, h);
-    if (hp) p1.init(w, h);
-    {
-        const int N = w + 2 * r;
-        std::vector<float> bk(N), bp(N), pk(N), pp(N), sk(N), sp(N);
-        for (int y = 0; y < h; y++) {
-            std::fill(bk.begin(), bk.end(), -INFINITY);
-            std::memcpy(&bk[r], key.row(y), sizeof(float) * w);
-            if (hp) {
-                std::fill(bp.begin(), bp.end(), 0.0f);
-                std::memcpy(&bp[r], pay->row(y), sizeof(float) * w);
-            }
-            for (int j0 = 0; j0 < N; j0 += L) {
-                const int j1 = std::min(N, j0 + L);
-                pk[j0] = bk[j0];
-                pp[j0] = hp ? bp[j0] : 0.0f;
-                for (int j = j0 + 1; j < j1; j++) {
-                    const bool keep = pk[j - 1] >= bk[j];
-                    pk[j] = keep ? pk[j - 1] : bk[j];
-                    if (hp) pp[j] = keep ? pp[j - 1] : bp[j];
-                }
-                sk[j1 - 1] = bk[j1 - 1];
-                sp[j1 - 1] = hp ? bp[j1 - 1] : 0.0f;
-                for (int j = j1 - 2; j >= j0; j--) {
-                    const bool keep = sk[j + 1] > bk[j];
-                    sk[j] = keep ? sk[j + 1] : bk[j];
-                    if (hp) sp[j] = keep ? sp[j + 1] : bp[j];
-                }
-            }
-            float *ok = k1.row(y), *op = hp ? p1.row(y) : nullptr;
-            for (int i = 0; i < w; i++) {
-                const bool left = sk[i] >= pk[i + 2 * r];
-                ok[i] = left ? sk[i] : pk[i + 2 * r];
-                if (hp) op[i] = left ? sp[i] : pp[i + 2 * r];
-            }
-        }
-    }
-    /* columns: the same over padded row indices, vectorised across x */
-    const int N = h + 2 * r;
-    std::vector<float> PK((size_t)N * w), SK((size_t)N * w), PP, SP;
-    if (hp) {
-        PP.resize((size_t)N * w);
-        SP.resize((size_t)N * w);
-    }
-    std::vector<float> ninf(w, -INFINITY), zero(w, 0.0f);
-    auto K = [&](int j) {
-        int y = j - r;
-        return (y >= 0 && y < h) ? k1.row(y) : ninf.data();
-    };
-    auto Pr = [&](int j) {
-        int y = j - r;
-        return (y >= 0 && y < h) ? p1.row(y) : zero.data();
-    };
-    for (int j0 = 0; j0 < N; j0 += L) {
-        const int j1 = std::min(N, j0 + L);
-        std::memcpy(&PK[(size_t)j0 * w], K(j0), sizeof(float) * w);
-        if (hp) std::memcpy(&PP[(size_t)j0 * w], Pr(j0), sizeof(float) * w);
-        for (int j = j0 + 1; j < j1; j++) {
-            const float *a = &PK[(size_t)(j - 1) * w], *b = K(j);
-            float *o = &PK[(size_t)j * w];
-            if (hp) {
-                const float *ap = &PP[(size_t)(j - 1) * w], *bpv = Pr(j);
-                float *op = &PP[(size_t)j * w];
-                for (int x = 0; x < w; x++) {
-                    const bool keep = a[x] >= b[x];
-                    o[x] = keep ? a[x] : b[x];
-                    op[x] = keep ? ap[x] : bpv[x];
-                }
-            } else
-                for (int x = 0; x < w; x++) o[x] = std::max(a[x], b[x]);
-        }
-        std::memcpy(&SK[(size_t)(j1 - 1) * w], K(j1 - 1), sizeof(float) * w);
-        if (hp) std::memcpy(&SP[(size_t)(j1 - 1) * w], Pr(j1 - 1), sizeof(float) * w);
-        for (int j = j1 - 2; j >= j0; j--) {
-            const float *a = &SK[(size_t)(j + 1) * w], *b = K(j);
-            float *o = &SK[(size_t)j * w];
-            if (hp) {
-                const float *ap = &SP[(size_t)(j + 1) * w], *bpv = Pr(j);
-                float *op = &SP[(size_t)j * w];
-                for (int x = 0; x < w; x++) {
-                    const bool keep = a[x] > b[x];
-                    o[x] = keep ? a[x] : b[x];
-                    op[x] = keep ? ap[x] : bpv[x];
-                }
-            } else
-                for (int x = 0; x < w; x++) o[x] = std::max(a[x], b[x]);
-        }
-    }
-    okey.init(w, h);
-    if (hp) opay->init(w, h);
-    for (int y = 0; y < h; y++) {
-        const float *s = &SK[(size_t)y * w], *pv = &PK[(size_t)(y + 2 * r) * w];
-        float *o = okey.row(y);
-        if (hp) {
-            const float *sp_ = &SP[(size_t)y * w], *ppv = &PP[(size_t)(y + 2 * r) * w];
-            float *op = opay->row(y);
-            for (int x = 0; x < w; x++) {
-                const bool left = s[x] >= pv[x];
-                o[x] = left ? s[x] : pv[x];
-                op[x] = left ? sp_[x] : ppv[x];
-            }
-        } else
-            for (int x = 0; x < w; x++) o[x] = std::max(s[x], pv[x]);
-    }
+    k1.alloc(w, h);
+    if (hp) p1.alloc(w, h);
+    okey.alloc(w, h);
+    if (hp) opay->alloc(w, h);
+    FBuf scr(V.argmax_scratch(w, h, r));
+    V.argmax2d(key.p.data(), hp ? pay->p.data() : nullptr, w, h, r, okey.p.data(), hp ? opay->p.data() : nullptr,
+               k1.p.data(), hp ? p1.p.data() : nullptr, scr.data());
 }
 
 /* running max (mx = true) or min over a (2 r + 1)^2 window, borders clipped */
@@ -411,10 +308,59 @@ void run_ext(const Img &in, int r, bool mx, Img &out, Img &tmp)
         run_argmax(in, nullptr, r, out, nullptr);
         return;
     }
-    tmp.init(in.w, in.h);
-    for (size_t i = 0; i < in.p.size(); i++) tmp.p[i] = -in.p[i];
+    const sharp::VecOps &V = sharp::vecops();
+    tmp.alloc(in.w, in.h);
+    V.neg(in.p.data(), in.p.size(), tmp.p.data());
     run_argmax(tmp, nullptr, r, out, nullptr);
-    for (float &v : out.p) v = -v;
+    V.neg(out.p.data(), out.p.size(), out.p.data());
+}
+
+/* The sample of rank n / 4 (what std::nth_element puts there) among the n samples G(x, y), x and y multiples
+   of st. Without a sign bit or a NaN among the samples (G is a sum of squares) the float bits order like the
+   values, so a two-pass radix selection on the upper and lower 16 bits finds the same value in two linear
+   sweeps; otherwise nth_element itself. */
+float quartile_sub(const Img &G, int st)
+{
+    const int w = G.w, h = G.h;
+    const size_t n = (size_t)((w + st - 1) / st) * (size_t)((h + st - 1) / st), k = n / 4;
+    if (n == 0) return 0.0f;   /* not reached: levels are at least 16 x 16 */
+    std::vector<uint32_t> hist(65536, 0);
+    bool plain = true;
+    for (int y = 0; y < h; y += st) {
+        const float *r = G.row(y);
+        for (int x = 0; x < w; x += st) {
+            uint32_t b;
+            std::memcpy(&b, r + x, sizeof b);
+            plain &= b <= 0x7f800000u;   /* +0 .. +inf */
+            hist[b >> 16]++;
+        }
+    }
+    if (!plain) {
+        std::vector<float> v;
+        v.reserve(n);
+        for (int y = 0; y < h; y += st)
+            for (int x = 0; x < w; x += st) v.push_back(G.row(y)[x]);
+        std::nth_element(v.begin(), v.begin() + k, v.end());
+        return v[k];
+    }
+    uint32_t hi = 0;
+    size_t below = 0;
+    while (below + hist[hi] <= k) below += hist[hi++];
+    std::fill(hist.begin(), hist.end(), 0u);
+    for (int y = 0; y < h; y += st) {
+        const float *r = G.row(y);
+        for (int x = 0; x < w; x += st) {
+            uint32_t b;
+            std::memcpy(&b, r + x, sizeof b);
+            if ((b >> 16) == hi) hist[b & 0xffffu]++;
+        }
+    }
+    uint32_t lo = 0;
+    while (below + hist[lo] <= k) below += hist[lo++];
+    const uint32_t bits = hi << 16 | lo;
+    float v;
+    std::memcpy(&v, &bits, sizeof v);
+    return v;
 }
 
 /* Range ratio at one level: a blurred step of contrast A and Gaussian sigma s has a peak gradient
@@ -428,16 +374,13 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
     Img gx, gy, tmp, sm, G, Amx, Amn;
     grad(I, k1, gx, gy, tmp);
     const int w = I.w, h = I.h;
-    G.init(w, h);
-    for (size_t i = 0; i < G.p.size(); i++) G.p[i] = gx.p[i] * gx.p[i] + gy.p[i] * gy.p[i];
+    const sharp::VecOps &V = sharp::vecops();
+    G.alloc(w, h);
+    V.sqsum2(gx.p.data(), gy.p.data(), G.p.size(), G.p.data());
     float gn2;
     {
-        std::vector<float> v;
         const int st = (w * h > 1 << 18) ? 2 : 1;
-        for (int y = 0; y < h; y += st)
-            for (int x = 0; x < w; x += st) v.push_back(G.row(y)[x]);
-        std::nth_element(v.begin(), v.begin() + v.size() / 4, v.end());
-        gn2 = v[v.size() / 4] / (float)std::log(4.0 / 3.0);
+        gn2 = quartile_sub(G, st) / (float)std::log(4.0 / 3.0);
     }
     if (gnoise) *gnoise = std::sqrt(gn2);
     const int r = std::max(1, P.rr_win / 2);
@@ -448,11 +391,9 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
     const float scl = (float)(1 << l), k = 1.0f / std::sqrt(2.0f * 3.14159265f);
     /* per pixel: the range centred on it and its blur estimate (NaN where not measurable) */
     Img S;
-    S.init(w, h);
-    for (size_t i = 0; i < S.p.size(); i++) {
-        const float A = Amx.p[i] - Amn.p[i], g2 = G.p[i] - gn2;
-        S.p[i] = (A > P.rr_amin && g2 > P.rr_gsnr * P.rr_gsnr * gn2) ? A * k / std::sqrt(g2) : NAN;
-    }
+    S.alloc(w, h);
+    V.rr_select(Amx.p.data(), Amn.p.data(), G.p.data(), S.p.size(), gn2, P.rr_amin, P.rr_gsnr * P.rr_gsnr * gn2, k,
+                S.p.data());
     /* each pixel takes the estimate of the strongest gradient within r (arg-max carry) */
     Img Gv, Sv;
     run_argmax(G, &S, r, Gv, &Sv);
@@ -527,7 +468,7 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
 
     /* pyramid */
     std::vector<Img> L(1);
-    L[0].init(width, height);
+    L[0].alloc(width, height);
     for (int y = 0; y < height; y++) {
         const uint8_t *s = gray + (ptrdiff_t)y * stride;
         float *o = L[0].row(y);
@@ -540,7 +481,7 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
             break;
         }
         Img b;
-        b.init(a.w / 2, a.h / 2);
+        b.alloc(a.w / 2, a.h / 2);
         for (int y = 0; y < b.h; y++) {
             const float *r0 = a.row(2 * y), *r1 = a.row(2 * y + 1);
             float *o = b.row(y);
@@ -582,10 +523,8 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
         grad(I, T.k2, gx2, gy2, tmp);
         const int w = I.w, h = I.h, m = T.k2.r;
         std::vector<float> M2((size_t)w * h), M1((size_t)w * h);
-        for (size_t i = 0; i < M2.size(); i++) {
-            M2[i] = gx2.p[i] * gx2.p[i] + gy2.p[i] * gy2.p[i];
-            M1[i] = gx1.p[i] * gx1.p[i] + gy1.p[i] * gy1.p[i];
-        }
+        sharp::vecops().sqsum2(gx2.p.data(), gy2.p.data(), M2.size(), M2.data());
+        sharp::vecops().sqsum2(gx1.p.data(), gy1.p.data(), M1.size(), M1.data());
         if (P.noise_q > 0) {
             /* empirical noise power of each gradient: 25th percentile of |g|^2; for a Rayleigh |g| with
                per-component sigma c, P25(|g|^2) = 2 c^2 ln(4/3), and the bias E|g|^2 = 2 c^2 */

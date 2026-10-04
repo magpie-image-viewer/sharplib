@@ -9,6 +9,8 @@
  * the AVX-512 unit may be built with FMA contraction (SHARP_AVX512_OPTS); the tests check agreement
  * within a tolerance. SHARP_AVX512_YMM=1 builds the AVX-512 unit with the 256-bit type (AVX-512VL
  * compress), for measuring 512- against 256-bit vectors on double-pumped cores (Zen 4 / Zen 5 mobile).
+ * SHARP_ISA_LEVEL 3 is NEON (AArch64, 4 lanes); only the image-map unit (vecops_neon.cpp) uses it so far.
+ * The image-map kernels (vecops_impl.inl) have no horizontal reduction and are bit-identical on every level.
  */
 #pragma once
 #include <cmath>
@@ -20,8 +22,10 @@
 #define SHARP_ISA_LEVEL 0
 #endif
 
-#if SHARP_ISA_LEVEL >= 1
+#if SHARP_ISA_LEVEL == 1 || SHARP_ISA_LEVEL == 2
 #include <immintrin.h>
+#elif SHARP_ISA_LEVEL == 3
+#include <arm_neon.h>
 #endif
 
 #if defined(_MSC_VER)
@@ -76,6 +80,7 @@ static inline VF vmax(VF a, VF b) { return VF(_mm512_max_ps(a.v, b.v)); }
 static inline VF vmin(VF a, VF b) { return VF(_mm512_min_ps(a.v, b.v)); }
 static inline VF vsqrt(VF a) { return VF(_mm512_sqrt_ps(a.v)); }
 static inline VF vabs(VF a) { return VF(_mm512_abs_ps(a.v)); }
+static inline VF vneg(VF a) { return VF(_mm512_xor_ps(a.v, _mm512_set1_ps(-0.0f))); }
 static inline VM cmp_ge(VF a, VF b) { return _mm512_cmp_ps_mask(a.v, b.v, _CMP_GE_OQ); }
 static inline VM cmp_gt(VF a, VF b) { return _mm512_cmp_ps_mask(a.v, b.v, _CMP_GT_OQ); }
 static inline VM cmp_lt(VF a, VF b) { return _mm512_cmp_ps_mask(a.v, b.v, _CMP_LT_OQ); }
@@ -139,6 +144,7 @@ static inline VF vmax(VF a, VF b) { return VF(_mm256_max_ps(a.v, b.v)); }
 static inline VF vmin(VF a, VF b) { return VF(_mm256_min_ps(a.v, b.v)); }
 static inline VF vsqrt(VF a) { return VF(_mm256_sqrt_ps(a.v)); }
 static inline VF vabs(VF a) { return VF(_mm256_andnot_ps(_mm256_set1_ps(-0.0f), a.v)); }
+static inline VF vneg(VF a) { return VF(_mm256_xor_ps(a.v, _mm256_set1_ps(-0.0f))); }
 static inline VM cmp_ge(VF a, VF b) { return _mm256_cmp_ps(a.v, b.v, _CMP_GE_OQ); }
 static inline VM cmp_gt(VF a, VF b) { return _mm256_cmp_ps(a.v, b.v, _CMP_GT_OQ); }
 static inline VM cmp_lt(VF a, VF b) { return _mm256_cmp_ps(a.v, b.v, _CMP_LT_OQ); }
@@ -195,6 +201,110 @@ static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
     return c;
 }
 
+#elif SHARP_ISA_LEVEL == 3
+/* ---------------------------------------------------------------- NEON (AArch64 baseline). Comparisons are
+ * ordered (false on NaN) as in C++; vmax / vmin keep the scalar path's operand choice (b > a ? b : a), and
+ * vsqrt / vdiv are the IEEE operations, so element-wise results match the scalar path bit for bit. */
+struct VF {
+    static constexpr int N = 4;
+    float32x4_t v;
+    VF() = default;
+    explicit VF(float32x4_t x) : v(x) {}
+    static VF set1(float a) { return VF(vdupq_n_f32(a)); }
+    static VF zero() { return VF(vdupq_n_f32(0.0f)); }
+    static VF load(const float *p) { return VF(vld1q_f32(p)); }
+    static VF load_u8(const uint8_t *p)
+    {
+        uint8_t t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        memcpy(t, p, 4);
+        return VF(vcvtq_f32_u32(vmovl_u16(vget_low_u16(vmovl_u8(vld1_u8(t))))));
+    }
+    void store(float *p) const { vst1q_f32(p, v); }
+    static VF loadn(const float *p, int n)
+    {
+        float t[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        memcpy(t, p, sizeof(float) * (size_t)n);
+        return load(t);
+    }
+    void storen(float *p, int n) const
+    {
+        float t[4];
+        vst1q_f32(t, v);
+        memcpy(p, t, sizeof(float) * (size_t)n);
+    }
+    static VF loadn_u8(const uint8_t *p, int n)
+    {
+        uint8_t t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        memcpy(t, p, (size_t)n);
+        return load_u8(t);
+    }
+};
+typedef uint32x4_t VM;
+static inline VF operator+(VF a, VF b) { return VF(vaddq_f32(a.v, b.v)); }
+static inline VF operator-(VF a, VF b) { return VF(vsubq_f32(a.v, b.v)); }
+static inline VF operator*(VF a, VF b) { return VF(vmulq_f32(a.v, b.v)); }
+static inline VF operator/(VF a, VF b) { return VF(vdivq_f32(a.v, b.v)); }
+static inline VF vmax(VF a, VF b) { return VF(vbslq_f32(vcgtq_f32(b.v, a.v), b.v, a.v)); }
+static inline VF vmin(VF a, VF b) { return VF(vbslq_f32(vcltq_f32(b.v, a.v), b.v, a.v)); }
+static inline VF vsqrt(VF a) { return VF(vsqrtq_f32(a.v)); }
+static inline VF vabs(VF a) { return VF(vabsq_f32(a.v)); }
+static inline VF vneg(VF a) { return VF(vnegq_f32(a.v)); }
+static inline VM cmp_ge(VF a, VF b) { return vcgeq_f32(a.v, b.v); }
+static inline VM cmp_gt(VF a, VF b) { return vcgtq_f32(a.v, b.v); }
+static inline VM cmp_lt(VF a, VF b) { return vcltq_f32(a.v, b.v); }
+static inline VM mand(VM a, VM b) { return vandq_u32(a, b); }
+static inline VM mor(VM a, VM b) { return vorrq_u32(a, b); }
+static inline VM mandnot(VM a, VM b) { return vbicq_u32(a, b); }   /* a and not b */
+static inline uint32_t mbits(VM m)
+{
+    static const int32_t sh[4] = {0, 1, 2, 3};
+    return vaddvq_u32(vshlq_u32(vshrq_n_u32(m, 31), vld1q_s32(sh)));
+}
+static inline VF blend(VM m, VF a, VF b) { return VF(vbslq_f32(m, b.v, a.v)); }   /* m ? b : a */
+static inline float hsum(VF a) { return vaddvq_f32(a.v); }
+static inline float hmax(VF a) { return vmaxvq_f32(a.v); }
+static inline void mask_store(float *p, VM m, VF a)
+{
+    float t[4];
+    vst1q_f32(t, a.v);
+    const uint32_t b = mbits(m);
+    for (int i = 0; i < 4; i++)
+        if (b >> i & 1u) p[i] = t[i];
+}
+static inline int popcnt32(uint32_t x)
+{
+    x = x - ((x >> 1) & 0x55555555u);
+    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+    return (int)((((x + (x >> 4)) & 0x0f0f0f0fu) * 0x01010101u) >> 24);
+}
+/* lanes p[0], p[0], p[1], p[1] (reads 2 floats) */
+static inline VF dup_half(const float *p)
+{
+    const float32x2_t h = vld1_f32(p);
+    return VF(vzip1q_f32(vcombine_f32(h, h), vcombine_f32(h, h)));
+}
+static inline VM lanes_lt(int m)
+{
+    static const uint32_t ix[4] = {0, 1, 2, 3};
+    return vcltq_u32(vld1q_u32(ix), vdupq_n_u32((uint32_t)(m < 0 ? 0 : m)));
+}
+static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
+{
+    float tk[4], tv[4];
+    vst1q_f32(tk, k.v);
+    vst1q_f32(tv, v.v);
+    uint32_t bits = mbits(m);
+    int c = 0;
+    while (bits) {
+        int b = ctz32(bits);
+        bits &= bits - 1u;
+        dk[c] = tk[b];
+        dv[c] = tv[b];
+        c++;
+    }
+    return c;
+}
+
 #else
 /* ---------------------------------------------------------------- portable scalar */
 struct VF {
@@ -220,6 +330,7 @@ static inline VF vmax(VF a, VF b) { return VF(b.v > a.v ? b.v : a.v); }
 static inline VF vmin(VF a, VF b) { return VF(b.v < a.v ? b.v : a.v); }
 static inline VF vsqrt(VF a) { return VF(std::sqrt(a.v)); }
 static inline VF vabs(VF a) { return VF(std::fabs(a.v)); }
+static inline VF vneg(VF a) { return VF(-a.v); }
 static inline VM cmp_ge(VF a, VF b) { return a.v >= b.v; }
 static inline VM cmp_gt(VF a, VF b) { return a.v > b.v; }
 static inline VM cmp_lt(VF a, VF b) { return a.v < b.v; }

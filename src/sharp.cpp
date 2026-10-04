@@ -82,6 +82,8 @@ static int detect_best()
     if (f && dq && bw && vl && (xcr0 & 0xe0) == 0xe0)   /* opmask + ZMM state */
         return SHARP_ISA_AVX512;
     return SHARP_ISA_AVX2;
+#elif defined(SHARP_HAVE_NEON)
+    return SHARP_ISA_NEON;   /* part of the AArch64 baseline */
 #else
     return SHARP_ISA_SCALAR;
 #endif
@@ -98,13 +100,25 @@ static int best_isa()
     return best;
 }
 
+/* a path this build and CPU can run: scalar always, the best path and the x86 paths below it */
+static bool isa_ok(int isa)
+{
+    if (isa == SHARP_ISA_SCALAR) return true;
+    const int best = best_isa();
+    if (isa == best) return true;
+    return best <= SHARP_ISA_AVX512 && isa >= SHARP_ISA_SCALAR && isa < best;
+}
+
+/* SHARP_ISA, or SHARP_SIMD when SHARP_ISA is unset: scalar|avx2|avx512|neon or 0..3 */
 static int parse_isa_env()
 {
     const char *e = getenv("SHARP_ISA");
+    if (!e || !*e) e = getenv("SHARP_SIMD");
     if (!e || !*e) return -1;
     if (!strcmp(e, "scalar") || !strcmp(e, "0")) return SHARP_ISA_SCALAR;
     if (!strcmp(e, "avx2") || !strcmp(e, "1")) return SHARP_ISA_AVX2;
     if (!strcmp(e, "avx512") || !strcmp(e, "2")) return SHARP_ISA_AVX512;
+    if (!strcmp(e, "neon") || !strcmp(e, "3")) return SHARP_ISA_NEON;
     return -1;
 }
 
@@ -116,8 +130,7 @@ static int current_isa()
     v = g_isa.load();
     if (v >= 0) return v;
     int want = parse_isa_env();
-    int best = best_isa();
-    v = (want >= 0 && want <= best) ? want : best;
+    v = (want >= 0 && isa_ok(want)) ? want : best_isa();
     g_isa.store(v, std::memory_order_release);
     return v;
 }
@@ -127,6 +140,8 @@ static const KernelTable *table_for(int isa)
 #if defined(SHARP_HAVE_X86)
     if (isa == SHARP_ISA_AVX512) return isa_avx512::table();
     if (isa == SHARP_ISA_AVX2) return isa_avx2::table();
+#else
+    (void)isa; /* NEON uses the baseline kernel table; only vecops has NEON code */
 #endif
     return isa_scalar::table();
 }
@@ -1350,11 +1365,12 @@ SHARP_API const char *sharp_isa_name(int isa)
     case SHARP_ISA_SCALAR: return "scalar";
     case SHARP_ISA_AVX2: return "avx2";
     case SHARP_ISA_AVX512: return "avx512";
+    case SHARP_ISA_NEON: return "neon";
     default: return "?";
     }
 }
 
-SHARP_API int sharp_isa_available(int isa) { return isa >= 0 && isa <= best_isa() ? 1 : 0; }
+SHARP_API int sharp_isa_available(int isa) { return isa_ok(isa) ? 1 : 0; }
 SHARP_API int sharp_get_isa(void)
 {
     return api_guard([] { return current_isa(); });
@@ -1367,7 +1383,7 @@ SHARP_API int sharp_set_isa(int isa)
         if (isa < 0) {
             g_isa.store(-1);
         } else {
-            if (isa > best_isa() || isa > SHARP_ISA_AVX512) return SHARP_E_ARG;
+            if (!isa_ok(isa)) return SHARP_E_ARG;
             g_isa.store(isa);
         }
         return g_isa.load() >= 0 ? g_isa.load() : best_isa();
