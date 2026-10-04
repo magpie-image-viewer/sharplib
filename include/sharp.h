@@ -189,6 +189,13 @@ SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff
  * Returns SHARP_E_JPEG if the library was built without turbojpeg. */
 SHARP_API int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out);
 SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *height);
+/* Decode the grey (luma) plane of [x0, x1) x [y0, y1) of a JPEG in memory into out (uint8, row stride
+ * `stride` bytes >= x1 - x0). The pixels are exactly those of libjpeg-turbo's TJPF_GRAY decode (integer
+ * "islow" IDCT). Baseline streams go through the library's luma crop decoder, which parses the rows above
+ * the crop without decoding them; other streams through turbojpeg (SHARP_E_JPEG when the library was built
+ * without it). SHARP_E_ARG for a region outside the image. Thread-safe (per-thread decoder state). */
+SHARP_API int sharp_jpeg_luma_u8(const void *jpeg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out,
+                                 ptrdiff_t stride);
 
 /* The same on a Canon CR3 file: the full-size embedded JPEG is located from the ISO-BMFF
  * header (only the needed bytes are read). The box is in that JPEG's pixels. */

@@ -462,6 +462,18 @@ def load():
         P(Features),
         P(ctypes.c_int),
     ]
+    if hasattr(lib, 'sharp_jpeg_luma_u8'):  # grey crop decode (absent in older libraries)
+        ci = ctypes.c_int
+        lib.sharp_jpeg_luma_u8.argtypes = [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ci,
+            ci,
+            ci,
+            ci,
+            ctypes.c_void_p,
+            ctypes.c_ssize_t,
+        ]
     if hasattr(lib, 'sharp_debug_version'):  # debug API (absent in libraries built before it)
         lib.sharp_debug_version.restype = ctypes.c_int
         lib.sharp_measure_debug_u8.argtypes = [
@@ -998,6 +1010,16 @@ def jpeg_size(jpg):
     w, h = ctypes.c_int(), ctypes.c_int()
     _check(load().sharp_jpeg_size(jpg, len(jpg), ctypes.byref(w), ctypes.byref(h)), None)
     return w.value, h.value
+
+
+def jpeg_luma(jpg, region):
+    """uint8 grey plane of region (x0, y0, x1, y1) of the JPEG bytes jpg, the pixels of turbojpeg's TJPF_GRAY"""
+    import numpy as np
+
+    x0, y0, x1, y1 = (int(v) for v in region)
+    out = np.empty((max(0, y1 - y0), max(0, x1 - x0)), np.uint8)
+    _check(load().sharp_jpeg_luma_u8(jpg, len(jpg), x0, y0, x1, y1, out.ctypes.data, out.shape[1]), None)
+    return out
 
 
 def measure_cr3(path, box, iso=0.0):

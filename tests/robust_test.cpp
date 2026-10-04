@@ -161,6 +161,25 @@ static void test_jpeg()
                   "unknown subsampling, box x0 %d: box %d..%d crop %dx%d noise_ref %g", x0, f.box[0], f.box[2],
                   f.crop_w, f.crop_h, f.noise_ref);
     }
+    /* the grey crop decode (the turbojpeg fallback for this stream): every crop equals the same pixels
+     * of the whole-image decode, the row padding of a wider stride is untouched, out-of-image fails */
+    std::vector<uint8_t> full(160 * 160);
+    rc = sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, 0, 0, 160, 160, full.data(), 160);
+    CHECK(rc == SHARP_OK, "luma u8 full: rc %d", rc);
+    const int crops[][4] = {{0, 0, 1, 1}, {37, 21, 117, 140}, {8, 159, 160, 160}, {151, 3, 160, 99}};
+    for (const auto &c : crops) {
+        const int cw = c[2] - c[0], ch = c[3] - c[1], os = cw + 5;
+        std::vector<uint8_t> o((size_t)os * ch, 0x5A);
+        rc = sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, c[0], c[1], c[2], c[3], o.data(), os);
+        long n = 0;
+        for (int y = 0; y < ch; y++)
+            for (int x = 0; x < os; x++)
+                n += o[(size_t)y * os + x] != (x < cw ? full[(size_t)(c[1] + y) * 160 + c[0] + x] : 0x5A);
+        CHECK(rc == SHARP_OK && n == 0, "luma u8 crop %d,%d,%d,%d: rc %d, %ld px differ", c[0], c[1], c[2], c[3], rc,
+              n);
+    }
+    rc = sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, 100, 0, 161, 10, full.data(), 160);
+    CHECK(rc == SHARP_E_ARG, "luma u8 outside the image: rc %d", rc);
 }
 
 /* ---------------------------------------------------------------- cr3 */
@@ -610,6 +629,15 @@ static void test_api()
     EXPECT_ARG(sharp_jpeg_size(jpeg_unknown_samp, jpeg_unknown_samp_len, nullptr, &jh));
     EXPECT_ARG(sharp_jpeg_size(jpeg_unknown_samp, jpeg_unknown_samp_len, &jw, nullptr));
     EXPECT_ARG(sharp_jpeg_size(jpeg_unknown_samp, jpeg_unknown_samp_len, nullptr, nullptr));
+    {
+        uint8_t px[64];
+        EXPECT_ARG(sharp_jpeg_luma_u8(nullptr, jpeg_unknown_samp_len, 0, 0, 8, 8, px, 8));
+        EXPECT_ARG(sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, 0, 0, 8, 8, nullptr, 8));
+        EXPECT_ARG(sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, 0, 0, 8, 8, px, 7));
+        EXPECT_ARG(sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, -1, 0, 7, 8, px, 8));
+        EXPECT_ARG(sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, 4, 0, 4, 8, px, 8));
+        EXPECT_ARG(sharp_jpeg_luma_u8(jpeg_unknown_samp, jpeg_unknown_samp_len, 0, 8, 8, 8, px, 8));
+    }
     EXPECT_ARG(sharp_measure_cr3(nullptr, box, iso, &f));
     EXPECT_ARG(sharp_measure_cr3("x.cr3", nullptr, iso, &f));
     EXPECT_ARG(sharp_measure_cr3("x.cr3", box, iso, nullptr));
