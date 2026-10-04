@@ -12,6 +12,7 @@
  * The half-res stages cost a quarter of the pixels and half the taps; the quantities they
  * approximate are smooth at that scale (Gaussians of sigma >= 1.5 full-res px).
  */
+#include "fpcontract.h"
 #include "simd.h"
 #include "internal.h"
 #include <algorithm>

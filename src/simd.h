@@ -5,10 +5,11 @@
  * SHARP_ISA_LEVEL before including this header, and the header selects a vector type of width
  * VF::N: 1 (scalar), 8 (AVX2) or 16 (AVX-512). The kernels are written once against this type
  * (kernels_impl.inl), so every path performs the same per-lane operations in the same order. The
- * paths are not required to be bit-identical: horizontal reductions differ in summation order, and
- * the AVX-512 unit may be built with FMA contraction (SHARP_AVX512_OPTS); the tests check agreement
- * within a tolerance. SHARP_AVX512_YMM=1 builds the AVX-512 unit with the 256-bit type (AVX-512VL
- * compress), for measuring 512- against 256-bit vectors on double-pumped cores (Zen 4 / Zen 5 mobile).
+ * paths are not required to be bit-identical: horizontal reductions differ in summation order; the
+ * tests check agreement within a tolerance. No unit contracts a * b + c into an FMA (-ffp-contract=off
+ * after SHARP_AVX512_OPTS, src/fpcontract.h; tests/check_isa_symbols.py checks the binary).
+ * SHARP_AVX512_YMM=1 builds the AVX-512 unit with the 256-bit type (AVX-512VL compress), for measuring
+ * 512- against 256-bit vectors on double-pumped cores (Zen 4 / Zen 5 mobile).
  * SHARP_ISA_LEVEL 3 is NEON (AArch64, 4 lanes); only the image-map unit (vecops_neon.cpp) uses it so far.
  * The image-map kernels (vecops_impl.inl) have no horizontal reduction and are bit-identical on every level.
  */

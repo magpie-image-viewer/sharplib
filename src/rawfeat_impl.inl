@@ -18,6 +18,7 @@
  */
 #define POCKETFFT_NO_MULTITHREADING
 #define POCKETFFT_CACHE_SIZE 16
+#include "fpcontract.h"
 #include "third_party/pocketfft/pocketfft_hdronly.h"
 #include "rawfeat.h"
 #include <atomic>

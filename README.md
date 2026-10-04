@@ -130,6 +130,13 @@ Compiler flags: GCC and Clang use `-O3 -ffp-contract=off -fno-math-errno`; MSVC 
 unit uses the x86-64 baseline, so the library loads on any x86-64 CPU and picks the fastest path it can
 run.
 
+No compiler may fuse a product and a sum into an FMA instruction, on any path: every product is
+rounded, as in numpy. `-ffp-contract=off` is repeated after the ISA units' own options, so adding a
+flag to `SHARP_AVX512_OPTS` cannot turn contraction back on; the ISA units also carry
+`#pragma fp_contract(off)` for MSVC (Visual Studio 2022 does not contract under `/fp:precise`, older
+versions could with `/arch:AVX2`), and clang-cl gets `/clang:-ffp-contract=off`. The `isa_symbols`
+test fails if the built library contains an FMA instruction.
+
 ### Tests
 
 `ctest --test-dir build` (add `-C Release` with a multi-config generator) runs:

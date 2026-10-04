@@ -5,6 +5,7 @@
  * accumulators start at +0 and add the taps in index order, selections use the same comparisons
  * (ordered, so a NaN compares false exactly as in C++), and there is no FMA contraction
  * (-ffp-contract=off, /fp:precise). No standard-library templates are instantiated here (see vecops.h). */
+#include "fpcontract.h"
 #include "simd.h"
 #include "vecops.h"
 #include <cmath>
