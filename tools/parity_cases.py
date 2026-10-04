@@ -1638,3 +1638,101 @@ CASES = [
     ('crawl_at_dfx', case_crawl_at_dfx),
     ('defocus_map_u8', case_defocus_map_u8),
 ]
+
+
+# ---------------------------------------------------------------------------------------------- layout self-test
+LAYOUT_ALIASES = {'RawFeat': 'sharp_rawfeat'}  # DSL structure name -> C name where it is not sharp_ + snake_case
+
+
+def _c_name(dsl_name):
+    """C structure name of a DSL structure: sharp_ + snake_case of the CamelCase name, unless aliased"""
+    import re
+
+    return LAYOUT_ALIASES.get(dsl_name) or 'sharp_' + re.sub(r'(?<!^)(?=[A-Z])', '_', dsl_name).lower()
+
+
+def header_structs(text):
+    """{C structure name: [field names in order]} of every `typedef struct name { ... } name;` of a header's text.
+    Comments are removed first; a declaration `type a, *b, c[4];` gives a, b, c. Opaque typedefs (no body) are skipped."""
+    import re
+
+    text = re.sub(r'/\*.*?\*/', ' ', text, flags=re.DOTALL)
+    text = re.sub(r'//[^\n]*', ' ', text)
+    out = {}
+    for m in re.finditer(r'typedef\s+struct\s+(\w+)\s*\{(.*?)\}\s*(\w+)\s*;', text, flags=re.DOTALL):
+        names = []
+        for decl in m.group(2).split(';'):
+            decl = decl.strip()
+            if not decl:
+                continue
+            parts = decl.split(',')
+            first = re.search(r'(\w+)\s*(\[[^\]]*\])*\s*$', parts[0].strip())
+            names.append(first.group(1))
+            for p in parts[1:]:
+                names.append(re.search(r'(\w+)\s*(\[[^\]]*\])*\s*$', p.strip()).group(1))
+        out[m.group(3)] = names
+    return out
+
+
+def layout_check(include_dir):
+    """Compile a C probe against <include_dir>/sharp.h that prints sizeof and offsetof of every field of every
+    structure of the header, and compare with the ctypes structures of the DSL. Prints `OK <struct> <size>` or
+    `BAD <struct> <field> ...` per structure; returns the number of bad structures (0 = the DSL matches the header)."""
+    import subprocess
+
+    with open(os.path.join(include_dir, 'sharp.h')) as f:
+        hs = header_structs(f.read())
+    dsl = {_c_name(k): v for k, v in _STRUCTS.items()}
+    lines = ['#include <stdio.h>', '#include <stddef.h>', '#include "sharp.h"', 'int main(void) {']
+    for s, names in hs.items():
+        lines.append(f'  printf("S {s} %zu\\n", sizeof({s}));')
+        for n in names:
+            lines.append(f'  printf("F {s} {n} %zu %zu\\n", offsetof({s}, {n}), sizeof((({s} *)0)->{n}));')
+    lines += ['  return 0;', '}']
+    tmp = _paths.data('parity', 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+    src, exe = os.path.join(tmp, 'layout_probe.c'), os.path.join(tmp, 'layout_probe')
+    with open(src, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    r = subprocess.run(
+        [os.environ.get('CC', 'cc'), '-I' + include_dir, '-o', exe, src], capture_output=True, text=True, check=False
+    )
+    if r.returncode:
+        sys.exit('layout probe does not compile:\n' + r.stderr)
+    probe = subprocess.run([exe], capture_output=True, text=True, check=True).stdout.splitlines()
+    size, fields = {}, {}
+    for ln in probe:
+        t = ln.split()
+        if t[0] == 'S':
+            size[t[1]] = int(t[2])
+        else:
+            fields.setdefault(t[1], {})[t[2]] = (int(t[3]), int(t[4]))
+    bad = 0
+    for s in hs:
+        msgs = []
+        cls = dsl.get(s)
+        if cls is None:
+            msgs.append(f'BAD {s} <no DSL structure>')
+        else:
+            if C.sizeof(cls) != size[s]:
+                msgs.append(f'BAD {s} <size> header={size[s]} dsl={C.sizeof(cls)}')
+            dfields = {n: (getattr(cls, n).offset, C.sizeof(t)) for n, t in cls._fields_}
+            for n in hs[s]:
+                if n not in dfields:
+                    msgs.append(f'BAD {s} {n} missing in DSL (header offset={fields[s][n][0]} size={fields[s][n][1]})')
+                elif dfields[n] != fields[s][n]:
+                    msgs.append(f'BAD {s} {n} header offset,size={fields[s][n]} dsl={dfields[n]}')
+            for n in dfields:
+                if n not in hs[s]:
+                    msgs.append(f'BAD {s} {n} not in header')
+        for m in msgs:
+            print(m)
+        if msgs:
+            bad += 1
+        else:
+            print(f'OK {s} {size[s]}')
+    for k in dsl:
+        if k not in hs:
+            print(f'BAD {k} <DSL structure not in header>')
+            bad += 1
+    return bad

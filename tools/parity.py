@@ -5,6 +5,7 @@ byte for byte. Reference files go to $MAGPIE_DATA/parity/sharplib/, never into t
 
     python tools/parity.py record --lib <ref build>/libsharp.so --isa all
     python tools/parity.py check  --lib <new build>/libsharp.so --isa all
+    python tools/parity.py layout --include <sharplib>/include    (struct layouts of the adapter against sharp.h)
 
 One npz per case and ISA plus manifest.json (sha256 of every npz). Output: `REC <case> <isa>` when recording,
 `OK <case> <isa>` or `DIFF <case> <isa> <field> max_abs=<x> max_rel=<y> n=<count>` when checking; exit 0 when all match.
@@ -94,11 +95,18 @@ def compare(ref, new):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('mode', choices=['record', 'check'])
-    ap.add_argument('--lib', required=True)
+    ap.add_argument('mode', choices=['record', 'check', 'layout'])
+    ap.add_argument('--lib', help='libsharp to record or check')
+    ap.add_argument('--include', help='layout: folder with sharp.h')
     ap.add_argument('--isa', default='all', choices=['all', *ISAS])
     ap.add_argument('--case', default='', help='run only cases whose name starts with this')
     a = ap.parse_args()
+    if a.mode == 'layout':
+        if not a.include:
+            sys.exit('layout needs --include <folder with sharp.h>')
+        sys.exit(1 if parity_cases.layout_check(a.include) else 0)
+    if not a.lib:
+        sys.exit(f'{a.mode} needs --lib')
     lib, abi = load(a.lib)
     ad = parity_cases.adapter(abi, lib)
     d = store()
