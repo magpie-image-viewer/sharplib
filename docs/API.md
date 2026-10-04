@@ -9,8 +9,9 @@ For the method behind the features and the evaluation figures, see [RESEARCH-NOT
 At load time the library checks CPUID (and XGETBV for OS support of the ZMM/YMM state) and picks
 the best available path. Override:
 
-- environment variable `SHARP_ISA=scalar|avx2|avx512` (or `0|1|2`), read on first use; a value
-  the CPU cannot run is ignored;
+- environment variable `SHARP_ISA=scalar|avx2|avx512|neon` (or `0|1|2|3`), read on first use; a
+  value the CPU cannot run is ignored. `SHARP_SIMD` takes the same values and is read only when
+  `SHARP_ISA` is unset. `neon` exists on AArch64 builds only, `avx2` and `avx512` on x86-64 only;
 - `sharp_set_isa(SHARP_ISA_*)` at run time (`-1` returns to automatic); returns `< 0` when the
   path is not available;
 - `sharp_get_isa()`, `sharp_isa_available(isa)`, `sharp_isa_name(isa)` to inspect.

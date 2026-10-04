@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* sharp_cli: measure CR3 / JPEG frames from a manifest CSV, print features and timing.
  *
- *   sharp_cli [--isa scalar|avx2|avx512] [--threads N] [--repeat K] [--out features.csv] manifest.csv
+ *   sharp_cli [--isa scalar|avx2|avx512|neon] [--threads N] [--repeat K] [--out features.csv] manifest.csv
  *   sharp_cli [--isa ...] --one FILE.CR3 x0 y0 x1 y1 [iso]
  *
  * The manifest needs the columns path, af_box ("x0,y0,x1,y1") and iso (others are ignored);
@@ -86,8 +86,9 @@ int main(int argc, char **argv)
             int isa = v == "scalar"   ? SHARP_ISA_SCALAR
                       : v == "avx2"   ? SHARP_ISA_AVX2
                       : v == "avx512" ? SHARP_ISA_AVX512
+                      : v == "neon"   ? SHARP_ISA_NEON
                                       : -1;
-            if (sharp_set_isa(isa) < 0) {
+            if (isa < 0 || sharp_set_isa(isa) < 0) {
                 fprintf(stderr, "ISA %s not available on this CPU\n", v.c_str());
                 return 2;
             }
@@ -99,7 +100,7 @@ int main(int argc, char **argv)
         else pos.push_back(a);
     }
     int best = SHARP_ISA_SCALAR;
-    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_AVX512; i++)
+    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_NEON; i++)
         if (sharp_isa_available(i)) best = i;
     fprintf(stderr, "sharp %d, isa %s (best %s)\n", sharp_version(), sharp_isa_name(sharp_get_isa()),
             sharp_isa_name(best));

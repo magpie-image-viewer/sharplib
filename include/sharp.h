@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* sharp: CPU-only image sharpness / focus features for culling photos by focus (Canon R5 II tools).
  *
- * Plain C ABI. One shared library holds a portable scalar path, an AVX2 path and an AVX-512
- * path; the fastest one the CPU supports is picked at load time (override with the environment
- * variable SHARP_ISA=scalar|avx2|avx512 or sharp_set_isa()).
+ * Plain C ABI. One shared library holds a portable scalar path and, on x86-64, an AVX2 path and an
+ * AVX-512 path, or on AArch64 a NEON path; the fastest one the CPU supports is picked at load time
+ * (override with the environment variable SHARP_ISA=scalar|avx2|avx512|neon, or SHARP_SIMD with the
+ * same values when SHARP_ISA is unset, or sharp_set_isa()).
  *
  * All functions are thread-safe; each call uses its own thread-local scratch memory.
  * Return codes: 0 = ok, SHARP_E_* < 0 otherwise.
@@ -35,6 +36,7 @@ extern "C" {
 #define SHARP_ISA_SCALAR 0
 #define SHARP_ISA_AVX2 1
 #define SHARP_ISA_AVX512 2
+#define SHARP_ISA_NEON 3   /* AArch64; the measurement kernels run the scalar code there, the image maps NEON */
 
 #define SHARP_OK 0
 #define SHARP_E_ARG -1
