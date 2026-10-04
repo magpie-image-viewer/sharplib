@@ -35,6 +35,9 @@ int sharp_measure_f32(const float *img, int w, int h, ptrdiff_t stride, const in
 /* same, from an in-memory JPEG (only the MCU rows covering the box are decoded) */
 int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out);
 int sharp_jpeg_size(const void *jpeg, size_t size, int *w, int *h);
+/* grey (Y) plane of [x0, x1) x [y0, y1) as 8-bit rows of `stride` bytes, pixels identical to turbojpeg's
+ * TJPF_GRAY; only the entropy data above the crop is parsed, which beats turbojpeg on small crops */
+int sharp_jpeg_luma_u8(const void *jpeg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out, ptrdiff_t stride);
 /* same, from a Canon CR3 file: the embedded full-size JPEG is located and read, nothing else */
 int sharp_measure_cr3(const char *path, const int box[4], float iso, sharp_features *out);
 int sharp_cr3_jpeg(const char *path, uint64_t *offset, uint64_t *size, void **buf);   /* buf: sharp_free() */

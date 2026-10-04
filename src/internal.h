@@ -365,6 +365,7 @@ struct KernelTable {
 /* luma crop decoder for baseline JPEGs (jpeg_luma.cpp); negative = unsupported, use turbojpeg */
 int jpeg_luma_size(const uint8_t *jpg, size_t size, int *W, int *H);
 int jpeg_luma_crop(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int y1, float *out);
+int jpeg_luma_crop_u8(const uint8_t *jpg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out, ptrdiff_t os);
 
 /* table(): kernels_<isa>.cpp; measure_dbg: kernels_<isa>_dbg.cpp; measure_mask: kernels_<isa>_mask.cpp;
  * measure_mask_dbg: kernels_<isa>_mask_dbg.cpp */

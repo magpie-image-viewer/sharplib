@@ -645,20 +645,21 @@ static SJ_INLINE int decode_ac(Reader &r, const Huff &h, const int32_t *qz, int3
  * algorithm; the variable names, fixed-point constants and pass structure follow that file. The changes
  * are the coefficient input format, the partial-block output window and float output. This software is
  * based in part on the work of the Independent JPEG Group; see CREDITS.md for the IJG license terms. */
-static void idct_put(const int32_t *blk, int last, int xa, int xb, int ya, int yb, float *out, ptrdiff_t os)
+template <typename T>
+static void idct_put(const int32_t *blk, int last, int xa, int xb, int ya, int yb, T *out, ptrdiff_t os)
 {
     enum { CB = 13, P1 = 2 };
     const int32_t F0298 = 2446, F0390 = 3196, F0541 = 4433, F0765 = 6270, F0899 = 7373, F1175 = 9633, F1501 = 12299,
                   F1847 = 15137, F1961 = 16069, F2053 = 16819, F2562 = 20995, F3072 = 25172;
     /* sample = x + 128 with x taken as 10-bit two's complement, clamped (libjpeg's range-limit table) */
-    auto lim = [](int32_t x) -> float {
+    auto lim = [](int32_t x) -> T {
         x = ((x + 512) & 1023) - 512 + 128;
-        return (float)(x < 0 ? 0 : (x > 255 ? 255 : x));
+        return (T)(x < 0 ? 0 : (x > 255 ? 255 : x));
     };
     if (last == 0) {
-        const float v = lim((blk[0] * (1 << P1) + (1 << (P1 + 2))) >> (P1 + 3));
+        const T v = lim((blk[0] * (1 << P1) + (1 << (P1 + 2))) >> (P1 + 3));
         for (int y = ya; y < yb; y++) {
-            float *o = out + (ptrdiff_t)(y - ya) * os;
+            T *o = out + (ptrdiff_t)(y - ya) * os;
             for (int x = xa; x < xb; x++) o[x - xa] = v;
         }
         return;
@@ -715,10 +716,10 @@ static void idct_put(const int32_t *blk, int last, int xa, int xb, int ya, int y
     }
     for (int y = ya; y < yb; y++) {
         const int32_t *w = ws + 8 * y;
-        float *o = out + (ptrdiff_t)(y - ya) * os;
-        float px[8];
+        T *o = out + (ptrdiff_t)(y - ya) * os;
+        T px[8];
         if ((w[1] | w[2] | w[3] | w[4] | w[5] | w[6] | w[7]) == 0) {
-            const float v = lim((w[0] + (1 << (P1 + 2))) >> (P1 + 3));
+            const T v = lim((w[0] + (1 << (P1 + 2))) >> (P1 + 3));
             for (int x = xa; x < xb; x++) o[x - xa] = v;
             continue;
         }
@@ -812,16 +813,31 @@ int jpeg_luma_size(const uint8_t *j, size_t size, int *W, int *H)
     return -1;
 }
 
-/* Decode the luma of [x0, x1) x [y0, y1) into out (float, row stride x1 - x0). 0 = ok; negative =
- * unsupported stream or error before any output (the caller falls back to turbojpeg). */
-int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1, float *out)
+namespace {
+
+/* per-thread decoder state, shared by the float and the uint8 output */
+struct CropState {
+    Huff dc[4], ac[4];
+    Clean cl;
+};
+
+CropState &crop_state()
+{
+    static thread_local CropState st;
+    return st;
+}
+
+Uni &crop_uni()
+{
+    static thread_local Uni uni;
+    return uni;
+}
+
+/* Decode the luma of [x0, x1) x [y0, y1) into out (T = float or uint8_t, row stride os elements). */
+template <typename T> int luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1, T *out, ptrdiff_t os)
 {
     if (size < 4 || j[0] != 0xFF || j[1] != 0xD8) return -1;
-    struct State {
-        Huff dc[4], ac[4];
-        Clean cl;
-    };
-    static thread_local State st;
+    CropState &st = crop_state();
     Huff *hdc = st.dc, *hac = st.ac;
     for (int t = 0; t < 4; t++) hdc[t].present = hac[t].present = false;
     int32_t q[4][64];
@@ -921,7 +937,7 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
     int32_t qz[64];
     for (int k = 0; k < 64; k++) qz[k] = q[comp[0].tq][k];   /* DQT is stored in zigzag order */
     const Huff &yd = hdc[comp[0].td], &ya = hac[comp[0].ta];
-    const int ow = x1 - x0, yh = comp[0].h, yv = comp[0].v;
+    const int yh = comp[0].h, yv = comp[0].v;
     const int mxa = x0 / mcuw, mxb = (x1 + mcuw - 1) / mcuw;   /* MCU columns with luma blocks of the crop */
     Clean &cl = st.cl;
     cl.init(j + i, j + size);
@@ -949,7 +965,7 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
             for (int k = comp[c].h * comp[c].v; k > 0; k--)
                 if (nb < 10) pair_of_block[nb++] = cpair[c];
                 else nb = 11;
-        static thread_local Uni uni;
+        Uni &uni = crop_uni();
         uni_build(uni, pair_of_block, nb, pd, pa, np);
         if (uni.ok) {
             my0 = y0 / mcuh;
@@ -997,8 +1013,8 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
                         const int last = decode_ac(r, ya, qz, blk);
                         const int xa = std::max(x0 - px, 0), xb = std::min(x1 - px, 8);
                         const int ya_ = std::max(y0 - py, 0), yb = std::min(y1 - py, 8);
-                        idct_put(blk, last, xa, xb, ya_, yb, out + (ptrdiff_t)(py + ya_ - y0) * ow + (px + xa - x0),
-                                 ow);
+                        idct_put(blk, last, xa, xb, ya_, yb, out + (ptrdiff_t)(py + ya_ - y0) * os + (px + xa - x0),
+                                 os);
                     }
                 }
             for (int c = 1; c < nc; c++) {
@@ -1008,6 +1024,20 @@ int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1
         }
     }
     return 0;
+}
+
+} // namespace
+
+/* Decode the luma of [x0, x1) x [y0, y1) into out (float, row stride x1 - x0). 0 = ok; negative =
+ * unsupported stream or error before any output (the caller falls back to turbojpeg). */
+int jpeg_luma_crop(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1, float *out)
+{ return luma_crop<float>(j, size, x0, y0, x1, y1, out, (ptrdiff_t)x1 - x0); }
+
+/* The same pixels as uint8 (row stride os >= x1 - x0 bytes): the turbojpeg TJPF_GRAY crop, exactly. */
+int jpeg_luma_crop_u8(const uint8_t *j, size_t size, int x0, int y0, int x1, int y1, uint8_t *out, ptrdiff_t os)
+{
+    if (os < (ptrdiff_t)x1 - x0) return -6;
+    return luma_crop<uint8_t>(j, size, x0, y0, x1, y1, out, os);
 }
 
 } // namespace sharp

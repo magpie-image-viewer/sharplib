@@ -1575,6 +1575,56 @@ SHARP_API int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4]
 #endif
 }
 
+SHARP_API int sharp_jpeg_luma_u8(const void *jpeg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out,
+                                 ptrdiff_t stride)
+{
+    if (!jpeg || !out || size < 4 || x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || stride < (ptrdiff_t)x1 - x0)
+        return SHARP_E_ARG;
+    return api_guard([&] {
+        const uint8_t *j = (const uint8_t *)jpeg;
+#if defined(SHARP_WITH_TURBOJPEG)
+        const bool fast = use_fast_jpeg();
+#else
+        const bool fast = true;
+#endif
+        if (fast) {
+            int W, H;
+            if (jpeg_luma_size(j, size, &W, &H) == 0 && (x1 > W || y1 > H)) return SHARP_E_ARG;
+            if (jpeg_luma_crop_u8(j, size, x0, y0, x1, y1, out, stride) == 0) return SHARP_OK;
+        }
+#if defined(SHARP_WITH_TURBOJPEG)
+        /* the stream is one the luma decoder does not support: turbojpeg's cropped grey decode, its left
+         * edge moved down to an iMCU boundary (the whole image for an unusual subsampling) */
+        TJ &t = tj();
+        if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
+        const int W = tj3Get(t.h, TJPARAM_JPEGWIDTH), H = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
+        const int ss = tj3Get(t.h, TJPARAM_SUBSAMP);
+        if (x1 > W || y1 > H) return SHARP_E_ARG;
+        const bool crop = ss >= 0 && ss < TJ_NUMSAMP;
+        tjregion cr = {0, 0, W, H};
+        if (crop) {
+            const int ax = x0 - x0 % tjMCUWidth[ss];
+            cr = {ax, y0, x1 - ax, y1 - y0};
+        }
+        tjscalingfactor one = {1, 1};
+        tj3SetScalingFactor(t.h, one);
+        if (crop && tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
+        const size_t need = (size_t)cr.w * cr.h;
+        if (t.buf.size() < need) t.buf.resize(need);
+        const int rc = tj3Decompress8(t.h, (const unsigned char *)jpeg, size, t.buf.data(), cr.w, TJPF_GRAY);
+        tjregion none = {0, 0, 0, 0};
+        tj3SetCroppingRegion(t.h, none);
+        if (rc < 0 && tj3GetErrorCode(t.h) == TJERR_FATAL) return SHARP_E_JPEG;
+        const uint8_t *src = t.buf.data() + (crop ? 0 : (size_t)y0 * cr.w) + (x0 - cr.x);
+        for (int y = 0; y < y1 - y0; y++)
+            memcpy(out + (ptrdiff_t)y * stride, src + (size_t)y * cr.w, (size_t)(x1 - x0));
+        return SHARP_OK;
+#else
+        return SHARP_E_JPEG;
+#endif
+    });
+}
+
 SHARP_API int sharp_cr3_jpeg(const char *path, uint64_t *offset, uint64_t *size, void **buf)
 {
     if (!path) return SHARP_E_ARG;

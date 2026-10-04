@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The luma crop decoder (src/jpeg_luma.cpp) against turbojpeg: identical pixels for crops anywhere in
+/* The luma crop decoder (src/jpeg_luma.cpp, float and 8-bit outputs) against turbojpeg: identical pixels for crops anywhere in
  * synthetic JPEGs of several subsamplings, qualities and restart settings, including images large
  * enough for the multi-chain parse of the rows above the crop, and for 1 to 4 chains. Also checks
  * that truncated or corrupted streams return an error or decode without crashing. */
@@ -84,6 +84,24 @@ static long crop_diff(const std::vector<uint8_t> &j, const std::vector<uint8_t> 
     return n;
 }
 
+/* the same for the 8-bit decode into rows of a wider buffer: identical pixels, and the padding at the
+ * end of each row is left alone */
+static long crop_diff_u8(const std::vector<uint8_t> &j, const std::vector<uint8_t> &ref, int W, int x0, int y0, int x1,
+                         int y1, int *rc)
+{
+    const ptrdiff_t os = (ptrdiff_t)(x1 - x0) + 13;
+    std::vector<uint8_t> out((size_t)os * (y1 - y0), 0xA5);
+    *rc = sharp::jpeg_luma_crop_u8(j.data(), j.size(), x0, y0, x1, y1, out.data(), os);
+    if (*rc) return -1;
+    long n = 0;
+    for (int y = y0; y < y1; y++) {
+        const uint8_t *o = &out[(size_t)(y - y0) * os];
+        for (int x = x0; x < x1; x++) n += o[x - x0] != ref[(size_t)y * W + x];
+        for (ptrdiff_t x = x1 - x0; x < os; x++) n += o[x] != 0xA5;
+    }
+    return n;
+}
+
 int main()
 {
     struct Case {
@@ -93,7 +111,7 @@ int main()
         {640, 480, TJSAMP_422, 92, 0, false},   {641, 479, TJSAMP_420, 75, 0, false},
         {320, 240, TJSAMP_444, 98, 0, false},   {333, 211, TJSAMP_422, 90, 0, true},
         {640, 480, TJSAMP_422, 92, 3, false},   {500, 300, TJSAMP_420, 85, 1, false},
-        {3072, 2048, TJSAMP_422, 95, 0, false},   /* large: exercises the multi-chain parse */
+        {3072, 2048, TJSAMP_422, 95, 0, false}, /* large: exercises the multi-chain parse */
         {2048, 1536, TJSAMP_444, 90, 0, false},
     };
     for (const Case &c : cases) {
@@ -121,6 +139,13 @@ int main()
             const long n = crop_diff(j, ref, c.W, b[0], b[1], b[2], b[3], &rc);
             CHECK(rc == 0 && n == 0, "%dx%d samp %d q %d rst %d gray %d crop %d,%d,%d,%d: rc %d, %ld px differ", c.W,
                   c.H, c.subsamp, c.quality, c.restart, (int)c.gray, b[0], b[1], b[2], b[3], rc, n);
+            const long n8 = crop_diff_u8(j, ref, c.W, b[0], b[1], b[2], b[3], &rc);
+            CHECK(rc == 0 && n8 == 0, "u8 %dx%d samp %d crop %d,%d,%d,%d: rc %d, %ld px differ", c.W, c.H, c.subsamp,
+                  b[0], b[1], b[2], b[3], rc, n8);
+        }
+        {
+            uint8_t px[4];
+            CHECK(sharp::jpeg_luma_crop_u8(j.data(), j.size(), 0, 0, 4, 1, px, 3) != 0, "u8 short stride accepted");
         }
         /* truncated and corrupted streams: an error code or some output, never a crash */
         std::vector<uint8_t> t(j.begin(), j.begin() + (long)j.size() * 2 / 3);
