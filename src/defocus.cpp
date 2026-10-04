@@ -315,6 +315,54 @@ void run_ext(const Img &in, int r, bool mx, Img &out, Img &tmp)
     V.neg(out.p.data(), out.p.size(), out.p.data());
 }
 
+/* The sample of rank n / 4 (what std::nth_element puts there) among the n samples G(x, y), x and y multiples
+   of st. Without a sign bit or a NaN among the samples (G is a sum of squares) the float bits order like the
+   values, so a two-pass radix selection on the upper and lower 16 bits finds the same value in two linear
+   sweeps; otherwise nth_element itself. */
+float quartile_sub(const Img &G, int st)
+{
+    const int w = G.w, h = G.h;
+    const size_t n = (size_t)((w + st - 1) / st) * (size_t)((h + st - 1) / st), k = n / 4;
+    if (n == 0) return 0.0f;   /* not reached: levels are at least 16 x 16 */
+    std::vector<uint32_t> hist(65536, 0);
+    bool plain = true;
+    for (int y = 0; y < h; y += st) {
+        const float *r = G.row(y);
+        for (int x = 0; x < w; x += st) {
+            uint32_t b;
+            std::memcpy(&b, r + x, sizeof b);
+            plain &= b <= 0x7f800000u;   /* +0 .. +inf */
+            hist[b >> 16]++;
+        }
+    }
+    if (!plain) {
+        std::vector<float> v;
+        v.reserve(n);
+        for (int y = 0; y < h; y += st)
+            for (int x = 0; x < w; x += st) v.push_back(G.row(y)[x]);
+        std::nth_element(v.begin(), v.begin() + k, v.end());
+        return v[k];
+    }
+    uint32_t hi = 0;
+    size_t below = 0;
+    while (below + hist[hi] <= k) below += hist[hi++];
+    std::fill(hist.begin(), hist.end(), 0u);
+    for (int y = 0; y < h; y += st) {
+        const float *r = G.row(y);
+        for (int x = 0; x < w; x += st) {
+            uint32_t b;
+            std::memcpy(&b, r + x, sizeof b);
+            if ((b >> 16) == hi) hist[b & 0xffffu]++;
+        }
+    }
+    uint32_t lo = 0;
+    while (below + hist[lo] <= k) below += hist[lo++];
+    const uint32_t bits = hi << 16 | lo;
+    float v;
+    std::memcpy(&v, &bits, sizeof v);
+    return v;
+}
+
 /* Range ratio at one level: a blurred step of contrast A and Gaussian sigma s has a peak gradient
    A / (sqrt(2 pi) s); with A the local grey range and the local peak gradient (noise power removed)
    over a window a few sigma wide, s = A / (sqrt(2 pi) g). Valid where the range is real (rr_amin, and
@@ -331,12 +379,8 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
     V.sqsum2(gx.p.data(), gy.p.data(), G.p.size(), G.p.data());
     float gn2;
     {
-        std::vector<float> v;
         const int st = (w * h > 1 << 18) ? 2 : 1;
-        for (int y = 0; y < h; y += st)
-            for (int x = 0; x < w; x += st) v.push_back(G.row(y)[x]);
-        std::nth_element(v.begin(), v.begin() + v.size() / 4, v.end());
-        gn2 = v[v.size() / 4] / (float)std::log(4.0 / 3.0);
+        gn2 = quartile_sub(G, st) / (float)std::log(4.0 / 3.0);
     }
     if (gnoise) *gnoise = std::sqrt(gn2);
     const int r = std::max(1, P.rr_win / 2);
