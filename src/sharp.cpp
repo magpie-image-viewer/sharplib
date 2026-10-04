@@ -34,7 +34,21 @@ using namespace sharp;
 
 namespace sharp {
 thread_local double g_stage_ms[16] = {0};
+
+float *Workspace::buf(int i, size_t n)
+{
+    if ((int)bufs.size() <= i) bufs.resize((size_t)i + 1);
+    if (bufs[(size_t)i].size() < n) bufs[(size_t)i].resize(n);
+    return bufs[(size_t)i].data();
 }
+
+uint64_t *Workspace::words(int i, size_t nwords)
+{
+    if ((int)raw.size() <= i) raw.resize((size_t)i + 1);
+    if (raw[(size_t)i].size() < nwords) raw[(size_t)i].resize(nwords);
+    return raw[(size_t)i].data();
+}
+} // namespace sharp
 
 namespace {
 

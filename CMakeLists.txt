@@ -46,8 +46,13 @@ set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_a
 set(SHARP_AVX512_UNITS src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp src/kernels_avx512_mask.cpp
     src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp src/denoise_avx512.cpp src/vecops_avx512.cpp)
 set(SHARP_NEON_UNITS src/vecops_neon.cpp)
-# The ISA units come after the baseline units: a COMDAT symbol (an inline function both define) is then
-# taken from a baseline unit, never from an AVX one.
+# The ISA units come after the baseline units. A function with external linkage that several units emit
+# (a COMDAT symbol: an inline function, or a template instantiation such as std::vector<float>::_M_default_append,
+# which the ISA namespaces cannot rename) is merged into one copy, and the linkers keep the first one in link
+# order, so the copy of a baseline unit, which runs on any CPU, and not that of an AVX unit, whose AVX code a
+# baseline caller would execute on a CPU without AVX. The language does not promise this, so the test
+# isa_symbols (tests/check_isa_symbols.py) checks the linked library: every function that units of several ISA
+# levels define holds only instructions of the lowest level, and no function holds an FMA instruction.
 if(SHARP_X86)
   list(APPEND SHARP_SOURCES ${SHARP_AVX2_UNITS} ${SHARP_AVX512_UNITS})
 elseif(SHARP_NEON)
@@ -250,6 +255,18 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(isa_test PRIVATE -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra)
   endif()
   add_test(NAME isa_test COMMAND isa_test)
+  # the linked library: no AVX copy of a COMDAT function on a baseline path, no FMA instruction (GCC / Clang
+  # on x86-64 with binutils or LLVM objdump and nm; skipped when a tool is missing)
+  if(SHARP_X86 AND NOT MSVC)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND CMAKE_OBJDUMP AND CMAKE_NM)
+      file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sharp_objects_$<CONFIG>.txt CONTENT "$<TARGET_OBJECTS:sharp>")
+      add_test(NAME isa_symbols
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_isa_symbols.py $<TARGET_FILE:sharp>
+                       @${CMAKE_CURRENT_BINARY_DIR}/sharp_objects_$<CONFIG>.txt --nm ${CMAKE_NM} --objdump ${CMAKE_OBJDUMP})
+      set_tests_properties(isa_symbols PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+  endif()
   if(SHARP_TEST_MANIFEST AND TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     add_test(NAME debug_test_real COMMAND debug_test)
     set_tests_properties(debug_test_real PROPERTIES ENVIRONMENT "SHARP_TEST_MANIFEST=${SHARP_TEST_MANIFEST}")
