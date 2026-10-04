@@ -46,8 +46,13 @@ set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_a
 set(SHARP_AVX512_UNITS src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp src/kernels_avx512_mask.cpp
     src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp src/denoise_avx512.cpp src/vecops_avx512.cpp)
 set(SHARP_NEON_UNITS src/vecops_neon.cpp)
-# The ISA units come after the baseline units: a COMDAT symbol (an inline function both define) is then
-# taken from a baseline unit, never from an AVX one.
+# The ISA units come after the baseline units. A function with external linkage that several units emit
+# (a COMDAT symbol: an inline function, or a template instantiation such as std::vector<float>::_M_default_append,
+# which the ISA namespaces cannot rename) is merged into one copy, and the linkers keep the first one in link
+# order, so the copy of a baseline unit, which runs on any CPU, and not that of an AVX unit, whose AVX code a
+# baseline caller would execute on a CPU without AVX. The language does not promise this, so the test
+# isa_symbols (tests/check_isa_symbols.py) checks the linked library: every function that units of several ISA
+# levels define holds only instructions of the lowest level, and no function holds an FMA instruction.
 if(SHARP_X86)
   list(APPEND SHARP_SOURCES ${SHARP_AVX2_UNITS} ${SHARP_AVX512_UNITS})
 elseif(SHARP_NEON)
@@ -73,8 +78,16 @@ endif()
 # generic AVX-512 flags (5.6 vs 5.3-5.6 ms/frame, within noise), and 256-bit vectors on the same unit
 # (-DSHARP_AVX512_YMM=1) were about 6 % slower in every stage, so the default stays generic 512-bit,
 # which also runs on Zen 4 and Intel AVX-512 CPUs.
+# No floating-point contraction (fusing a * b + c into an FMA) on any compiler: it would change results between
+# the paths and against numpy. GCC and Clang: -ffp-contract=off. MSVC: /fp:precise does not contract from
+# Visual Studio 2022 (17.0) on (only /fp:contract or /fp:fast do); older versions could under /arch:AVX2, so
+# the ISA units also say #pragma fp_contract(off) (src/fpcontract.h). clang-cl maps /fp:precise to
+# -ffp-contract=on, hence the explicit /clang:-ffp-contract=off.
 if(MSVC)
   target_compile_options(sharp PRIVATE /O2 /fp:precise /EHsc)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(sharp PRIVATE /clang:-ffp-contract=off)
+  endif()
   if(MSVC_VERSION GREATER_EQUAL 1920) # /Zc:lambda needs Visual Studio 2019 or newer
     target_compile_options(sharp PRIVATE /Zc:lambda)
   endif()
@@ -86,9 +99,13 @@ else()
   target_compile_options(sharp PRIVATE -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra)
   if(SHARP_X86)
     # the scalar unit stays at the baseline (x86-64 SSE2) so it runs on any CPU
-    set_source_files_properties(${SHARP_AVX2_UNITS} PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mbmi;-mbmi2;-mpopcnt;-mno-avx512f")
+    # -mfma only lets the compiler use the FMA instructions; -ffp-contract=off, repeated after the unit's own
+    # options (which come last on the command line), keeps it from fusing a product and a sum even when
+    # SHARP_AVX512_OPTS asks for it, so every path rounds every product (the isa_symbols test checks the binary).
+    set_source_files_properties(${SHARP_AVX2_UNITS} PROPERTIES COMPILE_OPTIONS
+                                "-mavx2;-mfma;-mbmi;-mbmi2;-mpopcnt;-mno-avx512f;-ffp-contract=off")
     set(SHARP_AVX512_OPTS "-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mpopcnt;-mfma;-mbmi;-mbmi2" CACHE STRING "compile options of the AVX-512 unit")
-    set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "${SHARP_AVX512_OPTS}")
+    set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "${SHARP_AVX512_OPTS};-ffp-contract=off")
   endif()
 endif()
 # The vendored pocketfft header trips GCC's -Wmaybe-uninitialized (false positives in its multi-axis
@@ -250,6 +267,18 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(isa_test PRIVATE -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra)
   endif()
   add_test(NAME isa_test COMMAND isa_test)
+  # the linked library: no AVX copy of a COMDAT function on a baseline path, no FMA instruction (GCC / Clang
+  # on x86-64 with binutils or LLVM objdump and nm; skipped when a tool is missing)
+  if(SHARP_X86 AND NOT MSVC)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND CMAKE_OBJDUMP AND CMAKE_NM)
+      file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sharp_objects_$<CONFIG>.txt CONTENT "$<TARGET_OBJECTS:sharp>")
+      add_test(NAME isa_symbols
+               COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_isa_symbols.py $<TARGET_FILE:sharp>
+                       @${CMAKE_CURRENT_BINARY_DIR}/sharp_objects_$<CONFIG>.txt --nm ${CMAKE_NM} --objdump ${CMAKE_OBJDUMP})
+      set_tests_properties(isa_symbols PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+  endif()
   if(SHARP_TEST_MANIFEST AND TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     add_test(NAME debug_test_real COMMAND debug_test)
     set_tests_properties(debug_test_real PROPERTIES ENVIRONMENT "SHARP_TEST_MANIFEST=${SHARP_TEST_MANIFEST}")

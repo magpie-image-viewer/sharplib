@@ -226,26 +226,18 @@ struct TexRaw {
     uint32_t nhist = 0;
 };
 
-/* per-thread scratch buffers, grown on demand */
+/* per-thread scratch buffers, grown on demand. buf and words are defined out of line in sharp.cpp, a
+ * baseline unit: an inline member function that the ISA units call would be emitted by each of them, and
+ * the linker would keep one of those copies (see tests/check_isa_symbols.py). */
 struct Workspace {
     GrainBlocks grain;
     TexRaw tex;
     std::vector<std::vector<float>> bufs;
     std::vector<std::vector<uint64_t>> raw;
-    float *buf(int i, size_t n)
-    {
-        if ((int)bufs.size() <= i) bufs.resize((size_t)i + 1);
-        if (bufs[(size_t)i].size() < n) bufs[(size_t)i].resize(n);
-        return bufs[(size_t)i].data();
-    }
+    float *buf(int i, size_t n);
+    uint64_t *words(int i, size_t nwords);
     /* scratch of n trivially copyable T (uninitialised in the sense that it keeps old contents) */
-    template <class T> T *tbuf(int i, size_t n)
-    {
-        if ((int)raw.size() <= i) raw.resize((size_t)i + 1);
-        const size_t words = (n * sizeof(T) + 7) / 8;
-        if (raw[(size_t)i].size() < words) raw[(size_t)i].resize(words);
-        return reinterpret_cast<T *>(raw[(size_t)i].data());
-    }
+    template <class T> T *tbuf(int i, size_t n) { return reinterpret_cast<T *>(words(i, (n * sizeof(T) + 7) / 8)); }
 };
 
 typedef sharp_features Features;

@@ -40,9 +40,10 @@ Without libjpeg-turbo, configure with `-DSHARP_WITH_TURBOJPEG=OFF` (the JPEG tes
 `-DSHARP_SUBJ_TUNE=ON` compiles the subject-finder tuning hooks (`SHARP_SUBJ*` environment variables);
 use a separate build directory such as `build_tune/` for it. The full option list is in the README.
 
-With libjpeg-turbo, `ctest` runs 7 tests: `sharp_test`, `debug_test`, `subject_mode_test` and
-`jpeg_test_chains1` to `jpeg_test_chains4`. `debug_test_real` is added only when
-`SHARP_TEST_MANIFEST` points at a manifest of real frames.
+With libjpeg-turbo on x86-64 Linux, `ctest` runs 25 tests (`ctest -N` lists them; the README has a table),
+among them `isa_test` (every ISA path against the scalar kernels) and `isa_symbols` (the linked library: no
+AVX copy of an inline or template function on a baseline path, no FMA instruction). `debug_test_real` is
+added only when `SHARP_TEST_MANIFEST` points at a manifest of real frames.
 
 Formatting is enforced by a pre-commit hook (`python tools/install_hooks.py` once per clone; tools pinned in
 `requirements-dev.txt`): `clang-format` for C and C++, `ruff format` for Python. See CONTRIBUTING.md, "Style".

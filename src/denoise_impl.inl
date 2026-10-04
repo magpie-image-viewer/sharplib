@@ -13,6 +13,7 @@
  * and its Hermitian partner, which falls in the same bin (ring and angle modulo 180 degrees). */
 #define POCKETFFT_NO_MULTITHREADING
 #define POCKETFFT_CACHE_SIZE 16
+#include "fpcontract.h"
 #include "third_party/pocketfft/pocketfft_hdronly.h"
 #include "denoise.h"
 #include <algorithm>
