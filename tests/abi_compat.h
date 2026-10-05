@@ -69,5 +69,21 @@ static inline ic_status t_measure_f32(const float *p, int w, int h, ptrdiff_t st
     ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
     return sharp_measure(&im, box ? &b : nullptr, iso, out);
 }
+/* sharp_measure_jpeg over the old argument list */
+static inline ic_status t_measure_jpeg(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out)
+{
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_measure_jpeg(jpeg, size, box ? &b : nullptr, iso, out);
+}
+/* sharp_jpeg_luma over the old argument list: region corners, output pointer and its stride in bytes; the output
+ * image is sized to the region (at least 1 x 1 so that an empty region reaches the export's own check) */
+static inline ic_status t_jpeg_luma(const void *jpeg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out,
+                                    ptrdiff_t stride)
+{
+    ic_image im = t_grey_u8(out, x1 > x0 ? x1 - x0 : 1, y1 > y0 ? y1 - y0 : 1, stride);
+    const int b[4] = {x0, y0, x1, y1};
+    ic_box r = t_box(b);
+    return sharp_jpeg_luma(jpeg, size, &r, &im);
+}
 
 #endif

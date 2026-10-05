@@ -951,6 +951,11 @@ SIGS4 = {
         'sharp_level_name': ('c', 'i'),
         'sharp_measure': ('i', 'p p f p'),
     },
+    'jpeg': {
+        'sharp_measure_jpeg': ('i', 'p z p f p'),
+        'sharp_jpeg_size': ('i', 'p z p p'),
+        'sharp_jpeg_luma': ('i', 'p z p p'),
+    },
 }
 # the per-module version functions ABI 4 removed: their last values, which the `versions` case still records
 _OLD_VERSIONS = {'sharp_': 3, 'debug_': 3, 'motion_': 1, 'klt_': 1, 'pdiff_': 2, 'defocus_': 2, 'denoise_': 1,
@@ -1063,6 +1068,36 @@ class Abi4(Abi3):
         if not self.converted('measure'):
             return super().measure_f32(img, box, iso)
         return self._measure4(img, box, iso)
+
+    # ---- JPEG
+    def measure_jpeg(self, jpeg, box, iso):
+        if not self.converted('jpeg'):
+            return super().measure_jpeg(jpeg, box, iso)
+        buf = np.frombuffer(jpeg, np.uint8)
+        f = Features()
+        b = _ibox(box)
+        rc = self.lib.sharp_measure_jpeg(_p(buf), buf.size, C.addressof(b), iso, _sref(f))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+
+    def jpeg_size(self, jpeg):
+        if not self.converted('jpeg'):
+            return super().jpeg_size(jpeg)
+        buf = np.frombuffer(jpeg, np.uint8)
+        w, h = C.c_int32(), C.c_int32()
+        rc = self.lib.sharp_jpeg_size(_p(buf), buf.size, C.addressof(w), C.addressof(h))
+        return {'rc': np.int32(self.legacy(rc)), 'width': np.int32(w.value), 'height': np.int32(h.value)}
+
+    def jpeg_luma(self, jpeg, region, pad=0):
+        if not self.converted('jpeg'):
+            return super().jpeg_luma(jpeg, region, pad)
+        x0, y0, x1, y1 = region
+        buf = np.frombuffer(jpeg, np.uint8)
+        w, h = max(x1 - x0, 1), max(y1 - y0, 1)
+        out = np.zeros((h, w + pad), np.uint8)
+        im = ICImage(out.ctypes.data, w, h, w + pad, IC_U8, IC_GREY)  # the row stride includes the padding
+        b = _ibox(region)
+        rc = self.lib.sharp_jpeg_luma(_p(buf), buf.size, C.addressof(b), C.addressof(im))
+        return {'rc': np.int32(self.legacy(rc)), 'luma': out}
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

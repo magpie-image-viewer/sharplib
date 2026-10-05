@@ -83,7 +83,7 @@ SHARP_API const char *sharp_last_error(void) { return ic::last_error(); }
 
 /* TEMPORARY, removed with the last ABI 4 commit: bit n is set when domain n of tools/parity_cases.py DOMAINS has
  * its ABI 4 form, so the parity adapter can drive a library that is part way through the conversion. */
-SHARP_API int32_t sharp_abi4_wip(void) { return 1; }
+SHARP_API int32_t sharp_abi4_wip(void) { return 3; }
 
 SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset)
 {
@@ -328,84 +328,93 @@ SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int heigh
     return rc;
 }
 
-SHARP_API int sharp_jpeg_size(const void *jpeg, size_t size, int *width, int *height)
+SHARP_API ic_status sharp_jpeg_size(const void *jpeg, size_t size, int32_t *width, int32_t *height)
 {
-    if (!jpeg || !width || !height) return SHARP_E_ARG;
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(jpeg && width && height, "null argument");
 #if defined(SHARP_WITH_TURBOJPEG)
-    return api_guard([&] {
         TJ &t = tj();
-        if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
+        if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return to_status(SHARP_E_JPEG);
         *width = tj3Get(t.h, TJPARAM_JPEGWIDTH);
         *height = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
-        return SHARP_OK;
+        return IC_OK;
+#else
+        (void)size;
+        return to_status(SHARP_E_JPEG);
+#endif
     });
+}
+
+SHARP_API ic_status sharp_measure_jpeg(const void *jpeg, size_t size, const ic_box *box, float iso, sharp_features *out)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(jpeg && box && out && size >= 4, "null argument or a JPEG shorter than 4 bytes");
+        init_features(out);
+#if defined(SHARP_WITH_TURBOJPEG)
+        const IBox b(box);
+        return to_status(jpeg_measure(jpeg, size, b.v, iso, out));
 #else
-    (void)jpeg;
-    (void)size;
-    (void)width;
-    (void)height;
+        return to_status(SHARP_E_JPEG);
+#endif
+    });
+}
+
+/* the luma crop decode of [x0, x1) x [y0, y1) into out (stride in bytes); a core code */
+static int jpeg_luma_core(const void *jpeg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out, ptrdiff_t stride)
+{
+    const uint8_t *j = (const uint8_t *)jpeg;
+#if defined(SHARP_WITH_TURBOJPEG)
+    const bool fast = use_fast_jpeg();
+#else
+    const bool fast = true;
+#endif
+    if (fast) {
+        int W, H;
+        if (jpeg_luma_size(j, size, &W, &H) == 0 && (x1 > W || y1 > H)) return SHARP_E_ARG;
+        if (jpeg_luma_crop_u8(j, size, x0, y0, x1, y1, out, stride) == 0) return SHARP_OK;
+    }
+#if defined(SHARP_WITH_TURBOJPEG)
+    /* the stream is one the luma decoder does not support: turbojpeg's cropped grey decode, its left
+     * edge moved down to an iMCU boundary (the whole image for an unusual subsampling) */
+    TJ &t = tj();
+    if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
+    const int W = tj3Get(t.h, TJPARAM_JPEGWIDTH), H = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
+    const int ss = tj3Get(t.h, TJPARAM_SUBSAMP);
+    if (x1 > W || y1 > H) return SHARP_E_ARG;
+    const bool crop = ss >= 0 && ss < TJ_NUMSAMP;
+    tjregion cr = {0, 0, W, H};
+    if (crop) {
+        const int ax = x0 - x0 % tjMCUWidth[ss];
+        cr = {ax, y0, x1 - ax, y1 - y0};
+    }
+    tjscalingfactor one = {1, 1};
+    tj3SetScalingFactor(t.h, one);
+    if (crop && tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
+    const size_t need = (size_t)cr.w * cr.h;
+    if (t.buf.size() < need) t.buf.resize(need);
+    const int rc = tj3Decompress8(t.h, (const unsigned char *)jpeg, size, t.buf.data(), cr.w, TJPF_GRAY);
+    tjregion none = {0, 0, 0, 0};
+    tj3SetCroppingRegion(t.h, none);
+    if (rc < 0 && tj3GetErrorCode(t.h) == TJERR_FATAL) return SHARP_E_JPEG;
+    const uint8_t *src = t.buf.data() + (crop ? 0 : (size_t)y0 * cr.w) + (x0 - cr.x);
+    for (int y = 0; y < y1 - y0; y++) memcpy(out + (ptrdiff_t)y * stride, src + (size_t)y * cr.w, (size_t)(x1 - x0));
+    return SHARP_OK;
+#else
     return SHARP_E_JPEG;
 #endif
 }
 
-SHARP_API int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out)
+SHARP_API ic_status sharp_jpeg_luma(const void *jpeg, size_t size, const ic_box *region, const ic_image *out)
 {
-    if (!jpeg || !box || !out || size < 4) return SHARP_E_ARG;
-    init_features(out);
-#if defined(SHARP_WITH_TURBOJPEG)
-    return api_guard([&] { return jpeg_measure(jpeg, size, box, iso, out); });
-#else
-    return SHARP_E_JPEG;
-#endif
-}
-
-SHARP_API int sharp_jpeg_luma_u8(const void *jpeg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out,
-                                 ptrdiff_t stride)
-{
-    if (!jpeg || !out || size < 4 || x0 < 0 || y0 < 0 || x1 <= x0 || y1 <= y0 || stride < (ptrdiff_t)x1 - x0)
-        return SHARP_E_ARG;
-    return api_guard([&] {
-        const uint8_t *j = (const uint8_t *)jpeg;
-#if defined(SHARP_WITH_TURBOJPEG)
-        const bool fast = use_fast_jpeg();
-#else
-        const bool fast = true;
-#endif
-        if (fast) {
-            int W, H;
-            if (jpeg_luma_size(j, size, &W, &H) == 0 && (x1 > W || y1 > H)) return SHARP_E_ARG;
-            if (jpeg_luma_crop_u8(j, size, x0, y0, x1, y1, out, stride) == 0) return SHARP_OK;
-        }
-#if defined(SHARP_WITH_TURBOJPEG)
-        /* the stream is one the luma decoder does not support: turbojpeg's cropped grey decode, its left
-         * edge moved down to an iMCU boundary (the whole image for an unusual subsampling) */
-        TJ &t = tj();
-        if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
-        const int W = tj3Get(t.h, TJPARAM_JPEGWIDTH), H = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
-        const int ss = tj3Get(t.h, TJPARAM_SUBSAMP);
-        if (x1 > W || y1 > H) return SHARP_E_ARG;
-        const bool crop = ss >= 0 && ss < TJ_NUMSAMP;
-        tjregion cr = {0, 0, W, H};
-        if (crop) {
-            const int ax = x0 - x0 % tjMCUWidth[ss];
-            cr = {ax, y0, x1 - ax, y1 - y0};
-        }
-        tjscalingfactor one = {1, 1};
-        tj3SetScalingFactor(t.h, one);
-        if (crop && tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
-        const size_t need = (size_t)cr.w * cr.h;
-        if (t.buf.size() < need) t.buf.resize(need);
-        const int rc = tj3Decompress8(t.h, (const unsigned char *)jpeg, size, t.buf.data(), cr.w, TJPF_GRAY);
-        tjregion none = {0, 0, 0, 0};
-        tj3SetCroppingRegion(t.h, none);
-        if (rc < 0 && tj3GetErrorCode(t.h) == TJERR_FATAL) return SHARP_E_JPEG;
-        const uint8_t *src = t.buf.data() + (crop ? 0 : (size_t)y0 * cr.w) + (x0 - cr.x);
-        for (int y = 0; y < y1 - y0; y++)
-            memcpy(out + (ptrdiff_t)y * stride, src + (size_t)y * cr.w, (size_t)(x1 - x0));
-        return SHARP_OK;
-#else
-        return SHARP_E_JPEG;
-#endif
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(jpeg && region && out && size >= 4, "null argument or a JPEG shorter than 4 bytes");
+        ic::require(region->x0 >= 0 && region->y0 >= 0 && region->x1 > region->x0 && region->y1 > region->y0,
+                    "empty or negative region");
+        auto v = view_of<uint8_t>(out, IC_GREY);
+        ic::require(v.width == region->x1 - region->x0 && v.height == region->y1 - region->y0,
+                    "the output image must be as large as the region");
+        ic::require(v.stride > 0, "the output stride must be positive");
+        return to_status(jpeg_luma_core(jpeg, size, region->x0, region->y0, region->x1, region->y1, v.data, v.stride));
     });
 }
 
