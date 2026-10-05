@@ -988,6 +988,10 @@ SIGS4 = {
         'sharp_dn_params_default': ('i', 'p'),
         'sharp_raw_denoise_grey': ('i', 'p i p p p d p p i p p'),
     },
+    'motion': {
+        'sharp_mh_params_default': ('i', 'p'),
+        'sharp_motion_mh': ('i', 'p p p p p p p p'),
+    },
     'track': {
         'sharp_track_match': ('i', 'p p p f f f f p i p'),
         'sharp_track_peaks': ('i', 'p p p f f f f p i i p p'),
@@ -1443,6 +1447,38 @@ class Abi4(Abi3):
             cx, cy, rx, ry, _p(sc), len(sc), k, _p(peaks), C.byref(n),
         )  # fmt: skip
         return {'rc': np.int32(n.value if rc == 0 else self.legacy(rc)), 'peaks': peaks.reshape(k, 4)}
+
+    # ---- block vectors
+    def mh_params_default(self):
+        if not self.converted('motion'):
+            return super().mh_params_default()
+        p = MhParams()
+        self.lib.sharp_mh_params_default(_sref(p))
+        return sdict(p)
+
+    def motion_mh(self, a, b, params=None):
+        if not self.converted('motion'):
+            return super().motion_mh(a, b, params)
+        A, B = _contig(a, np.uint8), _contig(b, np.uint8)
+        par = None
+        if params is not None:
+            par = MhParams()
+            self.lib.sharp_mh_params_default(_sref(par))
+            sfill(par, params)
+        pp = None if par is None else _sref(par)
+        ia, ib = _img(A), _img(B)
+        info = MhInfo()
+        rc0 = self.lib.sharp_motion_mh(C.addressof(ia), C.addressof(ib), pp, None, None, None, None, _sref(info))
+        res = dict(rc_grid=np.int32(self.legacy(rc0)), **{'grid.' + k: v for k, v in sdict(info).items()})
+        n = max(info.nx * info.ny, 0)
+        vx, vy, ncc = np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n, np.float32)
+        hyp = np.zeros(n, np.int8)
+        info2 = MhInfo()
+        rc = self.lib.sharp_motion_mh(
+            C.addressof(ia), C.addressof(ib), pp, _p(vx), _p(vy), _p(ncc), _p(hyp), _sref(info2)
+        )  # fmt: skip
+        res.update(rc=np.int32(self.legacy(rc)), vx=vx, vy=vy, ncc=ncc, hyp=hyp, **sdict(info2))
+        return res
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

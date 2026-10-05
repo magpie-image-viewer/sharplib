@@ -10,14 +10,12 @@ extern "C" {
 #endif
 
 /* Block Vectors (prototype): multi-hypothesis block matching between two grey frames of a panning burst
- * (src/motion.cpp). Does not touch SHARP_VERSION; the motion functions have their own version. Absent in
- * older libraries: a caller probes the symbol (sharp_motion_mh) before using it.
+ * (src/motion.cpp).
  *   Both frames are reduced 2x. Hypotheses: the `hyps` strongest separated peaks of the global phase
  *   correlation, plus the zero shift (a subject held still by the pan). Per block (`block` px at stride `step`
  *   on the reduced frame) the best zero-mean normalised cross-correlation (ncc) over each hypothesis shift +-
  *   `jitter` px. The dominant hypothesis wins most blocks (ncc >= ncc_min): the background. A block is
  *   foreground when another hypothesis beats the dominant one by `margin` with ncc >= ncc_min. */
-#define SHARP_MOTION_VERSION 1
 #define SHARP_MH_MAX_HYP 8
 typedef struct sharp_mh_params {
     int block; /* block side on the reduced frame, px (4..256; default 24 = 48 input px) */
@@ -41,11 +39,10 @@ typedef struct sharp_mh_info {
     float ms; /* time taken */
 } sharp_mh_info;
 
-SHARP_API int sharp_motion_version(void);
-SHARP_API void sharp_mh_params_default(sharp_mh_params *p);
+SHARP_API ic_status sharp_mh_params_default(sharp_mh_params *p);
 
-/* sharp_motion_mh: a, b: the two frames (uint8 grey, width x height, row stride `stride` bytes, may be
- * negative like the other image calls); params: NULL = defaults. Per block, row-major nx x ny (read nx, ny
+/* sharp_motion_mh: a, b: the two frames (IC_GREY, IC_U8, the same size and the same stride; the stride may
+ * be negative like the other image calls); params: NULL = defaults. Per block, row-major nx x ny (read nx, ny
  * from info first: call with vx = vy = NULL to get the grid in info and nothing else; otherwise the buffers
  * need nx * ny entries):
  *   vx, vy: shift A -> B of the hypothesis assigned to the block, input px (the winner for a foreground
@@ -53,10 +50,9 @@ SHARP_API void sharp_mh_params_default(sharp_mh_params *p);
  *   ncc:    its ncc, or -1 when the block cannot be tested (flat, or leaving the frame); optional;
  *   hyp:    its hypothesis index into info->hyp_dx/dy, or -1 when untestable; optional. A block is
  *           foreground when hyp >= 0 and hyp != info->dom.
- * Returns SHARP_OK, SHARP_E_SMALL (a frame smaller than two blocks) or another SHARP_E_* code. */
-SHARP_API int sharp_motion_mh(const uint8_t *a, const uint8_t *b, int width, int height, ptrdiff_t stride,
-                              const sharp_mh_params *params, float *vx, float *vy, float *ncc, int8_t *hyp,
-                              sharp_mh_info *info);
+ * Returns IC_OK, IC_E_SMALL (a frame smaller than two blocks) or another ic_status. */
+SHARP_API ic_status sharp_motion_mh(const ic_image *a, const ic_image *b, const sharp_mh_params *params, float *vx,
+                                    float *vy, float *ncc, int8_t *hyp, sharp_mh_info *info);
 
 #ifdef __cplusplus
 }

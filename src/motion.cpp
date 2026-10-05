@@ -380,22 +380,8 @@ int run(const uint8_t *a8, const uint8_t *b8, int width, int height, ptrdiff_t s
 
 } // namespace
 
-extern "C" SHARP_API int sharp_motion_version(void) { return SHARP_MOTION_VERSION; }
-
-extern "C" SHARP_API void sharp_mh_params_default(sharp_mh_params *p)
-{
-    if (!p) return;
-    p->block = 24;
-    p->step = 12;
-    p->hyps = 3;
-    p->jitter = 1;
-    p->ncc_min = 0.5f;
-    p->margin = 0.15f;
-}
-
-extern "C" SHARP_API int sharp_motion_mh(const uint8_t *a, const uint8_t *b, int width, int height, ptrdiff_t stride,
-                                         const sharp_mh_params *params, float *vx, float *vy, float *ncc, int8_t *hyp,
-                                         sharp_mh_info *info)
+static int mh_checked(const uint8_t *a, const uint8_t *b, int width, int height, ptrdiff_t stride,
+                      const sharp_mh_params *params, float *vx, float *vy, float *ncc, int8_t *hyp, sharp_mh_info *info)
 {
     if (!a || !b || !info || width <= 0 || height <= 0) return SHARP_E_ARG;
     const ptrdiff_t as = stride < 0 ? -stride : stride;
@@ -415,4 +401,33 @@ extern "C" SHARP_API int sharp_motion_mh(const uint8_t *a, const uint8_t *b, int
     } catch (...) {
         return SHARP_E_INTERNAL;
     }
+}
+
+extern "C" SHARP_API ic_status sharp_mh_params_default(sharp_mh_params *p)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(p, "null argument");
+        p->block = 24;
+        p->step = 12;
+        p->hyps = 3;
+        p->jitter = 1;
+        p->ncc_min = 0.5f;
+        p->margin = 0.15f;
+        return IC_OK;
+    });
+}
+
+extern "C" SHARP_API ic_status sharp_motion_mh(const ic_image *a, const ic_image *b, const sharp_mh_params *params,
+                                               float *vx, float *vy, float *ncc, int8_t *hyp, sharp_mh_info *info)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(a && b && info, "null argument");
+        const auto va = sharp::view_of<uint8_t>(a, IC_GREY);
+        const auto vb = sharp::view_of<uint8_t>(b, IC_GREY);
+        ic::require(va.width == vb.width && va.height == vb.height && va.stride == vb.stride,
+                    "the two frames differ in size or stride");
+        ic::require((vx == nullptr) == (vy == nullptr), "vx and vy are given together");
+        return sharp::to_status(
+            mh_checked(va.data, vb.data, va.width, va.height, va.stride, params, vx, vy, ncc, hyp, info));
+    });
 }

@@ -218,4 +218,13 @@ static inline int t_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t stri
     return rc == IC_OK ? (int)n : (int)rc;
 }
 
+/* the motion call over the old argument list (one stride for both frames) */
+static inline ic_status t_motion_mh(const uint8_t *a, const uint8_t *b, int w, int h, ptrdiff_t stride,
+                                    const sharp_mh_params *params, float *vx, float *vy, float *ncc, int8_t *hyp,
+                                    sharp_mh_info *info)
+{
+    ic_image ia = t_grey_u8(a, w, h, stride), ib = t_grey_u8(b, w, h, stride);
+    return sharp_motion_mh(a ? &ia : nullptr, b ? &ib : nullptr, params, vx, vy, ncc, hyp, info);
+}
+
 #endif
