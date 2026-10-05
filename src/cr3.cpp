@@ -2,6 +2,7 @@
 /* CR3 (ISO-BMFF) container: finds the embedded full-size JPEG. */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "internal.h"
 
 #include <algorithm>

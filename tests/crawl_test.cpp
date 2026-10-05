@@ -5,7 +5,7 @@
  * infinite boxes, tiny or inverted boxes, boxes outside the frame, bad grow / dilate / max_side, bad strides,
  * NULL pointers) return an error or a clean result and never read out of bounds.
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <cmath>
 #include <cstdint>

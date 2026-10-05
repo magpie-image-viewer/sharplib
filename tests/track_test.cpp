@@ -4,7 +4,7 @@
  * and without weights; hostile arguments (NaN, infinite or huge centres and radii, bad scales, a template
  * larger than the image, flat images) return an error or a clean result and never read out of bounds.
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <cmath>
 #include <cstdint>

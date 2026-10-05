@@ -2,6 +2,7 @@
 /* JPEG front end (turbojpeg 3). */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "internal.h"
 
 #include <algorithm>
@@ -52,7 +53,7 @@ int jpeg_measure(const void *jpeg, size_t size, const int box[4], float iso, sha
                 g_stage_ms[9] +=
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
                 int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-                memcpy(out->box, b, sizeof(int) * 4);
+                memcpy(&out->box, b, sizeof(int) * 4);
                 return measure_crop_f32(cw, ch, bx, iso, out);
             }
         }
@@ -97,7 +98,7 @@ int jpeg_measure(const void *jpeg, size_t size, const int box[4], float iso, sha
     }
     g_stage_ms[9] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-    memcpy(out->box, b, sizeof(int) * 4);
+    memcpy(&out->box, b, sizeof(int) * 4);
     const uint8_t *src = t.buf.data() + (crop ? 0 : (size_t)R[1] * cr.w) + (R[0] - ax);
     return measure_crop_u8(src, cr.w, R[2] - R[0], R[3] - R[1], bx, iso, out);
 }

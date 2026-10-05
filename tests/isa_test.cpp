@@ -14,7 +14,7 @@
  *     with SHARP_ISA_TEST_PGM=<file> (binary 8-bit PGM), on a real one.
  * The kernels are compiled into this executable from the library's own units (vecops_<isa>.cpp, with the
  * same per-unit options), since they are internal. Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 #include "vecops.h"
 
 #include <algorithm>
@@ -213,7 +213,7 @@ static std::vector<Path> paths()
 {
     std::vector<Path> p;
     for (int isa : {SHARP_ISA_SCALAR, SHARP_ISA_AVX2, SHARP_ISA_AVX512, SHARP_ISA_NEON})
-        if (sharp_isa_available(isa) == 1) p.push_back({isa, sharp_isa_name(isa), &sharp::vecops_for(isa)});
+        if (t_isa_available(isa) == 1) p.push_back({isa, sharp_isa_name(isa), &sharp::vecops_for(isa)});
     return p;
 }
 
@@ -394,7 +394,7 @@ static void check_defocus(const std::vector<Path> &P, const std::vector<uint8_t>
             const int gw = W / step, gh = H / step;
             std::vector<float> s0, c0, p0;
             for (const Path &p : P) {
-                CHECK(sharp_set_isa(p.isa) == p.isa, "sharp_set_isa(%s)", p.name);
+                CHECK(t_set_isa(p.isa) == p.isa, "t_set_isa(%s)", p.name);
                 std::vector<float> s((size_t)gw * gh), c(s.size()), sp(s.size());
                 sharp_defocus_info info;
                 const int rc = sharp_defocus_map_u8(g.data(), W, H, W, &par, s.data(), c.data(), sp.data(), &info);
@@ -413,7 +413,7 @@ static void check_defocus(const std::vector<Path> &P, const std::vector<uint8_t>
                       what, method, step, p.name, P[0].name);
             }
         }
-    sharp_set_isa(-1);
+    t_set_isa(-1);
 }
 
 /* ---- bench ---- */
@@ -481,7 +481,7 @@ static int bench(const std::vector<Path> &P, int w, int h, int reps)
         t[6] = best_of(reps, [&] {
             V.argmax2d(a.data(), b.data(), w, h, 4, o1.data(), o2.data(), mid.data(), midp.data(), scr.data());
         });
-        sharp_set_isa(p.isa);
+        t_set_isa(p.isa);
         std::vector<float> s((size_t)(w / 4) * (h / 4));
         t[7] = best_of(std::max(1, reps / 3),
                        [&] { sharp_defocus_map_u8(g.data(), w, h, w, nullptr, s.data(), nullptr, nullptr, nullptr); });
@@ -489,7 +489,7 @@ static int bench(const std::vector<Path> &P, int w, int h, int reps)
         for (double v : t) printf(" %8.2f", v);
         printf("\n");
     }
-    sharp_set_isa(-1);
+    t_set_isa(-1);
     return 0;
 }
 

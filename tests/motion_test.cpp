@@ -5,7 +5,7 @@
  * (negative stride) gives the same result; the default parameters are the documented ones; hostile arguments
  * return an error and never read out of bounds. Prints the time per pair at 2048 x 1366 (no assertion).
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <algorithm>
 #include <chrono>

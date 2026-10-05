@@ -2,6 +2,7 @@
 /* The subject finder with the Defocus Cue (sharp_subject_dfx_rgb without the exception guard). */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "subject_internal.h"
 #include <algorithm>
 

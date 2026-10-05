@@ -2,6 +2,7 @@
 /* Public C ABI of the measure, model, ISA and CR3 / JPEG front ends. */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "internal.h"
 #include <imgcore/isa.hpp>
 #include <imgcore/pool.hpp>
@@ -78,15 +79,24 @@ extern "C" {
 
 SHARP_API int sharp_version(void) { return SHARP_VERSION; }
 
-SHARP_API void sharp_profile_ms(double *out16, int reset)
+SHARP_API const char *sharp_last_error(void) { return ic::last_error(); }
+
+/* TEMPORARY, removed with the last ABI 4 commit: bit n is set when domain n of tools/parity_cases.py DOMAINS has
+ * its ABI 4 form, so the parity adapter can drive a library that is part way through the conversion. */
+SHARP_API int32_t sharp_abi4_wip(void) { return 1; }
+
+SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset)
 {
-    for (int i = 0; i < 16; i++) {
-        if (out16) out16[i] = g_stage_ms[i];
-        if (reset) g_stage_ms[i] = 0;
-    }
+    return ic::api_guard([&]() -> ic_status {
+        for (int i = 0; i < 16; i++) {
+            if (out16) out16[i] = g_stage_ms[i];
+            if (reset) g_stage_ms[i] = 0;
+        }
+        return IC_OK;
+    });
 }
 
-SHARP_API const char *sharp_isa_name(int isa)
+SHARP_API const char *sharp_isa_name(int32_t isa)
 {
     switch (isa) {
     case SHARP_ISA_SCALAR: return "scalar";
@@ -97,107 +107,138 @@ SHARP_API const char *sharp_isa_name(int isa)
     }
 }
 
-SHARP_API int sharp_isa_available(int isa) { return isa_ok(isa) ? 1 : 0; }
-SHARP_API int sharp_get_isa(void)
+SHARP_API ic_status sharp_isa_available(int32_t isa, int32_t *out)
 {
-    return api_guard([] { return current_isa(); });
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(out, "null argument");
+        *out = isa_ok(isa) ? 1 : 0;
+        return IC_OK;
+    });
 }
 
-SHARP_API int sharp_set_isa(int isa)
+SHARP_API ic_status sharp_get_isa(int32_t *out)
 {
-    return api_guard([&] {
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(out, "null argument");
+        *out = current_isa();
+        return IC_OK;
+    });
+}
+
+SHARP_API ic_status sharp_set_isa(int32_t isa, int32_t *active)
+{
+    return ic::api_guard([&]() -> ic_status {
         std::lock_guard<std::mutex> lk(g_mutex);
         if (isa < 0) {
             g_isa.store(-1);
         } else {
-            if (!isa_ok(isa)) return SHARP_E_ARG;
+            ic::require(isa_ok(isa), "this CPU or build cannot run that ISA path");
             g_isa.store(isa);
         }
-        return g_isa.load() >= 0 ? g_isa.load() : best_isa();
+        if (active) *active = g_isa.load() >= 0 ? g_isa.load() : best_isa();
+        return IC_OK;
     });
 }
 
-SHARP_API void sharp_model_default(sharp_model *m)
+SHARP_API ic_status sharp_model_default(sharp_model *m)
 {
-    if (m) model_default(m);
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(m, "null argument");
+        model_default(m);
+        return IC_OK;
+    });
 }
-SHARP_API void sharp_model_legacy(sharp_model *m)
+SHARP_API ic_status sharp_model_legacy(sharp_model *m)
 {
-    if (m) model_legacy(m);
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(m, "null argument");
+        model_legacy(m);
+        return IC_OK;
+    });
 }
-SHARP_API void sharp_model_get(sharp_model *m)
+SHARP_API ic_status sharp_model_get(sharp_model *m)
 {
-    if (m)
-        (void)api_guard([&] {
-            *m = model();
-            return SHARP_OK;
-        });
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(m, "null argument");
+        *m = model();
+        return IC_OK;
+    });
 }
-SHARP_API void sharp_model_set(const sharp_model *m)
+SHARP_API ic_status sharp_model_set(const sharp_model *m)
 {
-    if (!m) return;
-    (void)api_guard([&] {
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(m, "null argument");
         std::lock_guard<std::mutex> lk(g_model_mutex);
         g_model = *m;
         g_model_init = true;
-        return SHARP_OK;
+        return IC_OK;
     });
 }
-SHARP_API void sharp_classify(sharp_features *f, float iso)
+SHARP_API ic_status sharp_classify(sharp_features *f, float iso)
 {
-    if (f)
-        (void)api_guard([&] {
-            classify(f, iso, model());
-            return SHARP_OK;
-        });
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(f, "null argument");
+        classify(f, iso, model());
+        return IC_OK;
+    });
 }
 
-SHARP_API const char *sharp_band_name(int band)
+SHARP_API const char *sharp_level_name(int32_t level)
 {
     static const char *names[] = {"nodata", "soft", "unsure", "likely", "sharp", "noedge", "wrongpart"};
-    return band >= 0 && band < 7 ? names[band] : "?";
+    return level >= 0 && level < 7 ? names[level] : "?";
 }
 
-SHARP_API int sharp_measure_u8(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
-                               sharp_features *out)
+/* the measurement of a box of an 8-bit grey image; returns a core code */
+static int measure_u8_core(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
+                           sharp_features *out)
 {
-    if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
-    return api_guard([&] {
-        init_features(out);
-        int b[4], R[4];
-        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
-        int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-        memcpy(out->box, b, sizeof(int) * 4);
-        return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out);
-    });
+    init_features(out);
+    int b[4], R[4];
+    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+    out->box = ic_box{b[0], b[1], b[2], b[3]};
+    return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out);
 }
 
-SHARP_API int sharp_measure_f32(const float *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
-                                sharp_features *out)
+/* the same for a float grey image; every value of the analysed crop must be finite */
+static int measure_f32_core(const float *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
+                            sharp_features *out)
 {
-    if (!image_ok(img, width, height, stride, 1) || !box || !out) return SHARP_E_ARG;
-    return api_guard([&] {
-        init_features(out);
-        int b[4], R[4];
-        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
-        if (!region_finite(img, stride, R)) return SHARP_E_ARG;
-        int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-        memcpy(out->box, b, sizeof(int) * 4);
-        auto t0 = std::chrono::steady_clock::now();
-        const KernelTable *kt = table_for(current_isa());
-        TLS &t = tls();
-        const int W = R[2] - R[0], H = R[3] - R[1];
-        size_t n = (size_t)W * H;
-        if (t.Y.size() < n) t.Y.resize(n);
-        for (int y = 0; y < H; y++)
-            memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
-        out->crop_w = W;
-        out->crop_h = H;
-        kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
-        texture_finish(t.ws.tex, iso, params(), out);
-        classify(out, iso, model());
-        out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        return SHARP_OK;
+    init_features(out);
+    int b[4], R[4];
+    if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+    if (!region_finite(img, stride, R)) return SHARP_E_ARG;
+    int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+    out->box = ic_box{b[0], b[1], b[2], b[3]};
+    auto t0 = std::chrono::steady_clock::now();
+    const KernelTable *kt = table_for(current_isa());
+    TLS &t = tls();
+    const int W = R[2] - R[0], H = R[3] - R[1];
+    size_t n = (size_t)W * H;
+    if (t.Y.size() < n) t.Y.resize(n);
+    for (int y = 0; y < H; y++)
+        memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
+    out->crop_w = W;
+    out->crop_h = H;
+    kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
+    texture_finish(t.ws.tex, iso, params(), out);
+    classify(out, iso, model());
+    out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return SHARP_OK;
+}
+
+SHARP_API ic_status sharp_measure(const ic_image *img, const ic_box *box, float iso, sharp_features *out)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(img && box && out, "null argument");
+        const IBox b(box);
+        if (img->pixel == IC_U8) {
+            auto v = view_of<const uint8_t>(img, IC_GREY);
+            return to_status(measure_u8_core(v.data, v.width, v.height, v.stride, b.v, iso, out));
+        }
+        auto v = view_of<const float>(img, IC_GREY);
+        return to_status(measure_f32_core(v.data, v.width, v.height, v.stride, b.v, iso, out));
     });
 }
 
@@ -219,7 +260,7 @@ SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, 
         int b[4], R[4];
         if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
         int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-        memcpy(out->box, b, sizeof(int) * 4);
+        memcpy(&out->box, b, sizeof(int) * 4);
         const int W = R[2] - R[0], H = R[3] - R[1];
         TLS &t = tls();
         if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
@@ -241,7 +282,7 @@ SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, p
         if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
         if (!region_finite(img, stride, R)) return SHARP_E_ARG;
         int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-        memcpy(out->box, b, sizeof(int) * 4);
+        memcpy(&out->box, b, sizeof(int) * 4);
         const int W = R[2] - R[0], H = R[3] - R[1];
         TLS &t = tls();
         if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);

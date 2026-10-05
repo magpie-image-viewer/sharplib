@@ -2,6 +2,7 @@
 /* Shared declarations of the KLT modules (klt_core.cpp, api_klt.cpp): the tracker state and the types of its members. */
 #pragma once
 #include "sharp.h"
+#include "api_util.h"
 #include <chrono>
 #include <cstdint>
 #include <vector>

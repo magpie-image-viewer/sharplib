@@ -1,0 +1,73 @@
+/* Test-only helpers for the ABI 4 conversion: the old-style ISA calls built on the new out-parameter ones, and the
+ * legacy SHARP_E_* codes for the domains that still return them. Each domain's commit moves its tests to IC_E_* and
+ * the last commit deletes this header's legacy block. */
+#ifndef SHARP_TESTS_ABI_COMPAT_H
+#define SHARP_TESTS_ABI_COMPAT_H
+
+#include "sharp.h"
+
+#define SHARP_OK 0
+#define SHARP_E_ARG (-1)
+#define SHARP_E_NOMEM (-2)
+#define SHARP_E_SMALL (-3)
+#define SHARP_E_JPEG (-4)
+#define SHARP_E_IO (-5)
+#define SHARP_E_FORMAT (-6)
+#define SHARP_E_HEVC (-7)
+#define SHARP_E_INTERNAL (-8)
+
+/* the path in use, or a negative status */
+static inline int t_get_isa(void)
+{
+    int32_t v = 0;
+    ic_status rc = sharp_get_isa(&v);
+    return rc == IC_OK ? v : rc;
+}
+/* 1 when the CPU can run that path */
+static inline int t_isa_available(int isa)
+{
+    int32_t v = 0;
+    return sharp_isa_available(isa, &v) == IC_OK ? v : 0;
+}
+/* the path now in use, or a negative status */
+static inline int t_set_isa(int isa)
+{
+    int32_t v = 0;
+    ic_status rc = sharp_set_isa(isa, &v);
+    return rc == IC_OK ? v : rc;
+}
+
+
+/* an 8-bit or float grey image over caller memory (stride in elements) */
+static inline ic_image t_grey_u8(const uint8_t *p, int w, int h, ptrdiff_t stride)
+{
+    ic_image im = {(void *)p, w, h, stride, IC_U8, IC_GREY};
+    return im;
+}
+static inline ic_image t_grey_f32(const float *p, int w, int h, ptrdiff_t stride)
+{
+    ic_image im = {(void *)p, w, h, stride, IC_F32, IC_GREY};
+    return im;
+}
+static inline ic_box t_box(const int b[4])
+{
+    ic_box r = {b[0], b[1], b[2], b[3]};
+    return r;
+}
+/* sharp_measure over the old argument list: image pointer, size, stride, box array */
+static inline ic_status t_measure_u8(const uint8_t *p, int w, int h, ptrdiff_t stride, const int box[4], float iso,
+                                     sharp_features *out)
+{
+    ic_image im = t_grey_u8(p, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_measure(&im, box ? &b : nullptr, iso, out);
+}
+static inline ic_status t_measure_f32(const float *p, int w, int h, ptrdiff_t stride, const int box[4], float iso,
+                                      sharp_features *out)
+{
+    ic_image im = t_grey_f32(p, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_measure(&im, box ? &b : nullptr, iso, out);
+}
+
+#endif

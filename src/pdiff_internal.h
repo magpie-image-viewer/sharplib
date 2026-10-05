@@ -6,6 +6,7 @@
 #include <imgcore/pool.hpp>
 #include "pdiff_assoc.h"
 #include "sharp.h"
+#include "api_util.h"
 #include <cstdint>
 #include <memory>
 #include <vector>

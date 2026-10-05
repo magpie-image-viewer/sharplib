@@ -21,6 +21,7 @@
  * it replaces, up to float summation order. */
 #include "motion_pc.h"
 #include "sharp.h"
+#include "api_util.h"
 
 #include <algorithm>
 #include <chrono>

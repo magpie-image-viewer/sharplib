@@ -11,7 +11,7 @@
  *   - a map of NaN only and a map rectangle outside the image are handled (no crash, SHARP_OK);
  *   - hostile cue arguments (bad sizes, lo / hi, negative weights, NaN, an inverted rect) return SHARP_E_ARG.
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <cmath>
 #include <cstdint>

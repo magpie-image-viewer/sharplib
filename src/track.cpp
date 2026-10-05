@@ -17,6 +17,7 @@
  * the weighted means over the template footprint. Scalar C++; the inner loops are contiguous and
  * vectorise. Prototype: not bit-identity critical (no model features depend on it). */
 #include "sharp.h"
+#include "api_util.h"
 
 #include <algorithm>
 #include <cmath>

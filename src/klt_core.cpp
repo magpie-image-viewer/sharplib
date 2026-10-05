@@ -33,6 +33,7 @@
  * Scalar single-thread C++17 at the baseline ISA, deterministic: no thread or random state outside the handle. */
 #include "motion_pc.h"
 #include "sharp.h"
+#include "api_util.h"
 
 #include <algorithm>
 #include <chrono>

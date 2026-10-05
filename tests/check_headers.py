@@ -6,7 +6,7 @@ Each of include/sharp.h and include/sharp/*.h is the only line of a translation 
 -fsyntax-only -Wall -Wextra -pedantic -Werror (so a header that forgets an include or a guard fails), once with the
 C compiler and once with the C++ compiler; every header is also included twice to prove the include guard.
 
-Usage: check_headers.py INCLUDE_DIR [--cc CC] [--cxx CXX]. Exit 0 = all compile, 1 = a failure, 77 = no compiler."""
+Usage: check_headers.py INCLUDE_DIR [--imgcore-include DIR] [--cc CC] [--cxx CXX]. Exit 0 = all compile, 1 = a failure, 77 = no compiler."""
 
 import argparse
 import glob
@@ -20,6 +20,7 @@ import tempfile
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('include')
+    ap.add_argument('--imgcore-include', help='folder with imgcore/imgcore.h, which the public headers include')
     ap.add_argument('--cc', default=os.environ.get('CC', 'cc'))
     ap.add_argument('--cxx', default=os.environ.get('CXX', 'c++'))
     a = ap.parse_args()
@@ -37,7 +38,18 @@ def main():
                 src = os.path.join(tmp, 'unit.' + ('c' if lang == 'c' else 'cpp'))
                 with open(src, 'w') as f:
                     f.write(f'#include "{h}"\n#include "{h}"\n')
-                cmd = [exe, std, '-fsyntax-only', '-Wall', '-Wextra', '-pedantic', '-Werror', '-I' + a.include, src]
+                cmd = [
+                    exe,
+                    std,
+                    '-fsyntax-only',
+                    '-Wall',
+                    '-Wextra',
+                    '-pedantic',
+                    '-Werror',
+                    '-I' + a.include,
+                    *(['-I' + a.imgcore_include] if a.imgcore_include else []),
+                    src,
+                ]
                 r = subprocess.run(cmd, capture_output=True, text=True, check=False)
                 if r.returncode:
                     bad += 1

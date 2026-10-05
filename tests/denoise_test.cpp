@@ -3,7 +3,7 @@
  * filter, the noise-model calibration on pure model noise (kappa near 1, cross-spectra near 0), a lower
  * error against the clean scene after filtering, agreement of the ISA paths and of the thread counts,
  * the documented defaults, row strides and the argument checks. */
-#include "sharp.h"
+#include "abi_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -162,17 +162,17 @@ int main()
             CHECK(o2 == out, "threads %d differ", t);
         }
         /* ISA paths: equal within float rounding */
-        const int isa0 = sharp_get_isa();
+        const int isa0 = t_get_isa();
         for (int isa = 0; isa < 3; isa++) {
-            if (!sharp_isa_available(isa)) continue;
-            sharp_set_isa(isa);
+            if (!t_isa_available(isa)) continue;
+            t_set_isa(isa);
             std::vector<float> o2;
             run(m, W, H, 3, iso, nullptr, 1, o2, nullptr);
             double d = 0;
             for (size_t i = 0; i < o2.size(); i++) d = std::max(d, (double)std::fabs(o2[i] - out[i]));
             CHECK(d < 1e-2, "isa %s max diff %g", sharp_isa_name(isa), d);
         }
-        sharp_set_isa(isa0);
+        t_set_isa(isa0);
 
         /* every estimator and gain form runs and stays finite */
         for (int est = 0; est < 4; est++)

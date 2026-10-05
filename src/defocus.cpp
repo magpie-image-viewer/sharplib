@@ -44,6 +44,7 @@
  * running maxima, the element-wise maps) run the per-ISA kernels of vecops.h, which are bit-identical on
  * every path; the rest is scalar C++. */
 #include "sharp.h"
+#include "api_util.h"
 #include "vecops.h"
 
 #include <algorithm>

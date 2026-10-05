@@ -61,9 +61,9 @@ static void print_row(FILE *f, const std::string &path, const sharp_features &r,
 {
     fprintf(
         f, "%s,%d,%d,%d,%d,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%d,%d,%.5g,%s,%.3f",
-        path.c_str(), rc, r.crop_w, r.crop_h, r.box[0], r.box[1], r.box[2], r.box[3], r.noise_sigma, r.es_q50, r.es_q75,
+        path.c_str(), rc, r.crop_w, r.crop_h, r.box.x0, r.box.y0, r.box.x1, r.box.y1, r.noise_sigma, r.es_q50, r.es_q75,
         r.es_max, r.tiles, r.tiles_total, r.edge_px, r.hf_snr, r.hp_snr, r.band_energy, r.hp_energy, r.ob_med, r.ob_q25,
-        r.ob_q75, r.ob_n, r.ob_cand, r.p_sharp, sharp_band_name(r.band), r.ms);
+        r.ob_q75, r.ob_n, r.ob_cand, r.p_sharp, sharp_level_name(r.level), r.ms);
     fprintf(f, ",%.5g,%.5g,%.5g,%d,%.5g,%.5g,%.5g,%.5g,%d,%.5g,%d,%.5g,%.5g\n", r.noise_ref, r.es_n50, r.es_n75,
             r.tiles_n, r.hf_n, r.hp_n, r.es_c50, r.es_c75, r.tiles_c, r.tx, r.tx_ok, r.tx_s, r.p_tex);
 }
@@ -88,7 +88,7 @@ int main(int argc, char **argv)
                       : v == "avx512" ? SHARP_ISA_AVX512
                       : v == "neon"   ? SHARP_ISA_NEON
                                       : -1;
-            if (isa < 0 || sharp_set_isa(isa) < 0) {
+            if (isa < 0 || sharp_set_isa(isa, nullptr) != IC_OK) {
                 fprintf(stderr, "ISA %s not available on this CPU\n", v.c_str());
                 return 2;
             }
@@ -100,10 +100,13 @@ int main(int argc, char **argv)
         else pos.push_back(a);
     }
     int best = SHARP_ISA_SCALAR;
-    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_NEON; i++)
-        if (sharp_isa_available(i)) best = i;
-    fprintf(stderr, "sharp %d, isa %s (best %s)\n", sharp_version(), sharp_isa_name(sharp_get_isa()),
-            sharp_isa_name(best));
+    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_NEON; i++) {
+        int32_t av = 0;
+        if (sharp_isa_available(i, &av) == IC_OK && av) best = i;
+    }
+    int32_t cur = 0;
+    sharp_get_isa(&cur);
+    fprintf(stderr, "sharp %d, isa %s (best %s)\n", sharp_version(), sharp_isa_name(cur), sharp_isa_name(best));
     if (one) {
         if (pos.size() < 5) {
             fprintf(stderr, "usage: --one FILE x0 y0 x1 y1 [iso]\n");

@@ -3,7 +3,7 @@
  * full-resolution DFT of the zero-filled planes (the reference definition, Magpie field/rawfeat.py) for
  * every CFA phase and several window sizes (odd half-res sizes included), agreement of the ISA paths and
  * of the threaded transforms, the optical-black variance, the noise table and the argument checks. */
-#include "sharp.h"
+#include "abi_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -223,11 +223,11 @@ int main()
         const int W = 612, H = 404; /* half-res 306 x 202 = 61812 samples: threads engage */
         auto m = mosaic(W, H, 1, 20.0);
         sharp_rawfeat ref, f;
-        CHECK(sharp_set_isa(SHARP_ISA_SCALAR) == SHARP_ISA_SCALAR, "set scalar");
+        CHECK(t_set_isa(SHARP_ISA_SCALAR) == SHARP_ISA_SCALAR, "set scalar");
         CHECK(sharp_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, 1, &ref) == 0, "scalar");
         for (int isa = SHARP_ISA_SCALAR; isa <= SHARP_ISA_AVX512; isa++) {
-            if (!sharp_isa_available(isa)) continue;
-            CHECK(sharp_set_isa(isa) == isa, "set isa %d", isa);
+            if (!t_isa_available(isa)) continue;
+            CHECK(t_set_isa(isa) == isa, "set isa %d", isa);
             for (int th : {1, 0, 2, 4}) {
                 CHECK(sharp_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, th, &f) == 0, "isa %d",
                       isa);
@@ -240,7 +240,7 @@ int main()
                       "%s threads %d: features", sharp_isa_name(isa), th);
             }
         }
-        sharp_set_isa(-1);
+        t_set_isa(-1);
     }
 
     /* optical-black variance: column means removed per plane, population variance */

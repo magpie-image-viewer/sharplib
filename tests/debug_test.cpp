@@ -11,7 +11,7 @@
  *     ob_cand / ob_q25 / ob_med come from the listed points, and p = 1 / (1 + exp(-z));
  *   - error returns leave no buffers, and sharp_debug_free releases everything (run under ASan to check).
  */
-#include "sharp.h"
+#include "abi_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -121,14 +121,13 @@ static bool same(float a, float b) { return (std::isnan(a) && std::isnan(b)) || 
 /* what the debug buffers must say about the features */
 static void check_debug(const char *what, const sharp_features &f, const sharp_debug &d, int width, int height)
 {
-    CHECK(d.version == SHARP_DEBUG_VERSION && d.isa == sharp_get_isa(), "%s: version %d isa %d", what, d.version,
-          d.isa);
+    CHECK(d.version == SHARP_DEBUG_VERSION && d.isa == t_get_isa(), "%s: version %d isa %d", what, d.version, d.isa);
     CHECK(same_bits(d.features, f), "%s: dbg.features differ from *out", what);
     CHECK(d.w == f.crop_w && d.h == f.crop_h && d.x0 >= 0 && d.y0 >= 0 && d.x0 % 2 == 0 && d.y0 % 2 == 0 &&
               d.x0 + d.w <= width && d.y0 + d.h <= height,
           "%s: region %d,%d %dx%d", what, d.x0, d.y0, d.w, d.h);
-    CHECK(d.box[0] + d.x0 == f.box[0] && d.box[1] + d.y0 == f.box[1] && d.box[2] + d.x0 == f.box[2] &&
-              d.box[3] + d.y0 == f.box[3],
+    CHECK(d.box[0] + d.x0 == f.box.x0 && d.box[1] + d.y0 == f.box.y0 && d.box[2] + d.x0 == f.box.x1 &&
+              d.box[3] + d.y0 == f.box.y1,
           "%s: crop box vs image box", what);
     CHECK(d.crop != nullptr && d.edge_c != nullptr && d.edge_n != nullptr, "%s: buffers missing", what);
     CHECK(same(d.noise_ref, f.noise_ref) && same(d.noise_sigma, f.noise_sigma), "%s: noise copy", what);
@@ -277,10 +276,10 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
 static void compare(const char *what, const uint8_t *img, int W, int H, const int box[4], float iso)
 {
     char name[256];
-    snprintf(name, sizeof name, "%s [%s]", what, sharp_isa_name(sharp_get_isa()));
+    snprintf(name, sizeof name, "%s [%s]", what, sharp_isa_name(t_get_isa()));
     sharp_features a, b;
     sharp_debug d;
-    const int ra = sharp_measure_u8(img, W, H, W, box, iso, &a);
+    const int ra = t_measure_u8(img, W, H, W, box, iso, &a);
     const int rb = sharp_measure_debug_u8(img, W, H, W, box, iso, &b, &d);
     CHECK(ra == rb, "%s: rc %d vs %d", name, ra, rb);
     if (ra == SHARP_OK && rb == SHARP_OK) {
@@ -302,7 +301,7 @@ static void compare(const char *what, const uint8_t *img, int W, int H, const in
     CHECK(d.crop == nullptr && d.tiles == nullptr && d.points == nullptr, "%s: free left pointers", name);
     std::vector<float> fl((size_t)W * H);
     for (size_t i = 0; i < fl.size(); i++) fl[i] = img[i];
-    const int fa = sharp_measure_f32(fl.data(), W, H, W, box, iso, &a);
+    const int fa = t_measure_f32(fl.data(), W, H, W, box, iso, &a);
     const int fb = sharp_measure_debug_f32(fl.data(), W, H, W, box, iso, &b, &d);
     CHECK(fa == fb, "%s: f32 rc %d vs %d", name, fa, fb);
     if (fa == SHARP_OK && fb == SHARP_OK) {
@@ -331,7 +330,7 @@ static std::vector<std::string> csv_split(const std::string &line)
 int main()
 {
     printf("sharp %d, debug API %d, best isa %s\n", sharp_version(), sharp_debug_version(),
-           sharp_isa_name(sharp_get_isa()));
+           sharp_isa_name(t_get_isa()));
     struct Case {
         const char *name;
         int W, H, box[4];
@@ -349,11 +348,11 @@ int main()
     };
     const int isas[] = {SHARP_ISA_SCALAR, SHARP_ISA_AVX2, SHARP_ISA_AVX512};
     for (int isa : isas) {
-        if (!sharp_isa_available(isa)) {
+        if (!t_isa_available(isa)) {
             printf("  %s: not available on this CPU, skipped\n", sharp_isa_name(isa));
             continue;
         }
-        sharp_set_isa(isa);
+        t_set_isa(isa);
         verbose = isa == SHARP_ISA_SCALAR;
         for (const Case &c : cases) {
             auto img = scene(c.W, c.H, c.noise, 777u + (uint32_t)c.W);
@@ -392,7 +391,7 @@ int main()
         verbose = false;
         printf("  %s: synthetic cases done\n", sharp_isa_name(isa));
     }
-    sharp_set_isa(-1);
+    t_set_isa(-1);
 
     /* errors leave nothing to free */
     {
@@ -461,14 +460,14 @@ int main()
             }
             const char *nm = strrchr(c[ip].c_str(), '/');
             for (int isa : isas) {
-                if (!sharp_isa_available(isa)) continue;
-                sharp_set_isa(isa);
+                if (!t_isa_available(isa)) continue;
+                t_set_isa(isa);
                 compare(nm ? nm + 1 : c[ip].c_str(), img.data(), W, H, box, iso);
             }
             done++;
         }
         tj3Destroy(tj);
-        sharp_set_isa(-1);
+        t_set_isa(-1);
         printf("  real frames: %d from %s (every %d-th row)\n", done, man, every);
         CHECK(done > 0, "no real frame measured from %s", man);
     } else printf("  real frames: SHARP_TEST_MANIFEST not set, skipped\n");

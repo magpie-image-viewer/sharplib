@@ -2,6 +2,7 @@
 /* Texture measure, region logic and the debug variants ("what the library sees"). */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "internal.h"
 #include "tex_prior.h"
 #include <algorithm>
@@ -129,7 +130,7 @@ void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_features 
 void classify(sharp_features *f, float iso, const sharp_model &m)
 {
     f->p_sharp = NAN;
-    f->band = SHARP_BAND_NODATA;
+    f->level = SHARP_LEVEL_NODATA;
     const bool contrast = m.kind == SHARP_MODEL_CONTRAST, robust = contrast || m.kind == SHARP_MODEL_NOISE_ROBUST;
     const float es = contrast ? f->es_c50
                      : robust ? f->es_n50
@@ -138,15 +139,15 @@ void classify(sharp_features *f, float iso, const sharp_model &m)
     const float es2 = contrast ? f->es_n50 : NAN;
     const int tiles = contrast ? f->tiles_c : robust ? f->tiles_n : f->tiles;
     if (tiles == 0 && std::isfinite(hf)) {
-        f->band = SHARP_BAND_NOEDGE;
+        f->level = SHARP_LEVEL_NOEDGE;
         /* texture fallback: no edge tile qualified, but the box holds texture above the grain */
         if (robust && f->tx_ok && std::isfinite(f->p_tex) && tex_fallback()) {
             const float p = f->p_tex;
             f->p_sharp = p;
-            f->band = p >= m.t_sharp    ? SHARP_BAND_SHARP
-                      : p >= m.t_likely ? SHARP_BAND_LIKELY
-                      : p >= m.t_unsure ? SHARP_BAND_UNSURE
-                                        : SHARP_BAND_SOFT;
+            f->level = p >= m.t_sharp    ? SHARP_LEVEL_SHARP
+                       : p >= m.t_likely ? SHARP_LEVEL_LIKELY
+                       : p >= m.t_unsure ? SHARP_LEVEL_UNSURE
+                                         : SHARP_LEVEL_SOFT;
         }
         return;
     }
@@ -160,14 +161,14 @@ void classify(sharp_features *f, float iso, const sharp_model &m)
     if (m.b_iso != 0.0f && iso > 0.0f) z += m.b_iso * (float)std::log2(iso / 1600.0);
     float p = 1.0f / (1.0f + std::exp(-z));
     f->p_sharp = p;
-    int b = p >= m.t_sharp    ? SHARP_BAND_SHARP
-            : p >= m.t_likely ? SHARP_BAND_LIKELY
-            : p >= m.t_unsure ? SHARP_BAND_UNSURE
-                              : SHARP_BAND_SOFT;
-    if ((b == SHARP_BAND_SHARP || b == SHARP_BAND_LIKELY) && f->ob_n >= m.ob_min_n && std::isfinite(f->ob_med) &&
+    int b = p >= m.t_sharp    ? SHARP_LEVEL_SHARP
+            : p >= m.t_likely ? SHARP_LEVEL_LIKELY
+            : p >= m.t_unsure ? SHARP_LEVEL_UNSURE
+                              : SHARP_LEVEL_SOFT;
+    if ((b == SHARP_LEVEL_SHARP || b == SHARP_LEVEL_LIKELY) && f->ob_n >= m.ob_min_n && std::isfinite(f->ob_med) &&
         f->ob_med >= m.ob_soft)
-        b = SHARP_BAND_WRONGPART;
-    f->band = b;
+        b = SHARP_LEVEL_WRONGPART;
+    f->level = b;
 }
 
 /* ------------------------------------------------------------------ region */
@@ -261,7 +262,7 @@ void init_features(sharp_features *f)
     f->noise_ref = f->es_n50 = f->es_n75 = f->hf_n = f->hp_n = f->es_c50 = f->es_c75 = NAN;
     f->ob_med = f->ob_q25 = f->ob_q75 = NAN;
     f->p_sharp = NAN;
-    f->band = SHARP_BAND_NODATA;
+    f->level = SHARP_LEVEL_NODATA;
     f->tx = f->tx_s = f->p_tex = NAN;
     f->tx_ok = 0;
 }

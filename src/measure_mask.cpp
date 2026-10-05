@@ -2,6 +2,7 @@
 /* Mask-aware features (Subject mode). */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "internal.h"
 
 #include <algorithm>
@@ -374,7 +375,7 @@ int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t stride, co
     kt->to_f32(img + (ptrdiff_t)R[1] * stride + R[0], stride, W, H, t.Y.data());
     sharp_features f;
     init_features(&f);
-    for (int i = 0; i < 4; i++) f.box[i] = bx[i] + R[i & 1];
+    f.box = ic_box{bx[0] + R[0], bx[1] + R[1], bx[2] + R[0], bx[3] + R[1]};
     MaskCapture mc;
     if (dbg) {
         const int rc = measure_crop_debug(W, H, R, bx, iso, &f, dbg, band.data(), &mc);

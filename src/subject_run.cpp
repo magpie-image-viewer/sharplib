@@ -2,6 +2,7 @@
 /* The shared subject driver subject_run: the seeded, hybrid and Defocus Cue paths are parameters of it. */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "subject_internal.h"
 #include <algorithm>
 #include <cfloat>

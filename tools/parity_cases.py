@@ -67,10 +67,11 @@ def _struct(name, spec):
 Features = _struct(
     'Features',
     'i:version i:crop_w i:crop_h i[4]:box f:noise_sigma f:es_q50 f:es_q75 f:es_max i:tiles i:tiles_total i:edge_px '
-    'f:hf_snr f:hp_snr f:band_energy f:hp_energy f:ob_med f:ob_q25 f:ob_q75 i:ob_n i:ob_cand f:p_sharp i:band f:ms '
+    'f:hf_snr f:hp_snr f:band_energy f:hp_energy f:ob_med f:ob_q25 f:ob_q75 i:ob_n i:ob_cand f:p_sharp i:level f:ms '
     'f:noise_ref f:es_n50 f:es_n75 i:tiles_n f:hf_n f:hp_n f:es_c50 f:es_c75 i:tiles_c '
     'f:tx i:tx_ok f:tx_s f:p_tex',
 )
+Features._keys = {'level': 'band'}  # the C field is `level` since ABI 4; the references keep the ABI 3 key `band`
 Model = _struct(
     'Model',
     'f:b0 f:b_es f:b_hf f:b_hp f:b_ob f:b_iso f:ob_missing f:t_sharp f:t_likely f:t_unsure f:ob_soft i:ob_min_n '
@@ -936,8 +937,24 @@ DOMAINS = ('measure', 'jpeg', 'cr3', 'debug', 'subject', 'mask', 'rawfeat', 'den
 # ABI 4 signatures per domain (the codes of SIGS); a name in both tables has the ABI 4 form once its domain is
 # converted
 SIGS4 = {
-    'measure': {},
+    'measure': {
+        'sharp_last_error': ('c', ''),
+        'sharp_profile_ms': ('i', 'p i'),
+        'sharp_isa_available': ('i', 'i p'),
+        'sharp_get_isa': ('i', 'p'),
+        'sharp_set_isa': ('i', 'i p'),
+        'sharp_model_default': ('i', 'p'),
+        'sharp_model_legacy': ('i', 'p'),
+        'sharp_model_get': ('i', 'p'),
+        'sharp_model_set': ('i', 'p'),
+        'sharp_classify': ('i', 'p f'),
+        'sharp_level_name': ('c', 'i'),
+        'sharp_measure': ('i', 'p p f p'),
+    },
 }
+# the per-module version functions ABI 4 removed: their last values, which the `versions` case still records
+_OLD_VERSIONS = {'sharp_': 3, 'debug_': 3, 'motion_': 1, 'klt_': 1, 'pdiff_': 2, 'defocus_': 2, 'denoise_': 1,
+                 'rawfeat_': 1}  # fmt: skip
 
 
 def _img(a, layout=IC_GREY):
@@ -976,6 +993,76 @@ class Abi4(Abi3):
     def legacy(rc):
         """ABI 4 ic_status -> the ABI 3 return code"""
         return _LEGACY.get(int(rc), int(rc))
+
+    # ---- measure domain: isa, model, levels, box measurement
+    def set_isa(self, isa):
+        if not self.converted('measure'):
+            return super().set_isa(isa)
+        ok, act = C.c_int32(), C.c_int32()
+        self.lib.sharp_isa_available(isa, C.byref(ok))
+        if not ok.value:
+            return False
+        rc = self.lib.sharp_set_isa(isa, C.byref(act))
+        if rc or act.value != isa:
+            sys.exit(f'sharp_set_isa({isa}) returned {rc}, active {act.value}')
+        return True
+
+    def versions(self):
+        L = self.lib
+        out = {}
+        for n, v in _OLD_VERSIONS.items():
+            fn = getattr(L, f'sharp_{n}version', None)
+            out[n + 'version'] = np.int32(fn() if fn else v)
+        if self.converted('measure'):
+            isa = C.c_int32()
+            L.sharp_get_isa(C.byref(isa))
+            out['get_isa'] = np.int32(isa.value)
+        else:
+            out['get_isa'] = np.int32(L.sharp_get_isa())
+        for i in range(4):
+            out[f'isa_name_{i}'] = L.sharp_isa_name(i) or b'<null>'
+        return out
+
+    def model(self, which):
+        if not self.converted('measure'):
+            return super().model(which)
+        m = Model()
+        getattr(self.lib, f'sharp_model_{which}')(_sref(m))
+        return sdict(m)
+
+    def model_set(self, d):
+        if not self.converted('measure'):
+            return super().model_set(d)
+        m = sfill(Model(), d)
+        self.lib.sharp_model_set(_sref(m))
+
+    def classify(self, feat, iso):
+        if not self.converted('measure'):
+            return super().classify(feat, iso)
+        f = sfill(Features(), feat)
+        self.lib.sharp_classify(_sref(f), iso)
+        return sdict(f)
+
+    def band_name(self, band):
+        if not self.converted('measure'):
+            return super().band_name(band)
+        return self.lib.sharp_level_name(band) or b'<null>'
+
+    def _measure4(self, img, box, iso):
+        f = Features()
+        im, b = _img(img), _ibox(box)
+        rc = self.lib.sharp_measure(C.addressof(im), C.addressof(b), iso, _sref(f))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+
+    def measure_u8(self, img, box, iso):
+        if not self.converted('measure'):
+            return super().measure_u8(img, box, iso)
+        return self._measure4(img, box, iso)
+
+    def measure_f32(self, img, box, iso):
+        if not self.converted('measure'):
+            return super().measure_f32(img, box, iso)
+        return self._measure4(img, box, iso)
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}
@@ -1769,6 +1856,19 @@ def _header_text(include_dir, name, seen=None):
     return re.sub(r'^[ \t]*#include\s+"([^"]+)"[^\n]*$', sub, text, flags=re.MULTILINE)
 
 
+def _imgcore_includes(include_dir):
+    """-I flags for the imgcore headers sharp.h includes: $IMGCORE_DIR/include, else the imgcore checkout beside the sharplib checkout"""
+    cands = []
+    if os.environ.get('IMGCORE_DIR'):
+        cands.append(os.path.join(os.environ['IMGCORE_DIR'], 'include'))
+    root = os.path.dirname(os.path.abspath(include_dir))
+    cands += [
+        os.path.join(os.path.dirname(root), 'imgcore', 'include'),
+        os.path.join(root, '..', '..', '..', '..', 'imgcore', 'include'),
+    ]
+    return ['-I' + c for c in cands if os.path.isdir(os.path.join(c, 'imgcore'))][:1]
+
+
 def layout_check(include_dir):
     """Compile a C probe against <include_dir>/sharp.h (and the sharp/*.h it includes) that prints sizeof and offsetof of every field of every
     structure of the header, and compare with the ctypes structures of the DSL. Prints `OK <struct> <size>` or
@@ -1789,7 +1889,10 @@ def layout_check(include_dir):
     with open(src, 'w') as f:
         f.write('\n'.join(lines) + '\n')
     r = subprocess.run(
-        [os.environ.get('CC', 'cc'), '-I' + include_dir, '-o', exe, src], capture_output=True, text=True, check=False
+        [os.environ.get('CC', 'cc'), '-I' + include_dir, *_imgcore_includes(include_dir), '-o', exe, src],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if r.returncode:
         sys.exit('layout probe does not compile:\n' + r.stderr)

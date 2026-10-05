@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* sharp public header: Features, decision model and bands. Included by sharp.h; also usable alone. */
+/* sharp public header: Features, decision model and levels. Included by sharp.h; also usable alone. */
 #ifndef SHARP_MODEL_H
 #define SHARP_MODEL_H
 
@@ -9,20 +9,20 @@
 extern "C" {
 #endif
 
-/* Band of the final decision (sharp_features.band). */
-#define SHARP_BAND_NODATA 0
-#define SHARP_BAND_SOFT 1
-#define SHARP_BAND_UNSURE 2
-#define SHARP_BAND_LIKELY 3
-#define SHARP_BAND_SHARP 4
-#define SHARP_BAND_NOEDGE 5
-#define SHARP_BAND_WRONGPART 6
+/* Level of the final decision (sharp_features.level). */
+#define SHARP_LEVEL_NODATA 0
+#define SHARP_LEVEL_SOFT 1
+#define SHARP_LEVEL_UNSURE 2
+#define SHARP_LEVEL_LIKELY 3
+#define SHARP_LEVEL_SHARP 4
+#define SHARP_LEVEL_NOEDGE 5
+#define SHARP_LEVEL_WRONGPART 6
 
 /* All measurements of one region. NaN = not available. */
 typedef struct sharp_features {
     int version;        /* SHARP_VERSION */
     int crop_w, crop_h; /* analysed crop (box + margin, clipped to the image) */
-    int box[4];         /* measured box inside the image (x0, y0, x1, y1), after clipping / capping */
+    ic_box box;         /* measured box inside the image (half-open), after clipping / capping */
     /* noise */
     float noise_sigma;    /* sensor-noise sigma in grey levels (high-pass residual of the flattest 16 px blocks) */
     /* coherent-edge steepness per 160 px tile: |grad| / local range at the top-10 % gradients whose
@@ -38,7 +38,7 @@ typedef struct sharp_features {
     int ob_n, ob_cand;           /* points that passed the gates / NMS candidate points */
     /* decision (sharp_model) */
     float p_sharp;        /* probability that the region is sharp */
-    int band;           /* SHARP_BAND_* */
+    int level;          /* SHARP_LEVEL_* */
     float ms;             /* wall time of the measurement, milliseconds (0 when not measured) */
     /* --- noise-robust features (version 2); the default model uses these ---------------------
      * The grain's energy in each operator is measured in the flattest quarter of the 16 px blocks,
@@ -73,7 +73,7 @@ typedef struct sharp_features {
     int tx_ok;          /* 1 when the coarse band holds texture: T3 > 0 and T3 >= 0.25 x its grain */
     float tx_s;           /* grain self-check factor, 1..2 */
     float p_tex;          /* sigmoid(4 ln(tx / 0.22)); 0 when tx = 0; NaN when tx_ok is 0. When no edge
-                             tile qualified (band 'noedge') and tx_ok, p_sharp = p_tex and the band follows
+                             tile qualified (level 'noedge') and tx_ok, p_sharp = p_tex and the level follows
                              from it (set SHARP_TEX=0 to disable this fallback) */
 } sharp_features;
 
@@ -84,7 +84,7 @@ typedef struct sharp_features {
  *   kind SHARP_MODEL_LEGACY (version 1):       (es_q75, -,      hf_snr, hp_snr).
  * Terms with a zero coefficient are skipped. Missing terms (NaN feature) fall back to the submodel
  * without that feature only for ob (b_ob applies when ob_q25 is finite, else the bias shift
- * ob_missing is added). Bands: p >= t_sharp sharp, >= t_likely likely, >= t_unsure unsure, else
+ * ob_missing is added). Levels: p >= t_sharp sharp, >= t_likely likely, >= t_unsure unsure, else
  * soft; 'noedge' when no tile qualified (tiles_c, tiles_n resp. tiles); 'wrongpart' when a
  * sharp/likely region has ob_n >= ob_min_n and ob_med >= ob_soft. */
 #define SHARP_MODEL_LEGACY 0
@@ -101,13 +101,14 @@ typedef struct sharp_model {
 
 /* Default model (noise-robust features, coefficients fitted on the user's ratings), the version-1
  * model (legacy features with an ISO term), and the current one. */
-SHARP_API void sharp_model_default(sharp_model *m);
-SHARP_API void sharp_model_legacy(sharp_model *m);
-SHARP_API void sharp_model_get(sharp_model *m);
-SHARP_API void sharp_model_set(const sharp_model *m);
-/* Apply the model to already measured features (fills p_sharp and band). iso <= 0: no ISO term. */
-SHARP_API void sharp_classify(sharp_features *f, float iso);
-SHARP_API const char *sharp_band_name(int band);
+SHARP_API ic_status sharp_model_default(sharp_model *m);
+SHARP_API ic_status sharp_model_legacy(sharp_model *m);
+SHARP_API ic_status sharp_model_get(sharp_model *m);
+SHARP_API ic_status sharp_model_set(const sharp_model *m);
+/* Apply the model to already measured features (fills p_sharp and level). iso <= 0: no ISO term. */
+SHARP_API ic_status sharp_classify(sharp_features *f, float iso);
+/* "nodata", "soft", ... for a SHARP_LEVEL_* value; "?" otherwise */
+SHARP_API const char *sharp_level_name(int32_t level);
 
 #ifdef __cplusplus
 }

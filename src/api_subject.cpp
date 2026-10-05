@@ -2,6 +2,7 @@
 /* C exports of the subject finders. */
 #define SHARP_BUILD 1
 #include "sharp.h"
+#include "api_util.h"
 #include "subject_internal.h"
 #include <cmath>
 #include <cstring>

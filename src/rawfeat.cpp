@@ -75,7 +75,8 @@ bool finite4(const double *v)
 raw_spectrum_fn spectrum_for_isa()
 {
 #if defined(SHARP_HAVE_X86)
-    const int isa = sharp_get_isa();
+    int32_t isa = 0;
+    sharp_get_isa(&isa);
     if (isa == SHARP_ISA_AVX512) return &isa_avx512::raw_spectrum;
     if (isa == SHARP_ISA_AVX2) return &isa_avx2::raw_spectrum;
 #endif

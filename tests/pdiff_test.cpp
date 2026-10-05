@@ -8,7 +8,7 @@
  * that vanishes), nmin (a small neighbour patch joins the track or not), size_cap (a row of patches grows the box or
  * not) and exit_x (a patch that leaves the frame ends its track). Prints the time per frame at 2048 x 1366 (no assertion).
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <algorithm>
 #include <chrono>

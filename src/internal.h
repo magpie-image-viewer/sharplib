@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <mutex>
 #include "sharp.h"
+#include "api_util.h"
 #if defined(SHARP_WITH_TURBOJPEG)
 #include <turbojpeg.h>
 #endif

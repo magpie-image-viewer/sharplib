@@ -93,6 +93,8 @@ endif()
 # could under /arch:AVX2, so the ISA units also say #pragma fp_contract(off) (src/fpcontract.h).
 imgcore_library_defaults(sharp)
 imgcore_strict_fp(sharp)
+# the public headers include imgcore/imgcore.h (ic_status, ic_image, ic_box), so users of sharp need its include path
+target_link_libraries(sharp PUBLIC imgcore::imgcore)
 if(MSVC)
   target_compile_options(sharp PRIVATE /O2 /EHsc)
   if(MSVC_VERSION GREATER_EQUAL 1920) # /Zc:lambda needs Visual Studio 2019 or newer
@@ -291,6 +293,7 @@ if(SHARP_BUILD_TESTS)
   if(Python3_Interpreter_FOUND)
     add_test(NAME headers_alone
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_headers.py ${CMAKE_CURRENT_SOURCE_DIR}/include
+                     --imgcore-include $<TARGET_PROPERTY:imgcore::imgcore,INTERFACE_INCLUDE_DIRECTORIES>
                      --cxx ${CMAKE_CXX_COMPILER})
     set_tests_properties(headers_alone PROPERTIES SKIP_RETURN_CODE 77)
   endif()
@@ -302,7 +305,7 @@ if(SHARP_BUILD_TESTS)
     # the luma crop decoder against turbojpeg (built from source: its functions are internal)
     add_executable(jpeg_test tests/jpeg_test.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp)
     target_include_directories(jpeg_test PRIVATE include src ${TURBOJPEG_INCLUDE_DIR})
-    target_link_libraries(jpeg_test PRIVATE ${TURBOJPEG_LIBRARY})
+    target_link_libraries(jpeg_test PRIVATE ${TURBOJPEG_LIBRARY} imgcore::imgcore)
     if(NOT MSVC)
       target_compile_options(jpeg_test PRIVATE -O2 -Wall)
     endif()

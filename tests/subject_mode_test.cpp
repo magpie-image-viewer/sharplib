@@ -2,7 +2,7 @@
 /* Tests of the Subject-mode calls: the seeded subject finder (sharp_subject_rgb_seeded) and the
  * mask-aware sharpness features (sharp_measure_mask_u8, sharp_measure_mask_debug_u8, and
  * sharp_measure_mask_ex_u8 with occluder rejection). */
-#include "sharp.h"
+#include "abi_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -401,7 +401,7 @@ static void test_mask_box_equivalence()
     std::vector<uint8_t> g = textured(W, H, 0.0);
     int box[4] = {300, 200, 900, 700};
     sharp_features fb{};
-    CHECK(sharp_measure_u8(g.data(), W, H, W, box, 1600, &fb) == SHARP_OK, "box rc");
+    CHECK(t_measure_u8(g.data(), W, H, W, box, 1600, &fb) == SHARP_OK, "box rc");
     std::vector<uint8_t> m((size_t)W * H, 0);
     for (int y = box[1]; y < box[3]; y++)
         for (int x = box[0]; x < box[2]; x++) m[(size_t)y * W + x] = 1;
@@ -473,7 +473,7 @@ static void test_mask_outside_ignored()
     /* the box call on the disc's bounding box does see the sharp surroundings */
     int box[4] = {(int)(cx - r), (int)(cy - r), (int)(cx + r), (int)(cy + r)};
     sharp_features f{};
-    CHECK(sharp_measure_u8(gm.data(), W, H, W, box, 800, &f) == SHARP_OK, "box rc");
+    CHECK(t_measure_u8(gm.data(), W, H, W, box, 800, &f) == SHARP_OK, "box rc");
     printf("mask outside: box call on the mixed image %.4f\n", f.es_c50);
 }
 
@@ -485,8 +485,8 @@ static void test_mask_isa_and_debug()
     sharp_subject_features ref{};
     bool have_ref = false;
     for (int isa = 0; isa <= 2; isa++) {
-        if (!sharp_isa_available(isa)) continue;
-        sharp_set_isa(isa);
+        if (!t_isa_available(isa)) continue;
+        t_set_isa(isa);
         sharp_subject_features f{}, fd{};
         CHECK(sharp_measure_mask_u8(g.data(), W, H, W, m.data(), 1600, &f) == SHARP_OK, "rc");
         sharp_debug d;
@@ -529,7 +529,7 @@ static void test_mask_isa_and_debug()
               ref.es_c50_all);
         CHECK(std::memcmp(f.zone, ref.zone, sizeof f.zone) == 0, "isa %d: zone differs from scalar", isa);
     }
-    sharp_set_isa(-1);
+    t_set_isa(-1);
 }
 
 /* occluder rejection: a sharp bar (a twig or grass blade in focus) across a blurred subject */
