@@ -159,27 +159,31 @@ DefocusCue = _struct('DefocusCue', 'p:map i:dw i:dh f[4]:rect f:w f:a f:pw f:lo 
 def sdict(s, prefix=''):
     """structure -> {name: numpy array of the field's C type}; timing fields, reserved fields and pointers are left out"""
     out = {}
+    keys = getattr(s, '_keys', {})
     for name, typ in s._fields_:
         if name.startswith(('reserved', 'ms_')) or name == 'ms' or name.endswith('_ms'):
             continue
         if typ is C.c_void_p:
             continue
         v = getattr(s, name)
+        key = prefix + keys.get(name, name)
         if issubclass(typ, C.Structure):
             out.update(sdict(v, prefix + name + '.'))
         elif issubclass(typ, C.Array):
-            out[prefix + name] = np.array(v[:], dtype=_NP[typ._type_])
+            out[key] = np.array(v[:], dtype=_NP[typ._type_])
         else:
-            out[prefix + name] = np.array(v, dtype=_NP[typ])
+            out[key] = np.array(v, dtype=_NP[typ])
     return out
 
 
 def sfill(s, d):
     """set the fields of structure s that are keys of d (numbers, or sequences for array fields)"""
+    keys = getattr(s, '_keys', {})
     for name, typ in s._fields_:
-        if name not in d or typ is C.c_void_p:
+        key = keys.get(name, name)
+        if key not in d or typ is C.c_void_p:
             continue
-        v = d[name]
+        v = d[key]
         if issubclass(typ, C.Array):
             v = np.asarray(v).reshape(-1)
             for i in range(len(typ())):
@@ -904,7 +908,77 @@ class Abi3:
         return dict(rc=np.int32(rc), sigma=sigma, conf=conf, sparse=sparse, **sdict(info))
 
 
-ADAPTERS = {3: Abi3}
+# ---------------------------------------------------------------------------------------------- ABI 4 adapter
+class ICImage(C.Structure):
+    """imgcore's ic_image: a view of caller memory (strides in elements, negative for bottom-up rows)"""
+
+    _fields_ = [
+        ('data', C.c_void_p), ('width', C.c_int32), ('height', C.c_int32), ('stride', C.c_ssize_t),
+        ('pixel', C.c_int32), ('layout', C.c_int32),
+    ]  # fmt: skip
+
+
+class ICBox(C.Structure):
+    """imgcore's ic_box: half-open (x0, y0, x1, y1)"""
+
+    _fields_ = [('x0', C.c_int32), ('y0', C.c_int32), ('x1', C.c_int32), ('y1', C.c_int32)]
+
+
+IC_U8, IC_U16, IC_F32 = 1, 2, 3
+IC_GREY, IC_RGB8, IC_CFA_RGGB = 1, 2, 3
+_PIXEL = {np.dtype(np.uint8): IC_U8, np.dtype(np.uint16): IC_U16, np.dtype(np.float32): IC_F32}
+# ic_status -> the ABI 3 return code the references hold (IC_E_DECODE is the ABI 3 JPEG error; the HEVC code -7 has no
+# separate ABI 4 value, so no case may depend on it)
+_LEGACY = {0: 0, -1: -1, -2: -2, -3: -3, -4: -5, -5: -6, -6: -4, -7: -8}
+# the domains converted so far, as the bits of the temporary export sharp_abi4_wip()
+DOMAINS = ('measure', 'jpeg', 'cr3', 'debug', 'subject', 'mask', 'rawfeat', 'denoise', 'track', 'motion', 'klt',
+           'pdiff', 'crawl', 'defocus')  # fmt: skip
+# ABI 4 signatures per domain (the codes of SIGS); a name in both tables has the ABI 4 form once its domain is
+# converted
+SIGS4 = {
+    'measure': {},
+}
+
+
+def _img(a, layout=IC_GREY):
+    """ic_image view of a numpy array: 2-D grey (u8, u16 or f32) or 3-D RGB (u8, strides in elements)"""
+    a = np.asarray(a)
+    h, w = a.shape[:2]
+    return ICImage(a.ctypes.data, w, h, a.strides[0] // a.itemsize, _PIXEL[a.dtype], layout)
+
+
+def _ibox(b):
+    return ICBox(*[int(v) for v in b])
+
+
+class Abi4(Abi3):
+    """ABI 4 adapter, also for a mixed library (the ABI 4 conversion is one domain per commit): per domain it calls
+    the ABI 4 export when the library has converted that domain, else the ABI 3 one; the methods keep the ABI 3
+    adapter's signatures and return the ABI 3 return codes and dictionary keys, so one set of references serves both"""
+
+    def __init__(self, lib):
+        super().__init__(lib)
+        self._wip = lib.sharp_abi4_wip() if hasattr(lib, 'sharp_abi4_wip') else 0
+        if hasattr(lib, 'sharp_abi_version'):
+            self._wip = (1 << len(DOMAINS)) - 1
+        for domain, sigs in SIGS4.items():
+            if self.converted(domain):
+                for name, (res, args) in sigs.items():
+                    fn = getattr(lib, name)
+                    fn.restype = None if res == 'v' else _CODE[res]
+                    fn.argtypes = [_CODE[c] for c in args.split()]
+
+    def converted(self, domain):
+        """True when the library has the ABI 4 form of this domain's exports"""
+        return bool(self._wip >> DOMAINS.index(domain) & 1)
+
+    @staticmethod
+    def legacy(rc):
+        """ABI 4 ic_status -> the ABI 3 return code"""
+        return _LEGACY.get(int(rc), int(rc))
+
+
+ADAPTERS = {3: Abi4, 4: Abi4}
 
 
 def adapter(abi, lib):
