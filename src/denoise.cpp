@@ -74,8 +74,8 @@ SHARP_API int sharp_raw_denoise_grey(const uint16_t *win, int width, int height,
         return SHARP_E_ARG;
     for (int k = 0; k < 4; k++)
         if (!(gain[k] > 0)) return SHARP_E_ARG;
-    const double a = sharp_raw_noise_a(iso, noise);
-    if (!std::isfinite(a)) return SHARP_E_ARG;
+    double a = std::numeric_limits<double>::quiet_NaN();
+    if (sharp_raw_noise_a(iso, noise, &a) != IC_OK || !std::isfinite(a)) return SHARP_E_ARG;
     return api_guard([&] {
         const auto t0 = std::chrono::steady_clock::now();
         sharp_dn_info o;

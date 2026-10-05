@@ -978,6 +978,12 @@ SIGS4 = {
         'sharp_mask_debug': ('i', 'p p f p p'),
         'sharp_mask_ex': ('i', 'p p p f i p p p i p'),
     },
+    'rawfeat': {
+        'sharp_raw_noise_table': ('i', 'i p p p'),
+        'sharp_raw_noise_a': ('i', 'd p p'),
+        'sharp_raw_ob_variance': ('i', 'p i p'),
+        'sharp_raw_lum_features': ('i', 'p i p p d p i p'),
+    },
     'jpeg': {
         'sharp_measure_jpeg': ('i', 'p z p f p'),
         'sharp_jpeg_size': ('i', 'p z p p'),
@@ -1321,6 +1327,51 @@ class Abi4(Abi3):
             out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
             self._dfree(d)
         return out
+
+    # ---- RAW features
+    def raw_noise_table(self):
+        if not self.converted('rawfeat'):
+            return super().raw_noise_table()
+        n, n2 = C.c_int32(0), C.c_int32(0)
+        self.lib.sharp_raw_noise_table(0, None, None, C.byref(n))
+        iso, a = np.zeros(n.value, np.float64), np.zeros(n.value, np.float64)
+        self.lib.sharp_raw_noise_table(n.value, _p(iso), _p(a), C.byref(n2))
+        return {'n': np.int32(n.value), 'n2': np.int32(n2.value), 'iso': iso, 'a': a}
+
+    def raw_noise_a(self, iso, table=None):
+        if not self.converted('rawfeat'):
+            return super().raw_noise_a(iso, table)
+        v = C.c_double(0)
+        if table is None:
+            self.lib.sharp_raw_noise_a(iso, None, C.byref(v))
+            return np.float64(v.value)
+        ti, ta = _contig(table[0], np.float64), _contig(table[1], np.float64)
+        t = RawNoise(n=len(ti), iso=ti.ctypes.data, a=ta.ctypes.data)
+        self.lib.sharp_raw_noise_a(iso, _sref(t), C.byref(v))
+        return np.float64(v.value)
+
+    def raw_ob_variance(self, ob, cfa):
+        if not self.converted('rawfeat'):
+            return super().raw_ob_variance(ob, cfa)
+        a = _contig(ob, np.uint16)
+        var = np.zeros(4, np.float64)
+        im = _img(a, IC_CFA_RGGB)
+        rc = self.lib.sharp_raw_ob_variance(C.addressof(im), cfa, _p(var))
+        return {'rc': np.int32(self.legacy(rc)), 'var': var}
+
+    def raw_lum_features(self, win, cfa, black, ob_var, iso, table=None, threads=1):
+        if not self.converted('rawfeat'):
+            return super().raw_lum_features(win, cfa, black, ob_var, iso, table, threads)
+        a = _contig(win, np.uint16)
+        bl, ov = _contig(black, np.float64), _contig(ob_var, np.float64)
+        nz, keep = self._noise(table)
+        o = RawFeat()
+        im = _img(a, IC_CFA_RGGB)
+        rc = self.lib.sharp_raw_lum_features(
+            C.addressof(im), cfa, _p(bl), _p(ov), iso, None if nz is None else _sref(nz), threads, _sref(o)
+        )
+        del keep
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(o))
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

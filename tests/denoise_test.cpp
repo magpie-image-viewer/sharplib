@@ -82,7 +82,7 @@ int main()
 {
     CHECK(sharp_denoise_version() == SHARP_DENOISE_VERSION, "version");
     const double iso = 6400;
-    const double a = sharp_raw_noise_a(iso, nullptr);
+    const double a = t_raw_noise_a(iso, nullptr);
 
     /* perfect reconstruction: no filter, plane means kept, interior equals the grey mosaic */
     for (int cfa = 0; cfa < 4; cfa++) {

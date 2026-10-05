@@ -58,33 +58,32 @@ typedef struct sharp_rawfeat {
     double reserved[8];
 } sharp_rawfeat;
 
-SHARP_API int sharp_rawfeat_version(void);
-/* The built-in noise table: writes min(cap, n) entries to iso and a (either may be NULL when cap is 0)
- * and returns n. */
-SHARP_API int sharp_raw_noise_table(int cap, double *iso, double *a);
-/* a(ISO) of table (NULL: the built-in one); NaN for a NaN iso or an invalid table. */
-SHARP_API double sharp_raw_noise_a(double iso, const sharp_raw_noise *table);
-/* Read-noise variance of the R, G1, G2, B planes of an optical-black strip (uint16 mosaic, width x height,
- * row stride in elements, cfa of its top-left pixel): per plane, the column means are removed and the
- * population variance of the rest is taken. width and height >= 2. */
-SHARP_API int sharp_raw_ob_variance(const uint16_t *ob, int width, int height, ptrdiff_t stride, int cfa,
-                                    double var[4]);
+/* The built-in noise table: writes min(cap, n) entries to iso and a (either may be NULL when cap is 0) and
+ * sets *n_out to n, the number of entries of the table (cap 0 queries the size). IC_E_ARG for a negative cap. */
+SHARP_API ic_status sharp_raw_noise_table(int32_t cap, double *iso, double *a, int32_t *n_out);
+/* a(ISO) of table (NULL: the built-in one) into *out; NaN for a NaN iso. An invalid table is IC_E_ARG and *out
+ * is NaN. */
+SHARP_API ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, double *out);
+/* Read-noise variance of the R, G1, G2, B planes of an optical-black strip (ob: IC_U16, IC_CFA_RGGB, a Bayer
+ * mosaic with its row stride in elements; cfa: the phase of its top-left pixel): per plane, the column means
+ * are removed and the population variance of the rest is taken. width and height >= 2, else IC_E_SMALL. */
+SHARP_API ic_status sharp_raw_ob_variance(const ic_image *ob, int32_t cfa, double var[4]);
 /* lum_r2post, lum_z2_log10 and diagnostics of one RAW window.
- *   win, width, height, stride: uint16 Bayer mosaic (row stride in elements); an odd last row or column
- *            is ignored.
+ *   win:     IC_U16, IC_CFA_RGGB Bayer mosaic (row stride in elements, negative accepted); an odd last row
+ *            or column is ignored.
  *   cfa:     CFA phase of win's top-left pixel (SHARP_CFA_*).
  *   black:   black level per plane, R, G1, G2, B (DN).
  *   ob_var:  read-noise variance per plane, R, G1, G2, B (DN^2), e.g. from sharp_raw_ob_variance.
  *   iso:     ISO speed (finite, > 0).
  *   noise:   noise table, or NULL for the built-in one.
- *   threads: 1 = the calling thread only; 0 = up to 4 threads (one per plane transform, only for windows
- *            large enough to gain); n > 1 = up to min(n, 4).
- * A window under 8 x 8 px (after rounding to even) returns SHARP_E_SMALL with out->width, height and
+ *   threads: <= 0: all cores, at most 4 (one per plane transform, and only for windows large enough to gain);
+ *            n >= 1: at most min(n, 4); 1 = the calling thread only.
+ * A window under 8 x 8 px (after rounding to even) returns IC_E_SMALL with out->width, height and
  * version set and every feature NaN. Each calling thread keeps up to 16 MB of scratch between calls
  * (larger windows free theirs on return). */
-SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
-                                     const double black[4], const double ob_var[4], double iso,
-                                     const sharp_raw_noise *noise, int threads, sharp_rawfeat *out);
+SHARP_API ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, const double black[4],
+                                           const double ob_var[4], double iso, const sharp_raw_noise *noise,
+                                           int32_t threads, sharp_rawfeat *out);
 
 #ifdef __cplusplus
 }

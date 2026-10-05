@@ -153,4 +153,35 @@ static inline ic_status t_measure_mask_ex_u8(const uint8_t *g, int w, int h, ptr
     return sharp_mask_ex(&im, mask, exclude, iso, flags, out, ex, tiles, tiles_cap, dbg);
 }
 
+/* the RAW feature calls over the old argument lists (the table size or a status; a(ISO) as a double) */
+static inline int t_raw_noise_table(int cap, double *iso, double *a)
+{
+    int32_t n = 0;
+    ic_status rc = sharp_raw_noise_table(cap, iso, a, &n);
+    return rc == IC_OK ? (int)n : (int)rc;
+}
+static inline double t_raw_noise_a(double iso, const sharp_raw_noise *table)
+{
+    double v = 0;
+    sharp_raw_noise_a(iso, table, &v);
+    return v;
+}
+static inline ic_image t_cfa_u16(const uint16_t *p, int w, int h, ptrdiff_t stride)
+{
+    ic_image im = {(void *)p, w, h, stride, IC_U16, IC_CFA_RGGB};
+    return im;
+}
+static inline ic_status t_raw_ob_variance(const uint16_t *ob, int w, int h, ptrdiff_t stride, int cfa, double var[4])
+{
+    ic_image im = t_cfa_u16(ob, w, h, stride);
+    return sharp_raw_ob_variance(ob ? &im : nullptr, cfa, var);
+}
+static inline ic_status t_raw_lum_features(const uint16_t *win, int w, int h, ptrdiff_t stride, int cfa,
+                                           const double black[4], const double ob_var[4], double iso,
+                                           const sharp_raw_noise *noise, int threads, sharp_rawfeat *out)
+{
+    ic_image im = t_cfa_u16(win, w, h, stride);
+    return sharp_raw_lum_features(win ? &im : nullptr, cfa, black, ob_var, iso, noise, threads, out);
+}
+
 #endif
