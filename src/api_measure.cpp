@@ -83,7 +83,7 @@ SHARP_API const char *sharp_last_error(void) { return ic::last_error(); }
 
 /* TEMPORARY, removed with the last ABI 4 commit: bit n is set when domain n of tools/parity_cases.py DOMAINS has
  * its ABI 4 form, so the parity adapter can drive a library that is part way through the conversion. */
-SHARP_API int32_t sharp_abi4_wip(void) { return 1023; }
+SHARP_API int32_t sharp_abi4_wip(void) { return 2047; }
 
 SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset)
 {

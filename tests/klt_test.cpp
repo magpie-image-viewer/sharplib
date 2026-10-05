@@ -98,7 +98,7 @@ static Out run(const std::vector<std::vector<uint8_t>> &fr, int w, int h, const 
     if (o.rc) return o;
     const auto t0 = std::chrono::steady_clock::now();
     for (const auto &f : fr) {
-        o.rc = sharp_klt_push(k, f.data(), w);
+        o.rc = t_klt_push(k, f.data(), w, h, w);
         if (o.rc) break;
     }
     if (!o.rc) o.rc = sharp_klt_finish(k, &o.info);
@@ -118,7 +118,6 @@ int main()
 {
     sharp_klt_params dp;
     sharp_klt_params_default(&dp);
-    CHECK(sharp_klt_version() == SHARP_KLT_VERSION, "version");
     CHECK(dp.reduce == 2 && dp.cell == 32 && dp.win == 15 && dp.levels == 4 && dp.seeds == 3 && dp.hwin == 2 &&
               dp.min_pts == 3,
           "defaults");
@@ -215,15 +214,15 @@ int main()
         CHECK(sharp_klt_open(w, h, &bad, &k) == SHARP_E_ARG, "nan");
         CHECK(sharp_klt_open(w, h, &dp, &k) == 0 && k, "open");
         std::vector<uint8_t> fr((size_t)w * h, 100);
-        CHECK(sharp_klt_push(k, nullptr, w) == SHARP_E_ARG, "push null");
-        CHECK(sharp_klt_push(k, fr.data(), w - 1) == SHARP_E_ARG, "push short stride");
+        CHECK(t_klt_push(k, nullptr, w, h, w) == SHARP_E_ARG, "push null");
+        CHECK(t_klt_push(k, fr.data(), w, h, w - 1) == SHARP_E_ARG, "push short stride");
         sharp_klt_info in;
         CHECK(sharp_klt_finish(k, &in) == SHARP_E_ARG, "finish with no frame");
         CHECK(sharp_klt_get(k, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == SHARP_E_ARG,
               "get before finish");
-        CHECK(sharp_klt_push(k, fr.data(), w) == 0 && sharp_klt_push(k, fr.data(), w) == 0, "flat frames");
+        CHECK(t_klt_push(k, fr.data(), w, h, w) == 0 && t_klt_push(k, fr.data(), w, h, w) == 0, "flat frames");
         CHECK(sharp_klt_finish(k, &in) == 0 && in.frames == 2 && in.blobs == 0, "flat finish");
-        CHECK(sharp_klt_push(k, fr.data(), w) == SHARP_E_ARG, "push after finish");
+        CHECK(t_klt_push(k, fr.data(), w, h, w) == SHARP_E_ARG, "push after finish");
         sharp_klt_close(k);
         sharp_klt_close(nullptr);
     }

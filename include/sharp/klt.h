@@ -11,7 +11,6 @@ extern "C" {
 
 /* Point Trails and Motion Blobs (prototype): a multi-frame pyramidal Lucas-Kanade (KLT) point tracker with a
  * background fit per frame step and a grouping of the points that move against the background (src/klt_core.cpp).
- * Does not touch SHARP_VERSION; absent in older libraries: a caller probes the symbol (sharp_klt_open).
  *   The caller opens a tracker for frames of one size and pushes the grey frames of a burst in order. The
  *   tracker reduces each frame by `reduce`, tracks Shi-Tomasi corners (one per `cell` bucket, so the points
  *   cover the frame) from frame to frame with forward-backward checking, and seeds each step with the global
@@ -22,7 +21,6 @@ extern "C" {
  *   residual velocity) into blobs with ids that are stable across frames. All lengths below and in the
  *   results are input px (the pushed frame's px) unless a field says otherwise; velocities are px per frame
  *   step. Not thread safe per handle; handles are independent. */
-#define SHARP_KLT_VERSION 1
 #define SHARP_KLT_MAX_SEEDS 4
 typedef struct sharp_klt sharp_klt;
 
@@ -84,21 +82,20 @@ typedef struct sharp_klt_blob {
     int held; /* 1 when the blob stays near its image position while the background moves (|a| < 0.35 |v|) */
 } sharp_klt_blob;
 
-SHARP_API int sharp_klt_version(void);
-SHARP_API void sharp_klt_params_default(sharp_klt_params *p);
+SHARP_API ic_status sharp_klt_params_default(sharp_klt_params *p);
 
-/* sharp_klt_open: a tracker for width x height grey frames; params NULL = defaults. Returns SHARP_OK and a
- * handle in *out (free it with sharp_klt_close), SHARP_E_ARG, SHARP_E_SMALL (a frame under 8 cells wide or
- * high on the working scale) or SHARP_E_NOMEM. */
-SHARP_API int sharp_klt_open(int width, int height, const sharp_klt_params *params, sharp_klt **out);
+/* sharp_klt_open: a tracker for width x height grey frames; params NULL = defaults. Returns IC_OK and a
+ * handle in *out (free it with sharp_klt_close), IC_E_ARG, IC_E_SMALL (a frame under 8 cells wide or
+ * high on the working scale) or IC_E_NOMEM. */
+SHARP_API ic_status sharp_klt_open(int32_t width, int32_t height, const sharp_klt_params *params, sharp_klt **out);
 
-/* sharp_klt_push: the next frame (uint8 grey, row stride `stride` bytes, may be negative). Returns SHARP_OK,
- * SHARP_E_ARG (also after sharp_klt_finish) or SHARP_E_NOMEM. The first frame only seeds points. */
-SHARP_API int sharp_klt_push(sharp_klt *k, const uint8_t *frame, ptrdiff_t stride);
+/* sharp_klt_push: the next frame (IC_GREY, IC_U8, the size given to sharp_klt_open; the stride may be negative).
+ * Returns IC_OK, IC_E_ARG (also after sharp_klt_finish) or IC_E_NOMEM. The first frame only seeds points. */
+SHARP_API ic_status sharp_klt_push(sharp_klt *k, const ic_image *frame);
 
-/* sharp_klt_finish: group the points into blobs and fill *info. Needs at least 2 frames (SHARP_E_ARG
+/* sharp_klt_finish: group the points into blobs and fill *info. Needs at least 2 frames (IC_E_ARG
  * otherwise). No frame can be pushed afterwards. */
-SHARP_API int sharp_klt_finish(sharp_klt *k, sharp_klt_info *info);
+SHARP_API ic_status sharp_klt_finish(sharp_klt *k, sharp_klt_info *info);
 
 /* sharp_klt_get: copy the results out (after sharp_klt_finish; every pointer may be NULL to skip it).
  * x, y, res: tracks x frames floats, row-major by track (NaN where the track does not exist: before it
@@ -107,8 +104,8 @@ SHARP_API int sharp_klt_finish(sharp_klt *k, sharp_klt_info *info);
  * blob:      tracks x frames ints: -1 no point, 0 background (or no moving evidence), -2 moving point that
  *            belongs to no blob, k > 0 the id of the blob the point is in;
  * steps:     frames - 1 records; blobs: info.blobs records, ordered by frame, then by id. */
-SHARP_API int sharp_klt_get(const sharp_klt *k, float *x, float *y, float *res, int32_t *blob, sharp_klt_step *steps,
-                            sharp_klt_blob *blobs);
+SHARP_API ic_status sharp_klt_get(const sharp_klt *k, float *x, float *y, float *res, int32_t *blob,
+                                  sharp_klt_step *steps, sharp_klt_blob *blobs);
 SHARP_API void sharp_klt_close(sharp_klt *k);
 
 #ifdef __cplusplus

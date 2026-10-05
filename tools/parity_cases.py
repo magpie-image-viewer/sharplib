@@ -992,6 +992,13 @@ SIGS4 = {
         'sharp_mh_params_default': ('i', 'p'),
         'sharp_motion_mh': ('i', 'p p p p p p p p'),
     },
+    'klt': {
+        'sharp_klt_params_default': ('i', 'p'),
+        'sharp_klt_open': ('i', 'i i p p'),
+        'sharp_klt_push': ('i', 'p p'),
+        'sharp_klt_finish': ('i', 'p p'),
+        'sharp_klt_get': ('i', 'p p p p p p p'),
+    },
     'track': {
         'sharp_track_match': ('i', 'p p p f f f f p i p'),
         'sharp_track_peaks': ('i', 'p p p f f f f p i i p p'),
@@ -1478,6 +1485,51 @@ class Abi4(Abi3):
             C.addressof(ia), C.addressof(ib), pp, _p(vx), _p(vy), _p(ncc), _p(hyp), _sref(info2)
         )  # fmt: skip
         res.update(rc=np.int32(self.legacy(rc)), vx=vx, vy=vy, ncc=ncc, hyp=hyp, **sdict(info2))
+        return res
+
+    def klt_params_default(self):
+        if not self.converted('klt'):
+            return super().klt_params_default()
+        p = KltParams()
+        self.lib.sharp_klt_params_default(_sref(p))
+        return sdict(p)
+
+    def klt_run(self, frames, params=None):
+        if not self.converted('klt'):
+            return super().klt_run(frames, params)
+        h, w = frames[0].shape
+        par = None
+        if params is not None:
+            par = KltParams()
+            self.lib.sharp_klt_params_default(_sref(par))
+            sfill(par, params)
+        k = C.c_void_p()
+        res = {}
+        rc = self.lib.sharp_klt_open(w, h, None if par is None else _sref(par), C.addressof(k))
+        res['rc_open'] = np.int32(self.legacy(rc))
+        if rc != 0:
+            return res
+        try:
+            pushes = []
+            for f in frames:
+                fa = _contig(f, np.uint8)
+                fi = _img(fa)
+                pushes.append(self.legacy(self.lib.sharp_klt_push(k, C.addressof(fi))))
+            res['rc_push'] = np.array(pushes, np.int32)
+            info = KltInfo()
+            res['rc_finish'] = np.int32(self.legacy(self.lib.sharp_klt_finish(k, _sref(info))))
+            res.update({'info.' + n: v for n, v in sdict(info).items()})
+            nt, nf = info.tracks, info.frames
+            x, y, r = (np.zeros(nt * nf, np.float32) for _ in range(3))
+            blob = np.zeros(nt * nf, np.int32)
+            steps, blobs = (KltStep * max(nf - 1, 1))(), (KltBlob * max(info.blobs, 1))()
+            rg = self.lib.sharp_klt_get(k, _p(x), _p(y), _p(r), _p(blob), C.addressof(steps), C.addressof(blobs))
+            res['rc_get'] = np.int32(self.legacy(rg))
+            res.update(x=x.reshape(nt, nf), y=y.reshape(nt, nf), res=r.reshape(nt, nf), blob=blob.reshape(nt, nf))
+            res.update(struct_columns(KltStep, C.addressof(steps), nf - 1, 'step.'))
+            res.update(struct_columns(KltBlob, C.addressof(blobs), info.blobs, 'blob.'))
+        finally:
+            self.lib.sharp_klt_close(k)
         return res
 
 

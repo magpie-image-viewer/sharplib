@@ -8,11 +8,12 @@
 
 /* ---- C ABI ----------------------------------------------------------------------------------------- */
 
-extern "C" SHARP_API int sharp_klt_version(void) { return SHARP_KLT_VERSION; }
-
-extern "C" SHARP_API void sharp_klt_params_default(sharp_klt_params *p)
+extern "C" SHARP_API ic_status sharp_klt_params_default(sharp_klt_params *p)
 {
-    if (!p) return;
+    if (!p) {
+        ic::set_error("null argument");
+        return IC_E_ARG;
+    }
     p->reduce = 2;
     p->cell = 32;
     p->win = 15;
@@ -35,6 +36,7 @@ extern "C" SHARP_API void sharp_klt_params_default(sharp_klt_params *p)
     p->min_pts = 3;
     p->max_area = 0.45f;
     p->gap = 1;
+    return IC_OK;
 }
 
 static bool klt_params_ok(const sharp_klt_params &p)
@@ -49,7 +51,7 @@ static bool klt_params_ok(const sharp_klt_params &p)
            std::isfinite(p.max_area) && p.gap >= 0 && p.gap <= 16;
 }
 
-extern "C" SHARP_API int sharp_klt_open(int width, int height, const sharp_klt_params *params, sharp_klt **out)
+static int klt_open(int width, int height, const sharp_klt_params *params, sharp_klt **out)
 {
     if (!out) return SHARP_E_ARG;
     *out = nullptr;
@@ -84,7 +86,7 @@ extern "C" SHARP_API int sharp_klt_open(int width, int height, const sharp_klt_p
     }
 }
 
-extern "C" SHARP_API int sharp_klt_push(sharp_klt *k, const uint8_t *frame, ptrdiff_t stride)
+static int klt_push(sharp_klt *k, const uint8_t *frame, ptrdiff_t stride)
 {
     if (!k || !frame || k->finished) return SHARP_E_ARG;
     const ptrdiff_t as = stride < 0 ? -stride : stride;
@@ -114,7 +116,7 @@ extern "C" SHARP_API int sharp_klt_push(sharp_klt *k, const uint8_t *frame, ptrd
     }
 }
 
-extern "C" SHARP_API int sharp_klt_finish(sharp_klt *k, sharp_klt_info *info)
+static int klt_finish(sharp_klt *k, sharp_klt_info *info)
 {
     if (!k || !info || k->nframes < 2) return SHARP_E_ARG;
     try {
@@ -137,8 +139,8 @@ extern "C" SHARP_API int sharp_klt_finish(sharp_klt *k, sharp_klt_info *info)
     }
 }
 
-extern "C" SHARP_API int sharp_klt_get(const sharp_klt *k, float *x, float *y, float *res, int32_t *blob,
-                                       sharp_klt_step *steps, sharp_klt_blob *blobs)
+static int klt_get(const sharp_klt *k, float *x, float *y, float *res, int32_t *blob, sharp_klt_step *steps,
+                   sharp_klt_blob *blobs)
 {
     if (!k || !k->finished) return SHARP_E_ARG;
     const int n = k->nframes;
@@ -161,3 +163,30 @@ extern "C" SHARP_API int sharp_klt_get(const sharp_klt *k, float *x, float *y, f
 }
 
 extern "C" SHARP_API void sharp_klt_close(sharp_klt *k) { delete k; }
+
+extern "C" SHARP_API ic_status sharp_klt_open(int32_t width, int32_t height, const sharp_klt_params *params,
+                                              sharp_klt **out)
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(klt_open(width, height, params, out)); });
+}
+
+extern "C" SHARP_API ic_status sharp_klt_push(sharp_klt *k, const ic_image *frame)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(k && frame, "null argument");
+        const auto v = sharp::view_of<uint8_t>(frame, IC_GREY);
+        ic::require(v.width == k->W && v.height == k->H, "the frame differs in size from the tracker's");
+        return sharp::to_status(klt_push(k, v.data, v.stride));
+    });
+}
+
+extern "C" SHARP_API ic_status sharp_klt_finish(sharp_klt *k, sharp_klt_info *info)
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(klt_finish(k, info)); });
+}
+
+extern "C" SHARP_API ic_status sharp_klt_get(const sharp_klt *k, float *x, float *y, float *res, int32_t *blob,
+                                             sharp_klt_step *steps, sharp_klt_blob *blobs)
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(klt_get(k, x, y, res, blob, steps, blobs)); });
+}

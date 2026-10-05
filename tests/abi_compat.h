@@ -227,4 +227,11 @@ static inline ic_status t_motion_mh(const uint8_t *a, const uint8_t *b, int w, i
     return sharp_motion_mh(a ? &ia : nullptr, b ? &ib : nullptr, params, vx, vy, ncc, hyp, info);
 }
 
+/* the tracker's push over the old argument list */
+static inline ic_status t_klt_push(sharp_klt *k, const uint8_t *frame, int w, int h, ptrdiff_t stride)
+{
+    ic_image im = t_grey_u8(frame, w, h, stride);
+    return sharp_klt_push(k, frame ? &im : nullptr);
+}
+
 #endif
