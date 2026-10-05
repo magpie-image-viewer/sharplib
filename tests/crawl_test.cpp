@@ -69,7 +69,7 @@ int main()
     const float off[4] = {truth[0] + 18, truth[1] - 12, truth[2] + 18, truth[3] - 12};
     int rc =
         t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, mask.data(), 64, 64);
-    CHECK(rc == SHARP_OK, "offset crawl rc %d", rc);
+    CHECK(rc == IC_OK, "offset crawl rc %d", rc);
     CHECK(r.conf > 0, "offset crawl conf %g", r.conf);
     CHECK(iou(r.box, truth) >= 0.7f, "offset crawl box (%g %g %g %g) IoU %g", r.box[0], r.box[1], r.box[2], r.box[3],
           iou(r.box, truth));
@@ -83,14 +83,14 @@ int main()
     sharp_crawl_res r2;
     rc =
         t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, mask.data(), 64, 64, off2, 0.5f, 0.15f, 320, &r2, nullptr, 0, 0);
-    CHECK(rc == SHARP_OK && r2.conf > 0 && iou(r2.box, truth) >= 0.7f, "prior crawl rc %d conf %g IoU %g", rc, r2.conf,
+    CHECK(rc == IC_OK && r2.conf > 0 && iou(r2.box, truth) >= 0.7f, "prior crawl rc %d conf %g IoU %g", rc, r2.conf,
           iou(r2.box, truth));
 
     /* plain background: nothing, or nothing that looks like the ellipse */
     const float bg[4] = {20, 200, 100, 280};
     rc = t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, bg, 0.5f, 0.15f, 320, &r, nullptr, 0, 0);
-    CHECK(rc == SHARP_OK || rc < 0, "background crawl rc %d", rc);
-    if (rc == SHARP_OK && r.conf > 0)
+    CHECK(rc == IC_OK || rc < 0, "background crawl rc %d", rc);
+    if (rc == IC_OK && r.conf > 0)
         CHECK(iou(r.box, truth) < 0.1f, "background crawl reached the ellipse, IoU %g", iou(r.box, truth));
 
     /* hostile arguments */
@@ -107,8 +107,8 @@ int main()
     for (const auto &b : bad) {
         rc =
             t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, b, 0.5f, 0.15f, 320, &r, mask.data(), 64, 64);
-        CHECK(rc == SHARP_OK || rc < 0, "box (%g %g %g %g) rc %d", b[0], b[1], b[2], b[3], rc);
-        if (rc == SHARP_OK && r.conf > 0)
+        CHECK(rc == IC_OK || rc < 0, "box (%g %g %g %g) rc %d", b[0], b[1], b[2], b[3], rc);
+        if (rc == IC_OK && r.conf > 0)
             CHECK(r.box[0] >= 0 && r.box[1] >= 0 && r.box[2] <= W && r.box[3] <= H, "box outside the frame");
     }
     const float gs[] = {-1.f, 9.f, nan}, ds[] = {-0.1f, 3.f, nan};
@@ -140,7 +140,7 @@ int main()
           "mask height 0 accepted");
     /* a tiny image */
     rc = t_crawl_at(img.data(), 4, 4, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0);
-    CHECK(rc == SHARP_OK || rc < 0, "tiny image rc %d", rc);
+    CHECK(rc == IC_OK || rc < 0, "tiny image rc %d", rc);
 
     printf("%s (%d failures)\n", fails ? "FAIL" : "OK", fails);
     return fails ? 1 : 0;

@@ -221,9 +221,17 @@ static bool write_file(const char *path, const std::vector<uint8_t> &v)
 
 int main()
 {
-    printf("sharp %d, best isa %s\n", sharp_version(), sharp_isa_name(t_get_isa()));
+    printf("sharp %d, best isa %s\n", (int)sharp_abi_version(), sharp_isa_name(t_get_isa()));
     const int W = 700, H = 520;
     int box[4] = {60, 40, 640, 480};
+
+    /* --- ABI version and structure sizes --- */
+    CHECK(sharp_abi_version() == SHARP_ABI_VERSION && SHARP_ABI_VERSION == 4, "abi version");
+    CHECK(sharp_struct_size(SHARP_STRUCT_FEATURES) == (int32_t)sizeof(sharp_features), "features size");
+    CHECK(sharp_struct_size(SHARP_STRUCT_DEBUG) == (int32_t)sizeof(sharp_debug), "debug size");
+    CHECK(sharp_struct_size(SHARP_STRUCT_MODEL) == (int32_t)sizeof(sharp_model), "model size");
+    CHECK(sharp_struct_size(SHARP_STRUCT_CRAWL) == (int32_t)sizeof(sharp_crawl_res), "crawl size");
+    CHECK(sharp_struct_size(0) == 0 && sharp_struct_size(1000) == 0, "unknown struct id");
 
     /* --- ISA agreement (within a tolerance: reductions differ in order, the AVX-512 unit may use FMA) --- */
     sharp_model mdef;
@@ -475,7 +483,7 @@ int main()
         auto img = scene(W, H, 1.0, 2.0f);
         sharp_features f;
         int small[4] = {10, 10, 30, 30};
-        CHECK(t_measure_u8(img.data(), W, H, W, small, 0, &f) == SHARP_E_SMALL, "small box");
+        CHECK(t_measure_u8(img.data(), W, H, W, small, 0, &f) == IC_E_SMALL, "small box");
         int outside[4] = {-100, -100, 200, 200};
         CHECK(t_measure_u8(img.data(), W, H, W, outside, 0, &f) == 0 && f.box.x0 == 0 && f.box.y0 == 0, "clipped box");
         int huge[4] = {-5000 + W / 2, -5000 + H / 2, 5000 + W / 2, 5000 + H / 2};
@@ -487,7 +495,7 @@ int main()
         t_measure_u8(img.data(), W, H, W, box, 800, &a);
         t_measure_u8(wide.data(), W, H, W + 37, box, 800, &b);
         CHECK(same(a.es_q75, b.es_q75) && same(a.hf_snr, b.hf_snr) && same(a.ob_med, b.ob_med), "stride");
-        CHECK(t_set_isa(99) == SHARP_E_ARG, "bad isa");
+        CHECK(t_set_isa(99) == IC_E_ARG, "bad isa");
         t_set_isa(-1);
         /* flat image: no edges */
         std::vector<uint8_t> flat((size_t)W * H, 128);

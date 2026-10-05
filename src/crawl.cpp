@@ -267,7 +267,7 @@ static ic_status crawl_api(const ic_image *rgb, const ic_image *prior, const flo
         ic::require(rgb && box && out, "null argument");
         const auto v = sharp::view_of<const uint8_t>(rgb, IC_RGB8);
         ic::require(v.stride > 0, "the stride of an RGB image must be positive");
-        ic::ImageView<const uint8_t> pv{}, mv{};
+        ic::ImageView<const uint8_t> pv{};
         if (prior) pv = sharp::view_of<const uint8_t>(prior, IC_GREY);
         ic::ImageView<uint8_t> mo{};
         if (mask) mo = sharp::view_of<uint8_t>(mask, IC_GREY);

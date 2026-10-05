@@ -44,7 +44,7 @@ import _paths
 
 # ---------------------------------------------------------------------------------------------- structures
 _NP = {C.c_int: np.int32, C.c_float: np.float32, C.c_double: np.float64, C.c_uint8: np.uint8, C.c_int32: np.int32}
-_T = {'i': C.c_int, 'f': C.c_float, 'd': C.c_double, 'u8': C.c_uint8, 'p': C.c_void_p}
+_T = {'i': C.c_int, 'f': C.c_float, 'd': C.c_double, 'u8': C.c_uint8, 'p': C.c_void_p, 'z': C.c_size_t, 'q': C.c_int64}
 _STRUCTS = {}
 
 
@@ -101,6 +101,7 @@ SubjectFeaturesEx = _struct(
     'f:reject_ms i[8]:reserved',
 )
 MaskTile = _struct('MaskTile', 'i:grid i[4]:box f:es_c f:es_n f:cover f:occ_frac i:rejected')
+Blob = _struct('Blob', 'p:data z:size q:offset')  # the header of sharp_cr3_jpeg's result; layout check only
 RawNoise = _struct('RawNoise', 'i:n p:iso p:a')
 RawFeat = _struct(
     'RawFeat',
@@ -167,6 +168,8 @@ def sdict(s, prefix=''):
         if typ is C.c_void_p:
             continue
         v = getattr(s, name)
+        if name == 'version' and type(s) is Features:
+            v = 3  # ABI 4 stores SHARP_ABI_VERSION here; the references keep the ABI 3 value
         key = prefix + keys.get(name, name)
         if issubclass(typ, C.Structure):
             out.update(sdict(v, prefix + name + '.'))
@@ -1054,9 +1057,7 @@ class Abi4(Abi3):
 
     def __init__(self, lib):
         super().__init__(lib)
-        self._wip = lib.sharp_abi4_wip() if hasattr(lib, 'sharp_abi4_wip') else 0
-        if hasattr(lib, 'sharp_abi_version'):
-            self._wip = (1 << len(DOMAINS)) - 1
+        self._wip = (1 << len(DOMAINS)) - 1 if hasattr(lib, 'sharp_abi_version') else 0
         for domain, sigs in SIGS4.items():
             if self.converted(domain):
                 for name, (res, args) in sigs.items():

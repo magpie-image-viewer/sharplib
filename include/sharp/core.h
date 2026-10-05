@@ -18,9 +18,10 @@
 #define SHARP_API __attribute__((visibility("default")))
 #endif
 
-/* 3: sharp_features gained tx, tx_ok, tx_s, p_tex (appended). A caller that allocates sharp_features
- * itself must check sharp_version() == SHARP_VERSION before measuring. */
-#define SHARP_VERSION 3
+/* The ABI version. 4: every export takes ic_image / ic_box and returns an ic_status. A caller checks
+ * sharp_abi_version() == SHARP_ABI_VERSION at load time, and sharp_struct_size(id) == sizeof(struct) for the
+ * structures it allocates itself, before measuring. */
+#define SHARP_ABI_VERSION 4
 
 #define SHARP_ISA_SCALAR 0
 #define SHARP_ISA_AVX2 1
@@ -48,7 +49,42 @@
 extern "C" {
 #endif
 
-SHARP_API int sharp_version(void);
+SHARP_API int32_t sharp_abi_version(void);
+
+/* Structures whose size sharp_struct_size reports. The ids never change; new structures are appended. */
+enum sharp_struct {
+    SHARP_STRUCT_FEATURES = 1, /* sharp_features */
+    SHARP_STRUCT_DEBUG,        /* sharp_debug */
+    SHARP_STRUCT_MASK_EX,      /* sharp_subject_features_ex */
+    SHARP_STRUCT_DN_PARAMS,    /* sharp_dn_params */
+    SHARP_STRUCT_MH_PARAMS,    /* sharp_mh_params */
+    SHARP_STRUCT_KLT_PARAMS,   /* sharp_klt_params */
+    SHARP_STRUCT_KLT_RESULT,   /* sharp_klt_blob, the per-frame result record of sharp_klt_get */
+    SHARP_STRUCT_PDIFF_PARAMS, /* sharp_pdiff_params */
+    SHARP_STRUCT_PDIFF_RESULT, /* sharp_pdiff_blob, the per-frame result record of sharp_pdiff_get */
+    SHARP_STRUCT_DEFOCUS_PARAMS, /* sharp_defocus_params */
+    SHARP_STRUCT_CRAWL,        /* sharp_crawl_res */
+    SHARP_STRUCT_MODEL,        /* sharp_model */
+    SHARP_STRUCT_DEBUG_TILE,   /* sharp_debug_tile */
+    SHARP_STRUCT_DEBUG_POINT,  /* sharp_debug_point */
+    SHARP_STRUCT_SUBJECT_FEATURES, /* sharp_subject_features */
+    SHARP_STRUCT_MASK_TILE,    /* sharp_mask_tile */
+    SHARP_STRUCT_SUBJECT,      /* sharp_subject */
+    SHARP_STRUCT_BLOB,         /* sharp_blob */
+    SHARP_STRUCT_RAW_NOISE,    /* sharp_raw_noise */
+    SHARP_STRUCT_RAWFEAT,      /* sharp_rawfeat */
+    SHARP_STRUCT_DN_INFO,      /* sharp_dn_info */
+    SHARP_STRUCT_MH_INFO,      /* sharp_mh_info */
+    SHARP_STRUCT_KLT_INFO,     /* sharp_klt_info */
+    SHARP_STRUCT_KLT_STEP,     /* sharp_klt_step */
+    SHARP_STRUCT_PDIFF_INFO,   /* sharp_pdiff_info */
+    SHARP_STRUCT_PDIFF_FRAME,  /* sharp_pdiff_frame */
+    SHARP_STRUCT_PDIFF_TARGET, /* sharp_pdiff_target */
+    SHARP_STRUCT_DEFOCUS_INFO, /* sharp_defocus_info */
+    SHARP_STRUCT_DEFOCUS_CUE   /* sharp_defocus_cue */
+};
+/* sizeof of one of the structures above as this library was built, in bytes; 0 for an unknown id. */
+SHARP_API int32_t sharp_struct_size(int32_t id);
 /* Message of the calling thread's last failed call ("" after a success). The pointer stays valid until the
  * thread's next call into sharp. */
 SHARP_API const char *sharp_last_error(void);

@@ -22,7 +22,7 @@ extern "C" {
  * pixel i covers [i, i + 1).
  *
  * A caller checks sharp_debug.version against SHARP_DEBUG_VERSION, since sharp_debug embeds sharp_features.
- * Version 2 (SHARP_VERSION 3): sharp_features with the texture fields; grain_measured, grain_limit,
+ * Version 2 (ABI 3): sharp_features with the texture fields; grain_measured, grain_limit,
  * tex_energy, tex_grain, tex_fallback added; z / terms NaN when p_sharp comes from the texture fallback.
  * Version 3 (independent x / y grid offsets): the fields of version 2 keep their places and meaning for the
  * diagonal grids; the grid fields (n_grid, grid_*) are appended at the end of sharp_debug, so the struct is

@@ -39,8 +39,12 @@ def store():
 def load(path):
     """-> (CDLL, ABI number): sharp_abi_version when the library has it, else sharp_version"""
     lib = C.CDLL(os.path.abspath(path))
-    lib.sharp_version.restype = C.c_int
-    abi = lib.sharp_abi_version() if hasattr(lib, 'sharp_abi_version') else lib.sharp_version()
+    if hasattr(lib, 'sharp_abi_version'):
+        lib.sharp_abi_version.restype = C.c_int32
+        abi = lib.sharp_abi_version()
+    else:
+        lib.sharp_version.restype = C.c_int
+        abi = lib.sharp_version()
     return lib, abi
 
 

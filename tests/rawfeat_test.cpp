@@ -276,32 +276,28 @@ int main()
         auto m = mosaic(64, 48, 0, 6.0);
         sharp_rawfeat f;
         const double nanb[4] = {NAN, 0, 0, 0};
-        CHECK(t_raw_lum_features(nullptr, 64, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "NULL win");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, 1, nullptr) == SHARP_E_ARG,
-              "NULL out");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 63, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG,
-              "short stride");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 4, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "cfa 4");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, nanb, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "NaN black");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, nullptr, 800, nullptr, 1, &f) == SHARP_E_ARG,
-              "NULL ob");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 0, nullptr, 1, &f) == SHARP_E_ARG, "iso 0");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, NAN, nullptr, 1, &f) == SHARP_E_ARG, "iso NaN");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, -1, &f) == SHARP_OK,
+        CHECK(t_raw_lum_features(nullptr, 64, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == IC_E_ARG, "NULL win");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, 1, nullptr) == IC_E_ARG, "NULL out");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 63, 0, black, ob, 800, nullptr, 1, &f) == IC_E_ARG, "short stride");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 4, black, ob, 800, nullptr, 1, &f) == IC_E_ARG, "cfa 4");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, nanb, ob, 800, nullptr, 1, &f) == IC_E_ARG, "NaN black");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, nullptr, 800, nullptr, 1, &f) == IC_E_ARG, "NULL ob");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 0, nullptr, 1, &f) == IC_E_ARG, "iso 0");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, NAN, nullptr, 1, &f) == IC_E_ARG, "iso NaN");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, -1, &f) == IC_OK,
               "threads -1 means all cores");
-        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, &tbad, 1, &f) == SHARP_E_ARG, "bad table");
-        CHECK(t_raw_lum_features(m.data(), 64, 7, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_SMALL &&
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, &tbad, 1, &f) == IC_E_ARG, "bad table");
+        CHECK(t_raw_lum_features(m.data(), 64, 7, 64, 0, black, ob, 800, nullptr, 1, &f) == IC_E_SMALL &&
                   f.width == 64 && f.height == 6 && std::isnan(f.lum_r2post) && std::isnan(f.lum_z2_log10),
               "small window");
-        CHECK(t_raw_lum_features(m.data(), 9, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_OK && f.width == 8 &&
+        CHECK(t_raw_lum_features(m.data(), 9, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == IC_OK && f.width == 8 &&
                   f.height == 48 && std::isfinite(f.lum_z2_log10),
               "9 px wide window uses 8");
         double v[4];
-        CHECK(t_raw_ob_variance(m.data(), 1, 48, 64, 0, v) == SHARP_E_SMALL, "ob too narrow");
-        CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, -1, v) == SHARP_E_ARG, "ob cfa");
-        CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, 0, nullptr) == SHARP_E_ARG, "ob NULL out");
-        CHECK(t_raw_noise_table(-1, ti, ta) == SHARP_E_ARG && t_raw_noise_table(2, nullptr, ta) == SHARP_E_ARG,
-              "table args");
+        CHECK(t_raw_ob_variance(m.data(), 1, 48, 64, 0, v) == IC_E_SMALL, "ob too narrow");
+        CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, -1, v) == IC_E_ARG, "ob cfa");
+        CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, 0, nullptr) == IC_E_ARG, "ob NULL out");
+        CHECK(t_raw_noise_table(-1, ti, ta) == IC_E_ARG && t_raw_noise_table(2, nullptr, ta) == IC_E_ARG, "table args");
     }
 
     if (fails) {

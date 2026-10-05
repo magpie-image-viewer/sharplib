@@ -282,7 +282,7 @@ static void compare(const char *what, const uint8_t *img, int W, int H, const in
     const int ra = t_measure_u8(img, W, H, W, box, iso, &a);
     const int rb = t_debug_u8(img, W, H, W, box, iso, &b, &d);
     CHECK(ra == rb, "%s: rc %d vs %d", name, ra, rb);
-    if (ra == SHARP_OK && rb == SHARP_OK) {
+    if (ra == IC_OK && rb == IC_OK) {
         CHECK(same_bits(a, b),
               "%s: u8 features differ (es_c50 %.9g/%.9g es_n50 %.9g/%.9g ob_q25 %.9g/%.9g p %.9g/%.9g)", name, a.es_c50,
               b.es_c50, a.es_n50, b.es_n50, a.ob_q25, b.ob_q25, a.p_sharp, b.p_sharp);
@@ -304,7 +304,7 @@ static void compare(const char *what, const uint8_t *img, int W, int H, const in
     const int fa = t_measure_f32(fl.data(), W, H, W, box, iso, &a);
     const int fb = t_debug_f32(fl.data(), W, H, W, box, iso, &b, &d);
     CHECK(fa == fb, "%s: f32 rc %d vs %d", name, fa, fb);
-    if (fa == SHARP_OK && fb == SHARP_OK) {
+    if (fa == IC_OK && fb == IC_OK) {
         CHECK(same_bits(a, b), "%s: f32 features differ", name);
         check_debug(name, b, d, W, H);
     }
@@ -329,7 +329,7 @@ static std::vector<std::string> csv_split(const std::string &line)
 
 int main()
 {
-    printf("sharp %d, debug struct %d, best isa %s\n", sharp_version(), SHARP_DEBUG_VERSION,
+    printf("sharp %d, debug struct %d, best isa %s\n", (int)sharp_abi_version(), SHARP_DEBUG_VERSION,
            sharp_isa_name(t_get_isa()));
     struct Case {
         const char *name;
@@ -400,15 +400,15 @@ int main()
         sharp_debug d;
         memset(&d, 0x5a, sizeof d);
         int small[4] = {10, 10, 30, 30};
-        CHECK(t_debug_u8(img.data(), 300, 200, 300, small, 0, &f, &d) == SHARP_E_SMALL, "small box rc");
+        CHECK(t_debug_u8(img.data(), 300, 200, 300, small, 0, &f, &d) == IC_E_SMALL, "small box rc");
         CHECK(d.crop == nullptr && d.tiles == nullptr && d.edge_c == nullptr && d.n_tiles == 0, "small box: buffers");
         sharp_free_debug(&d);
-        CHECK(t_debug_u8(nullptr, 300, 200, 300, small, 0, &f, &d) == SHARP_E_ARG, "null image rc");
+        CHECK(t_debug_u8(nullptr, 300, 200, 300, small, 0, &f, &d) == IC_E_ARG, "null image rc");
         int box[4] = {20, 20, 280, 180};
-        CHECK(t_debug_u8(img.data(), 300, 200, 300, box, 0, &f, nullptr) == SHARP_E_ARG, "null dbg rc");
+        CHECK(t_debug_u8(img.data(), 300, 200, 300, box, 0, &f, nullptr) == IC_E_ARG, "null dbg rc");
         sharp_free_debug(nullptr);
         for (int i = 0; i < 20; i++) { /* repeated use: every call's buffers released (ASan / leak check) */
-            CHECK(t_debug_u8(img.data(), 300, 200, 300, box, 800, &f, &d) == SHARP_OK, "repeat %d", i);
+            CHECK(t_debug_u8(img.data(), 300, 200, 300, box, 800, &f, &d) == IC_OK, "repeat %d", i);
             sharp_free_debug(&d);
         }
     }

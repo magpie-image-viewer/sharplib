@@ -256,7 +256,7 @@ int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_features *o
 void init_features(sharp_features *f)
 {
     memset(f, 0, sizeof *f);
-    f->version = SHARP_VERSION;
+    f->version = SHARP_ABI_VERSION;
     f->noise_sigma = f->es_q50 = f->es_q75 = f->es_max = NAN;
     f->hf_snr = f->hp_snr = f->band_energy = f->hp_energy = NAN;
     f->noise_ref = f->es_n50 = f->es_n75 = f->hf_n = f->hp_n = f->es_c50 = f->es_c75 = NAN;

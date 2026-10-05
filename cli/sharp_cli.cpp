@@ -106,7 +106,8 @@ int main(int argc, char **argv)
     }
     int32_t cur = 0;
     sharp_get_isa(&cur);
-    fprintf(stderr, "sharp %d, isa %s (best %s)\n", sharp_version(), sharp_isa_name(cur), sharp_isa_name(best));
+    fprintf(stderr, "sharp ABI %d, isa %s (best %s)\n", (int)sharp_abi_version(), sharp_isa_name(cur),
+            sharp_isa_name(best));
     if (one) {
         if (pos.size() < 5) {
             fprintf(stderr, "usage: --one FILE x0 y0 x1 y1 [iso]\n");

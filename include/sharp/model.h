@@ -20,7 +20,7 @@ extern "C" {
 
 /* All measurements of one region. NaN = not available. */
 typedef struct sharp_features {
-    int version;        /* SHARP_VERSION */
+    int version;        /* SHARP_ABI_VERSION */
     int crop_w, crop_h; /* analysed crop (box + margin, clipped to the image) */
     ic_box box;         /* measured box inside the image (half-open), after clipping / capping */
     /* noise */

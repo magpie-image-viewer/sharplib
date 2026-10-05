@@ -93,7 +93,7 @@ int main()
     Pair p = make_pair(W, H, SX, SY, PX, PY, PS);
     sharp_mh_info info;
     std::memset(&info, 0, sizeof info);
-    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, nullptr, nullptr, nullptr, nullptr, nullptr, &info) == SHARP_OK,
+    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, nullptr, nullptr, nullptr, nullptr, nullptr, &info) == IC_OK,
           "grid query");
     const int nx = info.nx, ny = info.ny;
     CHECK(nx == (W / 2 - 24) / 12 + 1 && ny == (H / 2 - 24) / 12 + 1, "grid %d x %d", nx, ny);
@@ -101,7 +101,7 @@ int main()
     std::vector<float> vx((size_t)nx * ny), vy(vx.size()), ncc(vx.size());
     std::vector<int8_t> hyp(vx.size());
     int rc = t_motion_mh(p.a.data(), p.b.data(), W, H, W, nullptr, vx.data(), vy.data(), ncc.data(), hyp.data(), &info);
-    CHECK(rc == SHARP_OK, "rc %d", rc);
+    CHECK(rc == IC_OK, "rc %d", rc);
     CHECK(info.nx == nx && info.ny == ny, "grid changed");
     CHECK(info.dom >= 0 && info.dom < info.nh, "dom %d of %d", info.dom, info.nh);
     CHECK(info.hyp_dx[info.dom] == SX && info.hyp_dy[info.dom] == SY, "dominant hypothesis (%d, %d), want (%d, %d)",
@@ -140,7 +140,7 @@ int main()
     std::vector<int8_t> hyp2(vx.size());
     sharp_mh_info info2;
     rc = t_motion_mh(p.a.data(), p.b.data(), W, H, W, nullptr, vx2.data(), vy2.data(), nullptr, hyp2.data(), &info2);
-    CHECK(rc == SHARP_OK && vx2 == vx && vy2 == vy && hyp2 == hyp, "a second run differs");
+    CHECK(rc == IC_OK && vx2 == vx && vy2 == vy && hyp2 == hyp, "a second run differs");
     std::vector<uint8_t> fa((size_t)W * H), fb((size_t)W * H);
     for (int y = 0; y < H; y++) {
         std::memcpy(&fa[(size_t)(H - 1 - y) * W], &p.a[(size_t)y * W], W);
@@ -148,7 +148,7 @@ int main()
     }
     rc = t_motion_mh(fa.data() + (size_t)(H - 1) * W, fb.data() + (size_t)(H - 1) * W, W, H, -W, nullptr, vx2.data(),
                      vy2.data(), nullptr, hyp2.data(), &info2);
-    CHECK(rc == SHARP_OK && vx2 == vx && vy2 == vy && hyp2 == hyp, "negative stride differs (rc %d)", rc);
+    CHECK(rc == IC_OK && vx2 == vx && vy2 == vy && hyp2 == hyp, "negative stride differs (rc %d)", rc);
     /* a row stride wider than the image */
     std::vector<uint8_t> wa((size_t)(W + 17) * H), wb((size_t)(W + 17) * H);
     for (int y = 0; y < H; y++) {
@@ -156,57 +156,53 @@ int main()
         std::memcpy(&wb[(size_t)y * (W + 17)], &p.b[(size_t)y * W], W);
     }
     rc = t_motion_mh(wa.data(), wb.data(), W, H, W + 17, nullptr, vx2.data(), vy2.data(), nullptr, nullptr, &info2);
-    CHECK(rc == SHARP_OK && vx2 == vx && vy2 == vy, "wide stride differs (rc %d)", rc);
+    CHECK(rc == IC_OK && vx2 == vx && vy2 == vy, "wide stride differs (rc %d)", rc);
 
     /* ---- no subject, an odd frame size: the shift is still found ---- */
     Pair q = make_pair(641, 483, -18, 14, 0, 0, 0);
     sharp_mh_info qi;
     rc = t_motion_mh(q.a.data(), q.b.data(), 641, 483, 641, nullptr, nullptr, nullptr, nullptr, nullptr, &qi);
-    CHECK(rc == SHARP_OK, "odd size grid query");
+    CHECK(rc == IC_OK, "odd size grid query");
     std::vector<float> qx((size_t)qi.nx * qi.ny), qy(qx.size());
     rc = t_motion_mh(q.a.data(), q.b.data(), 641, 483, 641, nullptr, qx.data(), qy.data(), nullptr, nullptr, &qi);
-    CHECK(rc == SHARP_OK && qi.hyp_dx[qi.dom] == -18 && qi.hyp_dy[qi.dom] == 14, "odd size: (%d, %d)",
-          qi.hyp_dx[qi.dom], qi.hyp_dy[qi.dom]);
+    CHECK(rc == IC_OK && qi.hyp_dx[qi.dom] == -18 && qi.hyp_dy[qi.dom] == 14, "odd size: (%d, %d)", qi.hyp_dx[qi.dom],
+          qi.hyp_dy[qi.dom]);
 
     /* ---- hostile arguments ---- */
     std::vector<float> o(4096);
     std::vector<uint8_t> small(40 * 40, 100);
-    CHECK(t_motion_mh(nullptr, p.b.data(), W, H, W, nullptr, o.data(), o.data(), nullptr, nullptr, &info) ==
-              SHARP_E_ARG,
+    CHECK(t_motion_mh(nullptr, p.b.data(), W, H, W, nullptr, o.data(), o.data(), nullptr, nullptr, &info) == IC_E_ARG,
           "null a");
-    CHECK(t_motion_mh(p.a.data(), nullptr, W, H, W, nullptr, o.data(), o.data(), nullptr, nullptr, &info) ==
-              SHARP_E_ARG,
+    CHECK(t_motion_mh(p.a.data(), nullptr, W, H, W, nullptr, o.data(), o.data(), nullptr, nullptr, &info) == IC_E_ARG,
           "null b");
     CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) ==
-              SHARP_E_ARG,
+              IC_E_ARG,
           "null info");
-    CHECK(t_motion_mh(p.a.data(), p.b.data(), 0, H, W, nullptr, nullptr, nullptr, nullptr, nullptr, &info) ==
-              SHARP_E_ARG,
+    CHECK(t_motion_mh(p.a.data(), p.b.data(), 0, H, W, nullptr, nullptr, nullptr, nullptr, nullptr, &info) == IC_E_ARG,
           "zero width");
     CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W - 1, nullptr, nullptr, nullptr, nullptr, nullptr, &info) ==
-              SHARP_E_ARG,
+              IC_E_ARG,
           "stride below the width");
-    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, nullptr, o.data(), nullptr, nullptr, nullptr, &info) ==
-              SHARP_E_ARG,
+    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, nullptr, o.data(), nullptr, nullptr, nullptr, &info) == IC_E_ARG,
           "vx without vy");
     CHECK(t_motion_mh(small.data(), small.data(), 40, 40, 40, nullptr, o.data(), o.data(), nullptr, nullptr, &info) ==
-              SHARP_E_SMALL,
+              IC_E_SMALL,
           "frame smaller than two blocks");
     sharp_mh_params bad = d;
     bad.block = 3;
-    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == SHARP_E_ARG,
+    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == IC_E_ARG,
           "block 3");
     bad = d;
     bad.step = 0;
-    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == SHARP_E_ARG,
+    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == IC_E_ARG,
           "step 0");
     bad = d;
     bad.hyps = SHARP_MH_MAX_HYP;
-    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == SHARP_E_ARG,
+    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == IC_E_ARG,
           "too many hypotheses");
     bad = d;
     bad.ncc_min = NAN;
-    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == SHARP_E_ARG,
+    CHECK(t_motion_mh(p.a.data(), p.b.data(), W, H, W, &bad, nullptr, nullptr, nullptr, nullptr, &info) == IC_E_ARG,
           "NaN ncc_min");
     /* flat frames: nothing testable, no crash */
     std::vector<uint8_t> flat((size_t)256 * 256, 77);
@@ -214,9 +210,9 @@ int main()
     std::vector<float> fx(400), fy(400);
     std::vector<int8_t> fh(400);
     rc = t_motion_mh(flat.data(), flat.data(), 256, 256, 256, nullptr, nullptr, nullptr, nullptr, nullptr, &fi);
-    CHECK(rc == SHARP_OK && (size_t)fi.nx * fi.ny <= 400, "flat grid");
+    CHECK(rc == IC_OK && (size_t)fi.nx * fi.ny <= 400, "flat grid");
     rc = t_motion_mh(flat.data(), flat.data(), 256, 256, 256, nullptr, fx.data(), fy.data(), nullptr, fh.data(), &fi);
-    bool all_bad = rc == SHARP_OK;
+    bool all_bad = rc == IC_OK;
     for (int i = 0; i < fi.nx * fi.ny; i++) all_bad = all_bad && fh[i] == -1;
     CHECK(all_bad && fi.ok == 0 && fi.fg == 0, "flat frames are not testable");
 
@@ -231,7 +227,7 @@ int main()
         rc = t_motion_mh(big.a.data(), big.b.data(), 2048, 1366, 2048, nullptr, bx.data(), by.data(), nullptr, nullptr,
                          &bi);
         ts.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-        CHECK(rc == SHARP_OK, "big rc %d", rc);
+        CHECK(rc == IC_OK, "big rc %d", rc);
     }
     std::sort(ts.begin(), ts.end());
     CHECK(bi.hyp_dx[bi.dom] == 20 && bi.hyp_dy[bi.dom] == -8, "big: (%d, %d)", bi.hyp_dx[bi.dom], bi.hyp_dy[bi.dom]);

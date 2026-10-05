@@ -200,29 +200,28 @@ int main()
     // 4. hostile arguments
     {
         sharp_klt *k = nullptr;
-        CHECK(sharp_klt_open(0, 100, nullptr, &k) == SHARP_E_ARG, "open w 0");
-        CHECK(sharp_klt_open(100, 100, nullptr, nullptr) == SHARP_E_ARG, "open null out");
-        CHECK(sharp_klt_open(100, 100, nullptr, &k) == SHARP_E_SMALL && !k, "open small");
+        CHECK(sharp_klt_open(0, 100, nullptr, &k) == IC_E_ARG, "open w 0");
+        CHECK(sharp_klt_open(100, 100, nullptr, nullptr) == IC_E_ARG, "open null out");
+        CHECK(sharp_klt_open(100, 100, nullptr, &k) == IC_E_SMALL && !k, "open small");
         sharp_klt_params bad = dp;
         bad.win = 14;
-        CHECK(sharp_klt_open(w, h, &bad, &k) == SHARP_E_ARG, "even window");
+        CHECK(sharp_klt_open(w, h, &bad, &k) == IC_E_ARG, "even window");
         bad = dp;
         bad.reduce = 3;
-        CHECK(sharp_klt_open(w, h, &bad, &k) == SHARP_E_ARG, "reduce 3");
+        CHECK(sharp_klt_open(w, h, &bad, &k) == IC_E_ARG, "reduce 3");
         bad = dp;
         bad.fb_max = NAN;
-        CHECK(sharp_klt_open(w, h, &bad, &k) == SHARP_E_ARG, "nan");
+        CHECK(sharp_klt_open(w, h, &bad, &k) == IC_E_ARG, "nan");
         CHECK(sharp_klt_open(w, h, &dp, &k) == 0 && k, "open");
         std::vector<uint8_t> fr((size_t)w * h, 100);
-        CHECK(t_klt_push(k, nullptr, w, h, w) == SHARP_E_ARG, "push null");
-        CHECK(t_klt_push(k, fr.data(), w, h, w - 1) == SHARP_E_ARG, "push short stride");
+        CHECK(t_klt_push(k, nullptr, w, h, w) == IC_E_ARG, "push null");
+        CHECK(t_klt_push(k, fr.data(), w, h, w - 1) == IC_E_ARG, "push short stride");
         sharp_klt_info in;
-        CHECK(sharp_klt_finish(k, &in) == SHARP_E_ARG, "finish with no frame");
-        CHECK(sharp_klt_get(k, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == SHARP_E_ARG,
-              "get before finish");
+        CHECK(sharp_klt_finish(k, &in) == IC_E_ARG, "finish with no frame");
+        CHECK(sharp_klt_get(k, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == IC_E_ARG, "get before finish");
         CHECK(t_klt_push(k, fr.data(), w, h, w) == 0 && t_klt_push(k, fr.data(), w, h, w) == 0, "flat frames");
         CHECK(sharp_klt_finish(k, &in) == 0 && in.frames == 2 && in.blobs == 0, "flat finish");
-        CHECK(t_klt_push(k, fr.data(), w, h, w) == SHARP_E_ARG, "push after finish");
+        CHECK(t_klt_push(k, fr.data(), w, h, w) == IC_E_ARG, "push after finish");
         sharp_klt_close(k);
         sharp_klt_close(nullptr);
     }

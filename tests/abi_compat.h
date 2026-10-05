@@ -1,20 +1,9 @@
-/* Test-only helpers for the ABI 4 conversion: the old-style ISA calls built on the new out-parameter ones, and the
- * legacy SHARP_E_* codes for the domains that still return them. Each domain's commit moves its tests to IC_E_* and
- * the last commit deletes this header's legacy block. */
+/* Test-only wrappers over the ABI 4 exports: they keep the argument lists the tests were written with (image
+ * pointer, size, stride, box array) and build the ic_image / ic_box. */
 #ifndef SHARP_TESTS_ABI_COMPAT_H
 #define SHARP_TESTS_ABI_COMPAT_H
 
 #include "sharp.h"
-
-#define SHARP_OK 0
-#define SHARP_E_ARG (-1)
-#define SHARP_E_NOMEM (-2)
-#define SHARP_E_SMALL (-3)
-#define SHARP_E_JPEG (-4)
-#define SHARP_E_IO (-5)
-#define SHARP_E_FORMAT (-6)
-#define SHARP_E_HEVC (-7)
-#define SHARP_E_INTERNAL (-8)
 
 /* the path in use, or a negative status */
 static inline int t_get_isa(void)

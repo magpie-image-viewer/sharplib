@@ -94,7 +94,7 @@ int main()
         std::vector<float> out;
         sharp_dn_info info;
         const int rc = run(m, W, H, cfa, iso, &p, 1, out, &info);
-        CHECK(rc == SHARP_OK, "pr rc %d", rc);
+        CHECK(rc == IC_OK, "pr rc %d", rc);
         CHECK(info.tiles_x == 6 && info.tiles_y == 4, "tiles %d x %d", info.tiles_x, info.tiles_y);
         double err = 0;
         for (int y = 32; y < H - 32; y++)
@@ -113,7 +113,7 @@ int main()
         std::vector<float> out;
         sharp_dn_info info;
         const int rc = run(m, W, H, 0, iso, nullptr, 0, out, &info);
-        CHECK(rc == SHARP_OK, "flat rc %d", rc);
+        CHECK(rc == IC_OK, "flat rc %d", rc);
         CHECK(std::fabs(info.kappa - 1.0) < 0.03, "kappa %g", info.kappa);
         /* rings 0-3 lose some noise power to the per-tile plane-mean removal; check 4-11 */
         for (int r = 4; r < 12; r++) {
@@ -142,7 +142,7 @@ int main()
         std::vector<uint16_t> m = mosaic(W, H, 3, a, 0, &clean);
         std::vector<float> out, ref;
         const int rc = run(m, W, H, 3, iso, nullptr, 1, out, nullptr);
-        CHECK(rc == SHARP_OK, "scene rc %d", rc);
+        CHECK(rc == IC_OK, "scene rc %d", rc);
         double e_in = 0, e_out = 0;
         for (int y = 32; y < H - 32; y++)
             for (int x = 32; x < W - 32; x++) {
@@ -186,7 +186,7 @@ int main()
                 p.sectors = 1 + 3 * gn;
                 std::vector<float> o2;
                 const int r2 = run(m, W, H, 3, iso, &p, 1, o2, nullptr);
-                bool fin = r2 == SHARP_OK;
+                bool fin = r2 == IC_OK;
                 for (float v : o2) fin = fin && std::isfinite(v);
                 CHECK(fin, "est %d gain %d rc %d", est, gn, r2);
             }
@@ -211,10 +211,10 @@ int main()
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++) big[(size_t)y * PW + x] = m[(size_t)y * W + x];
         std::vector<float> ref, o((size_t)OW * H, -7.0f);
-        CHECK(run(m, W, H, 1, iso, nullptr, 1, ref, nullptr) == SHARP_OK, "stride ref");
+        CHECK(run(m, W, H, 1, iso, nullptr, 1, ref, nullptr) == IC_OK, "stride ref");
         const int rc = t_raw_denoise_grey(big.data(), W, H, PW, 1, kBlack, kGain, kOb, iso, nullptr, nullptr, 1,
                                           o.data(), OW, nullptr);
-        CHECK(rc == SHARP_OK, "stride rc %d", rc);
+        CHECK(rc == IC_OK, "stride rc %d", rc);
         bool same = true, pad = true;
         for (int y = 0; y < H; y++) {
             for (int x = 0; x < W; x++) same = same && o[(size_t)y * OW + x] == ref[(size_t)y * W + x];
@@ -230,23 +230,23 @@ int main()
         std::vector<float> out((size_t)96 * 96);
         sharp_dn_info info;
         CHECK(t_raw_denoise_grey(m.data(), 62, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
-                                 &info) == SHARP_E_SMALL,
+                                 &info) == IC_E_SMALL,
               "small");
         sharp_dn_params p;
         sharp_dn_params_default(&p);
         p.sectors = 0;
         CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, &p, 1, out.data(), 96,
-                                 &info) == SHARP_E_ARG,
+                                 &info) == IC_E_ARG,
               "sectors 0");
         const double g0[4] = {1, 0, 1, 1};
         CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, g0, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
-                                 &info) == SHARP_E_ARG,
+                                 &info) == IC_E_ARG,
               "gain 0");
         CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 4, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
-                                 &info) == SHARP_E_ARG,
+                                 &info) == IC_E_ARG,
               "cfa 4");
         CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, nullptr, 96,
-                                 &info) == SHARP_E_ARG,
+                                 &info) == IC_E_ARG,
               "out NULL");
     }
 

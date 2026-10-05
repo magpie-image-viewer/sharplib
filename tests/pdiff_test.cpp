@@ -407,33 +407,33 @@ int main()
 
     // hostile arguments
     sharp_pdiff *d = nullptr;
-    CHECK(sharp_pdiff_open(0, 100, &p, &d) == SHARP_E_ARG, "w 0");
-    CHECK(sharp_pdiff_open(100, 100, &p, nullptr) == SHARP_E_ARG, "out null");
-    CHECK(sharp_pdiff_open(32, 32, &p, &d) == SHARP_E_SMALL, "small");
+    CHECK(sharp_pdiff_open(0, 100, &p, &d) == IC_E_ARG, "w 0");
+    CHECK(sharp_pdiff_open(100, 100, &p, nullptr) == IC_E_ARG, "out null");
+    CHECK(sharp_pdiff_open(32, 32, &p, &d) == IC_E_SMALL, "small");
     q = p;
     q.pan_reduce = 3;
-    CHECK(sharp_pdiff_open(w, h, &q, &d) == SHARP_E_ARG, "pan_reduce 3");
+    CHECK(sharp_pdiff_open(w, h, &q, &d) == IC_E_ARG, "pan_reduce 3");
     q = p;
     q.hyps = 0;
-    CHECK(sharp_pdiff_open(w, h, &q, &d) == SHARP_E_ARG, "hyps 0");
+    CHECK(sharp_pdiff_open(w, h, &q, &d) == IC_E_ARG, "hyps 0");
     q = p;
     q.eps = std::nanf("");
-    CHECK(sharp_pdiff_open(w, h, &q, &d) == SHARP_E_ARG, "eps nan");
+    CHECK(sharp_pdiff_open(w, h, &q, &d) == IC_E_ARG, "eps nan");
     CHECK(sharp_pdiff_open(w, h, nullptr, &d) == 0 && d, "null params = defaults");
-    CHECK(t_pdiff_push(d, nullptr, w, h, w, nullptr, nullptr, 0, 0, 0) == SHARP_E_ARG, "grey null");
-    CHECK(t_pdiff_push(d, fr[0].data(), w, h, w - 1, nullptr, nullptr, 0, 0, 0) == SHARP_E_ARG, "stride");
-    CHECK(t_pdiff_push(d, fr[0].data(), w, h, w, fr[0].data(), nullptr, 8, 8, 8) == SHARP_E_ARG, "one chroma plane");
+    CHECK(t_pdiff_push(d, nullptr, w, h, w, nullptr, nullptr, 0, 0, 0) == IC_E_ARG, "grey null");
+    CHECK(t_pdiff_push(d, fr[0].data(), w, h, w - 1, nullptr, nullptr, 0, 0, 0) == IC_E_ARG, "stride");
+    CHECK(t_pdiff_push(d, fr[0].data(), w, h, w, fr[0].data(), nullptr, 8, 8, 8) == IC_E_ARG, "one chroma plane");
     sharp_pdiff_info in3;
-    CHECK(sharp_pdiff_finish(d, &in3) == SHARP_E_ARG, "finish with 0 frames");
+    CHECK(sharp_pdiff_finish(d, &in3) == IC_E_ARG, "finish with 0 frames");
     CHECK(t_pdiff_push(d, fr[0].data(), w, h, w, nullptr, nullptr, 0, 0, 0) == 0, "push 0");
-    CHECK(sharp_pdiff_finish(d, &in3) == SHARP_E_ARG, "finish with 1 frame");
+    CHECK(sharp_pdiff_finish(d, &in3) == IC_E_ARG, "finish with 1 frame");
     CHECK(t_pdiff_push(d, fr[1].data(), w, h, w, nullptr, nullptr, 0, 0, 0) == 0, "push 1");
     const float bad[4] = {5, 5, 4, 9};
-    CHECK(sharp_pdiff_seed(d, 0, bad) == SHARP_E_ARG, "seed box");
+    CHECK(sharp_pdiff_seed(d, 0, bad) == IC_E_ARG, "seed box");
     CHECK(sharp_pdiff_seed(d, 0, seed) == 0, "seed");
-    CHECK(sharp_pdiff_get(d, nullptr, nullptr, nullptr) == SHARP_E_ARG, "get before finish");
+    CHECK(sharp_pdiff_get(d, nullptr, nullptr, nullptr) == IC_E_ARG, "get before finish");
     CHECK(sharp_pdiff_finish(d, &in3) == 0, "finish 2 frames");
-    CHECK(t_pdiff_push(d, fr[2].data(), w, h, w, nullptr, nullptr, 0, 0, 0) == SHARP_E_ARG, "push after finish");
+    CHECK(t_pdiff_push(d, fr[2].data(), w, h, w, nullptr, nullptr, 0, 0, 0) == IC_E_ARG, "push after finish");
     sharp_pdiff_close(d);
     sharp_pdiff_close(nullptr);
     sharp_pdiff_params_default(nullptr);
@@ -470,7 +470,7 @@ int main()
         for (int k = 0; k < 3; k++) {
             sharp_pdiff *dt = nullptr;
             CHECK(sharp_pdiff_open(w, h, &tp, &dt) == 0, "open threads");
-            if (counts[k] >= 0) CHECK(sharp_pdiff_threads(dt, counts[k]) == SHARP_OK, "threads %d", counts[k]);
+            if (counts[k] >= 0) CHECK(sharp_pdiff_threads(dt, counts[k]) == IC_OK, "threads %d", counts[k]);
             for (auto &f : fr) t_pdiff_push(dt, f.data(), w, h, w, nullptr, nullptr, 0, 0, 0);
             sharp_pdiff_seed(dt, 2, seed);
             sharp_pdiff_info it;
@@ -502,8 +502,8 @@ int main()
         sharp_pdiff *de = nullptr;
         sharp_pdiff_open(w, h, &p, &de);
         CHECK(sharp_pdiff_threads(de, -1) == IC_OK, "threads -1 = auto");
-        CHECK(sharp_pdiff_threads(de, 65) == SHARP_E_ARG, "threads 65");
-        CHECK(sharp_pdiff_threads(nullptr, 1) == SHARP_E_ARG, "threads null");
+        CHECK(sharp_pdiff_threads(de, 65) == IC_E_ARG, "threads 65");
+        CHECK(sharp_pdiff_threads(nullptr, 1) == IC_E_ARG, "threads null");
         sharp_pdiff_close(de);
     }
 

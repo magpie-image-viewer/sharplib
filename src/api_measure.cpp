@@ -77,13 +77,45 @@ const KernelTable *table_for(int isa)
 
 extern "C" {
 
-SHARP_API int sharp_version(void) { return SHARP_VERSION; }
+SHARP_API int32_t sharp_abi_version(void) { return SHARP_ABI_VERSION; }
+
+SHARP_API int32_t sharp_struct_size(int32_t id)
+{
+    switch (id) {
+    case SHARP_STRUCT_FEATURES: return (int32_t)sizeof(sharp_features);
+    case SHARP_STRUCT_DEBUG: return (int32_t)sizeof(sharp_debug);
+    case SHARP_STRUCT_MASK_EX: return (int32_t)sizeof(sharp_subject_features_ex);
+    case SHARP_STRUCT_DN_PARAMS: return (int32_t)sizeof(sharp_dn_params);
+    case SHARP_STRUCT_MH_PARAMS: return (int32_t)sizeof(sharp_mh_params);
+    case SHARP_STRUCT_KLT_PARAMS: return (int32_t)sizeof(sharp_klt_params);
+    case SHARP_STRUCT_KLT_RESULT: return (int32_t)sizeof(sharp_klt_blob);
+    case SHARP_STRUCT_PDIFF_PARAMS: return (int32_t)sizeof(sharp_pdiff_params);
+    case SHARP_STRUCT_PDIFF_RESULT: return (int32_t)sizeof(sharp_pdiff_blob);
+    case SHARP_STRUCT_DEFOCUS_PARAMS: return (int32_t)sizeof(sharp_defocus_params);
+    case SHARP_STRUCT_CRAWL: return (int32_t)sizeof(sharp_crawl_res);
+    case SHARP_STRUCT_MODEL: return (int32_t)sizeof(sharp_model);
+    case SHARP_STRUCT_DEBUG_TILE: return (int32_t)sizeof(sharp_debug_tile);
+    case SHARP_STRUCT_DEBUG_POINT: return (int32_t)sizeof(sharp_debug_point);
+    case SHARP_STRUCT_SUBJECT_FEATURES: return (int32_t)sizeof(sharp_subject_features);
+    case SHARP_STRUCT_MASK_TILE: return (int32_t)sizeof(sharp_mask_tile);
+    case SHARP_STRUCT_SUBJECT: return (int32_t)sizeof(sharp_subject);
+    case SHARP_STRUCT_BLOB: return (int32_t)sizeof(sharp_blob);
+    case SHARP_STRUCT_RAW_NOISE: return (int32_t)sizeof(sharp_raw_noise);
+    case SHARP_STRUCT_RAWFEAT: return (int32_t)sizeof(sharp_rawfeat);
+    case SHARP_STRUCT_DN_INFO: return (int32_t)sizeof(sharp_dn_info);
+    case SHARP_STRUCT_MH_INFO: return (int32_t)sizeof(sharp_mh_info);
+    case SHARP_STRUCT_KLT_INFO: return (int32_t)sizeof(sharp_klt_info);
+    case SHARP_STRUCT_KLT_STEP: return (int32_t)sizeof(sharp_klt_step);
+    case SHARP_STRUCT_PDIFF_INFO: return (int32_t)sizeof(sharp_pdiff_info);
+    case SHARP_STRUCT_PDIFF_FRAME: return (int32_t)sizeof(sharp_pdiff_frame);
+    case SHARP_STRUCT_PDIFF_TARGET: return (int32_t)sizeof(sharp_pdiff_target);
+    case SHARP_STRUCT_DEFOCUS_INFO: return (int32_t)sizeof(sharp_defocus_info);
+    case SHARP_STRUCT_DEFOCUS_CUE: return (int32_t)sizeof(sharp_defocus_cue);
+    default: return 0;
+    }
+}
 
 SHARP_API const char *sharp_last_error(void) { return ic::last_error(); }
-
-/* TEMPORARY, removed with the last ABI 4 commit: bit n is set when domain n of tools/parity_cases.py DOMAINS has
- * its ABI 4 form, so the parity adapter can drive a library that is part way through the conversion. */
-SHARP_API int32_t sharp_abi4_wip(void) { return 16383; }
 
 SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset)
 {

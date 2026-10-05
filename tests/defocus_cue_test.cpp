@@ -8,8 +8,8 @@
  *   - with the map the cue still finds the ellipse (IoU >= 0.9, no worse than colour alone), unseeded and in a
  *     crawl. The cue's gain on real frames is measured in Magpie's notes, not here (the unseeded finder's stuff
  *     rule rejects a synthetic subject of the background's own colours with or without the cue);
- *   - a map of NaN only and a map rectangle outside the image are handled (no crash, SHARP_OK);
- *   - hostile cue arguments (bad sizes, lo / hi, negative weights, NaN, an inverted rect) return SHARP_E_ARG.
+ *   - a map of NaN only and a map rectangle outside the image are handled (no crash, IC_OK);
+ *   - hostile cue arguments (bad sizes, lo / hi, negative weights, NaN, an inverted rect) return IC_E_ARG.
  * Run it under -fsanitize=address,undefined as well. */
 #include "abi_compat.h"
 
@@ -111,7 +111,7 @@ int main()
     const int dw = W / dp.step, dh = H / dp.step;
     std::vector<float> map((size_t)dw * dh);
     int rc = t_defocus_map_u8(gray.data(), W, H, W, &dp, nullptr, nullptr, map.data(), nullptr);
-    CHECK(rc == SHARP_OK, "defocus map rc %d", rc);
+    CHECK(rc == IC_OK, "defocus map rc %d", rc);
     {
         double si = 0, so = 0;
         int ni = 0, no = 0;
@@ -146,43 +146,41 @@ int main()
     /* no cue: identical to the colour-only finders */
     sharp_subject o0, o1;
     std::vector<uint8_t> m0((size_t)W * H), m1((size_t)W * H);
-    CHECK(t_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == SHARP_OK, "base rc");
+    CHECK(t_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == IC_OK, "base rc");
     int how = -1;
-    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, nullptr, &o1, m1.data(), &how) == SHARP_OK,
-          "NULL cue rc");
+    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, nullptr, &o1, m1.data(), &how) == IC_OK, "NULL cue rc");
     CHECK(same(o0, o1) && m0 == m1 && how == 0, "NULL cue differs from sharp_subject_rgb");
     sharp_defocus_cue cue;
     sharp_defocus_cue_default(&cue);
     CHECK(cue.map == nullptr && cue.w == 5.0f && cue.margin == 0.4f && cue.flat == 0.5f && cue.found == 0.7f,
           "cue defaults");
-    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cue, &o1, m1.data(), nullptr) == SHARP_OK,
-          "map NULL rc");
+    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cue, &o1, m1.data(), nullptr) == IC_OK, "map NULL rc");
     CHECK(same(o0, o1) && m0 == m1, "map NULL differs from sharp_subject_rgb");
     std::vector<uint8_t> seed((size_t)W * H, 0);
     for (int y = box[1]; y < box[3]; y++)
         for (int x = box[0]; x < box[2]; x++) seed[(size_t)y * W + x] = 255;
-    CHECK(t_subject_rgb_seeded(img.data(), W, H, st, box, seed.data(), &o0, m0.data()) == SHARP_OK, "seeded rc");
-    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, seed.data(), nullptr, &o1, m1.data(), nullptr) == SHARP_OK,
+    CHECK(t_subject_rgb_seeded(img.data(), W, H, st, box, seed.data(), &o0, m0.data()) == IC_OK, "seeded rc");
+    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, seed.data(), nullptr, &o1, m1.data(), nullptr) == IC_OK,
           "seeded NULL cue rc");
     CHECK(same(o0, o1) && m0 == m1, "seeded NULL cue differs from sharp_subject_rgb_seeded");
     const float fb[4] = {ex - ea, ey - eb, ex + ea, ey + eb};   /* the crawl candidate: the ellipse's box */
     sharp_crawl_res c0, c1;
     std::vector<uint8_t> q0(64 * 64), q1(64 * 64);
-    CHECK(t_crawl_at(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, &c0, q0.data(), 64, 64) == SHARP_OK,
+    CHECK(t_crawl_at(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, &c0, q0.data(), 64, 64) == IC_OK,
           "crawl rc");
     CHECK(t_crawl_at_dfx(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, nullptr, &c1, q1.data(), 64, 64) ==
-              SHARP_OK,
+              IC_OK,
           "crawl NULL cue rc");
     CHECK(std::memcmp(c0.box, c1.box, sizeof c0.box) == 0 && c0.conf == c1.conf && c0.area == c1.area && q0 == q1,
           "crawl NULL cue differs from sharp_crawl_at");
 
     /* with the map: the cue separates the sharp ellipse at least as well as colour */
-    CHECK(t_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == SHARP_OK, "base rc");
+    CHECK(t_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == IC_OK, "base rc");
     cue.map = map.data();
     cue.dw = dw;
     cue.dh = dh;
     rc = t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cue, &o1, m1.data(), &how);
-    CHECK(rc == SHARP_OK, "cue rc %d", rc);
+    CHECK(rc == IC_OK, "cue rc %d", rc);
     const double i0 = o0.conf > 0 ? iou(m0) : 0.0, i1 = o1.conf > 0 ? iou(m1) : 0.0;
     printf("colour IoU %.3f conf %.3f, cue IoU %.3f conf %.3f how %d\n", i0, o0.conf, i1, o1.conf, how);
     CHECK(i1 >= 0.9 && i1 >= i0 - 0.02, "cue IoU %.3f (colour %.3f)", i1, i0);
@@ -193,7 +191,7 @@ int main()
     cr.rect[2] = (float)(dw * dp.step);
     cr.rect[3] = (float)(dh * dp.step);
     rc = t_crawl_at_dfx(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, &cr, &c1, q1.data(), 64, 64);
-    CHECK(rc == SHARP_OK, "crawl cue rc %d", rc);
+    CHECK(rc == IC_OK, "crawl cue rc %d", rc);
     CHECK(c1.conf > 0 && c1.area > 0.9f * 3.14159f * ea * eb && c1.area < 1.1f * 3.14159f * ea * eb,
           "crawl cue area %g", c1.area);
     printf("crawl colour conf %.3f area %.0f, cue conf %.3f area %.0f (ellipse %.0f)\n", c0.conf, c0.area, c1.conf,
@@ -203,17 +201,15 @@ int main()
     std::vector<float> nanmap(map.size(), std::numeric_limits<float>::quiet_NaN());
     sharp_defocus_cue cn = cue;
     cn.map = nanmap.data();
-    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cn, &o1, m1.data(), nullptr) == SHARP_OK,
-          "NaN map rc");
+    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cn, &o1, m1.data(), nullptr) == IC_OK, "NaN map rc");
     cn = cue;
     cn.rect[0] = 2000;
     cn.rect[1] = 2000;
     cn.rect[2] = 3000;
     cn.rect[3] = 3000;
-    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cn, &o1, m1.data(), nullptr) == SHARP_OK,
+    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cn, &o1, m1.data(), nullptr) == IC_OK,
           "outside rect rc");
-    CHECK(t_crawl_at_dfx(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, &cn, &c1, nullptr, 0, 0) ==
-              SHARP_OK,
+    CHECK(t_crawl_at_dfx(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, &cn, &c1, nullptr, 0, 0) == IC_OK,
           "crawl outside rect rc");
 
     /* hostile arguments */
@@ -243,13 +239,13 @@ int main()
         case 11: h.found = 1.5f; break;
         case 12: h.found = nan; break;
         }
-        CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &h, &o1, m1.data(), nullptr) == SHARP_E_ARG,
+        CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &h, &o1, m1.data(), nullptr) == IC_E_ARG,
               "hostile cue %d accepted", k);
     }
-    CHECK(t_subject_dfx_rgb(nullptr, W, H, st, box, nullptr, &cue, &o1, nullptr, nullptr) == SHARP_E_ARG, "NULL rgb");
-    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, nullptr, nullptr, &cue, &o1, nullptr, nullptr) == SHARP_E_ARG,
+    CHECK(t_subject_dfx_rgb(nullptr, W, H, st, box, nullptr, &cue, &o1, nullptr, nullptr) == IC_E_ARG, "NULL rgb");
+    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, nullptr, nullptr, &cue, &o1, nullptr, nullptr) == IC_E_ARG,
           "NULL box");
-    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cue, nullptr, nullptr, nullptr) == SHARP_E_ARG,
+    CHECK(t_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, &cue, nullptr, nullptr, nullptr) == IC_E_ARG,
           "NULL out");
 
     if (fails) {
