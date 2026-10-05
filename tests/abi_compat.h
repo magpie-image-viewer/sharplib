@@ -196,4 +196,26 @@ static inline ic_status t_raw_denoise_grey(const uint16_t *win, int w, int h, pt
                                   out ? &oi : nullptr, info);
 }
 
+/* the tracker calls over the old argument lists (the peak count or a status) */
+static inline ic_status t_track_match(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl, int tw,
+                                      int th, ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride, float cx,
+                                      float cy, float rx, float ry, const float *scales, int nscales, float *out8)
+{
+    ic_image a = t_grey_u8(img, w, h, stride), t = t_grey_u8(tmpl, tw, th, tstride),
+             k = t_grey_u8(weight, tw, th, wstride);
+    return sharp_track_match(img ? &a : nullptr, tmpl ? &t : nullptr, weight ? &k : nullptr, cx, cy, rx, ry, scales,
+                             nscales, out8);
+}
+static inline int t_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl, int tw, int th,
+                                ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride, float cx, float cy,
+                                float rx, float ry, const float *scales, int nscales, int k, float *peaks)
+{
+    ic_image a = t_grey_u8(img, w, h, stride), t = t_grey_u8(tmpl, tw, th, tstride),
+             kw = t_grey_u8(weight, tw, th, wstride);
+    int32_t n = 0;
+    ic_status rc = sharp_track_peaks(img ? &a : nullptr, tmpl ? &t : nullptr, weight ? &kw : nullptr, cx, cy, rx, ry,
+                                     scales, nscales, k, peaks, &n);
+    return rc == IC_OK ? (int)n : (int)rc;
+}
+
 #endif

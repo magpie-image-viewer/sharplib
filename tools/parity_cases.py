@@ -988,6 +988,10 @@ SIGS4 = {
         'sharp_dn_params_default': ('i', 'p'),
         'sharp_raw_denoise_grey': ('i', 'p i p p p d p p i p p'),
     },
+    'track': {
+        'sharp_track_match': ('i', 'p p p f f f f p i p'),
+        'sharp_track_peaks': ('i', 'p p p f f f f p i i p p'),
+    },
     'jpeg': {
         'sharp_measure_jpeg': ('i', 'p z p f p'),
         'sharp_jpeg_size': ('i', 'p z p p'),
@@ -1407,6 +1411,38 @@ class Abi4(Abi3):
         )  # fmt: skip
         del keep
         return dict(rc=np.int32(self.legacy(rc)), out=out, **{'info.' + k: v for k, v in sdict(info).items()})
+
+    # ---- tracking
+    def track_match(self, img, tmpl, weight, cx, cy, rx, ry, scales):
+        if not self.converted('track'):
+            return super().track_match(img, tmpl, weight, cx, cy, rx, ry, scales)
+        im, t = _contig(img, np.uint8), _contig(tmpl, np.uint8)
+        wt = None if weight is None else _contig(weight, np.uint8)
+        sc = _contig(scales, np.float32)
+        out = np.zeros(8, np.float32)
+        ii, ti = _img(im), _img(t)
+        wi = None if wt is None else _img(wt)
+        rc = self.lib.sharp_track_match(
+            C.addressof(ii), C.addressof(ti), None if wi is None else C.addressof(wi),
+            cx, cy, rx, ry, _p(sc), len(sc), _p(out),
+        )  # fmt: skip
+        return {'rc': np.int32(self.legacy(rc)), 'out8': out}
+
+    def track_peaks(self, img, tmpl, weight, cx, cy, rx, ry, scales, k):
+        if not self.converted('track'):
+            return super().track_peaks(img, tmpl, weight, cx, cy, rx, ry, scales, k)
+        im, t = _contig(img, np.uint8), _contig(tmpl, np.uint8)
+        wt = None if weight is None else _contig(weight, np.uint8)
+        sc = _contig(scales, np.float32)
+        peaks = np.zeros(k * 4, np.float32)
+        ii, ti = _img(im), _img(t)
+        wi = None if wt is None else _img(wt)
+        n = C.c_int32(0)
+        rc = self.lib.sharp_track_peaks(
+            C.addressof(ii), C.addressof(ti), None if wi is None else C.addressof(wi),
+            cx, cy, rx, ry, _p(sc), len(sc), k, _p(peaks), C.byref(n),
+        )  # fmt: skip
+        return {'rc': np.int32(n.value if rc == 0 else self.legacy(rc)), 'peaks': peaks.reshape(k, 4)}
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

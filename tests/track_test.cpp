@@ -64,86 +64,81 @@ int main()
     /* found where it was cut: from an offset prediction, weighted and unweighted, one and three scales */
     for (int wv = 0; wv < 2; wv++) {
         const uint8_t *wp = wv ? wgt.data() : nullptr;
-        int n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wp, TW, cx + 9, cy - 7, 20, 20, s3, 3, 6,
-                                  pk);
+        int n =
+            t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wp, TW, cx + 9, cy - 7, 20, 20, s3, 3, 6, pk);
         CHECK(n >= 1, "peaks n %d (weights %d)", n, wv);
         if (n >= 1) {
             CHECK(std::fabs(pk[0] - cx) <= 0.5f && std::fabs(pk[1] - cy) <= 0.5f && pk[2] == 1.f && pk[3] > 0.999f,
                   "best peak (%g, %g) scale %g score %g, want (%g, %g) 1 1", pk[0], pk[1], pk[2], pk[3], cx, cy);
             for (int j = 1; j < n; j++) CHECK(pk[4 * j + 3] <= pk[4 * (j - 1) + 3], "peaks not best first at %d", j);
         }
-        int rc = sharp_track_match(img.data(), W, H, W, tpl.data(), TW, TH, TW, wp, TW, cx, cy, 10, 10, s1, 1, o8);
+        int rc = t_track_match(img.data(), W, H, W, tpl.data(), TW, TH, TW, wp, TW, cx, cy, 10, 10, s1, 1, o8);
         CHECK(rc == SHARP_OK && std::fabs(o8[0] - cx) <= 0.5f && std::fabs(o8[1] - cy) <= 0.5f && o8[3] > 0.999f,
               "match rc %d (%g, %g) score %g", rc, o8[0], o8[1], o8[3]);
         CHECK(rc != SHARP_OK || o8[4] < o8[3], "match second %g not below best %g", o8[4], o8[3]);
     }
     /* a window at the image edge, and a prediction far outside it: clipped, no out-of-bounds read */
-    int n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, 0, 0, 30, 30, s3, 3, 6, pk);
+    int n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, 0, 0, 30, 30, s3, 3, 6, pk);
     CHECK(n >= 1 || n == SHARP_E_SMALL, "corner window: %d", n);
-    n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, -5000, 9000, 30, 30, s3, 3, 6,
-                          pk);
+    n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, -5000, 9000, 30, 30, s3, 3, 6, pk);
     CHECK(n == SHARP_E_SMALL, "window outside the image: %d, want SHARP_E_SMALL", n);
 
     /* hostile arguments: an error, never undefined behaviour */
     const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
     const float bad[] = {nan, inf, -inf, 1e30f, -1e30f};
     for (float b : bad) {
-        n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, b, cy, 10, 10, s1, 1, 6, pk);
+        n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, b, cy, 10, 10, s1, 1, 6, pk);
         CHECK(n < 0, "cx %g: %d, want an error", b, n);
-        n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, b, 10, 10, s1, 1, 6, pk);
+        n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, b, 10, 10, s1, 1, 6, pk);
         CHECK(n < 0, "cy %g: %d, want an error", b, n);
-        n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, b, 10, s1, 1, 6, pk);
+        n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, b, 10, s1, 1, 6, pk);
         CHECK(n < 0 || b == 1e30f, "rx %g: %d", b, n);
-        n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, b, s1, 1, 6, pk);
+        n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, b, s1, 1, 6, pk);
         CHECK(n < 0 || b == 1e30f, "ry %g: %d", b, n);
         const float sb[2] = {1.f, b};
-        n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, sb, 2, 6,
-                              pk);
+        n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, sb, 2, 6, pk);
         CHECK(b == 1e30f ? n >= 1 : n < 0, "scale %g: %d", b, n);     /* too big a scale is skipped */
     }
     /* a huge radius is a whole-image search, not an overflow */
-    n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 1e30f, 1e30f, s1, 1, 6,
-                          pk);
+    n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 1e30f, 1e30f, s1, 1, 6, pk);
     CHECK(n >= 1 && std::fabs(pk[0] - cx) <= 0.5f && std::fabs(pk[1] - cy) <= 0.5f, "huge radius: %d (%g, %g)", n,
           pk[0], pk[1]);
     const float zero[1] = {0.f}, neg[1] = {-1.f};
-    CHECK(sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, zero, 1, 6,
-                            pk) < 0,
+    CHECK(t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, zero, 1, 6, pk) <
+              0,
           "scale 0 accepted");
-    CHECK(sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, neg, 1, 6,
-                            pk) < 0,
+    CHECK(t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, neg, 1, 6, pk) < 0,
           "scale -1 accepted");
     /* a template larger than the image at every scale: nothing to search */
     std::vector<uint8_t> big((size_t)(W + 8) * (H + 8), 100);
-    n = sharp_track_peaks(img.data(), W, H, W, big.data(), W + 8, H + 8, W + 8, nullptr, 0, cx, cy, 10, 10, s1, 1, 6,
-                          pk);
+    n = t_track_peaks(img.data(), W, H, W, big.data(), W + 8, H + 8, W + 8, nullptr, 0, cx, cy, 10, 10, s1, 1, 6, pk);
     CHECK(n == SHARP_E_SMALL, "template larger than the image: %d", n);
     /* flat image, flat template: no correlation defined, no peaks, no NaN */
     std::vector<uint8_t> flat((size_t)W * H, 77), ftpl((size_t)TW * TH, 77);
-    n = sharp_track_peaks(flat.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, s1, 1, 6, pk);
+    n = t_track_peaks(flat.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, s1, 1, 6, pk);
     CHECK(n == SHARP_E_SMALL || (n >= 1 && std::isfinite(pk[3])), "flat image: %d", n);
-    n = sharp_track_peaks(img.data(), W, H, W, ftpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, s1, 1, 6, pk);
+    n = t_track_peaks(img.data(), W, H, W, ftpl.data(), TW, TH, TW, wgt.data(), TW, cx, cy, 10, 10, s1, 1, 6, pk);
     CHECK(n == SHARP_E_SMALL || (n >= 1 && std::isfinite(pk[3])), "flat template: %d", n);
     /* all-zero weights: no footprint */
     std::vector<uint8_t> w0((size_t)TW * TH, 0);
-    n = sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, w0.data(), TW, cx, cy, 10, 10, s1, 1, 6, pk);
+    n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, w0.data(), TW, cx, cy, 10, 10, s1, 1, 6, pk);
     CHECK(n == SHARP_E_SMALL, "zero weights: %d", n);
     /* argument checks */
-    CHECK(sharp_track_peaks(nullptr, W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 6, pk) ==
+    CHECK(t_track_peaks(nullptr, W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 6, pk) ==
               SHARP_E_ARG,
           "null image");
-    CHECK(sharp_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 0, pk) ==
+    CHECK(t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 0, pk) ==
               SHARP_E_ARG,
           "k 0");
-    CHECK(sharp_track_peaks(img.data(), W, H, W - 1, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 6,
-                            pk) == SHARP_E_ARG,
+    CHECK(t_track_peaks(img.data(), W, H, W - 1, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, 6, pk) ==
+              SHARP_E_ARG,
           "stride < w");
-    CHECK(sharp_track_match(img.data(), W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, nullptr) ==
+    CHECK(t_track_match(img.data(), W, H, W, tpl.data(), TW, TH, TW, nullptr, 0, cx, cy, 10, 10, s1, 1, nullptr) ==
               SHARP_E_ARG,
           "null out8");
     /* the smallest sizes the checks allow */
     std::vector<uint8_t> small = texture(8, 8);
-    n = sharp_track_peaks(small.data(), 8, 8, 8, small.data(), 4, 4, 8, nullptr, 0, 2, 2, 8, 8, s3, 3, 6, pk);
+    n = t_track_peaks(small.data(), 8, 8, 8, small.data(), 4, 4, 8, nullptr, 0, 2, 2, 8, 8, s3, 3, 6, pk);
     CHECK(n >= 1 || n == SHARP_E_SMALL, "8x8 image, 4x4 template: %d", n);
 
     if (fails) {
