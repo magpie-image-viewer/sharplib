@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tests of the Defocus Cue (src/subject.cpp: sharp_subject_dfx_rgb; src/crawl.cpp: sharp_crawl_at_dfx).
+/* Tests of the Defocus Cue (src/subject_dfx.cpp: sharp_subject_dfx_rgb; src/crawl.cpp: sharp_crawl_at_dfx).
  * Scene: a sharp checker-textured ellipse on a blurred background of nearly the same two colours (the subject's
  * hue differs by HUE). Checks:
  *   - the Defocus Map reads the ellipse sharper than the background;
