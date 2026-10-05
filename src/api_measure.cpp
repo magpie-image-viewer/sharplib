@@ -83,7 +83,7 @@ SHARP_API const char *sharp_last_error(void) { return ic::last_error(); }
 
 /* TEMPORARY, removed with the last ABI 4 commit: bit n is set when domain n of tools/parity_cases.py DOMAINS has
  * its ABI 4 form, so the parity adapter can drive a library that is part way through the conversion. */
-SHARP_API int32_t sharp_abi4_wip(void) { return 31; }
+SHARP_API int32_t sharp_abi4_wip(void) { return 63; }
 
 SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset)
 {
@@ -285,37 +285,47 @@ SHARP_API ic_status sharp_measure_debug(const ic_image *img, const ic_box *box, 
     return rc;
 }
 
-SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride, const uint8_t *mask,
-                                    float iso, sharp_subject_features *out)
+/* the grey image of a mask call, checked; the mask is a tight width x height array of bytes */
+static ic::ImageView<const uint8_t> mask_view(const ic_image *gray) { return view_of<const uint8_t>(gray, IC_GREY); }
+
+SHARP_API ic_status sharp_measure_mask(const ic_image *gray, const uint8_t *mask, float iso,
+                                       sharp_subject_features *out)
 {
-    if (!image_ok(gray, width, height, stride, 1) || !mask || !out) return SHARP_E_ARG;
-    return api_guard([&] { return measure_mask(gray, width, height, stride, mask, iso, out, nullptr); });
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(gray && mask && out, "null argument");
+        auto v = mask_view(gray);
+        return to_status(measure_mask(v.data, v.width, v.height, v.stride, mask, iso, out, nullptr));
+    });
 }
 
-SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                          const uint8_t *mask, float iso, sharp_subject_features *out, sharp_debug *dbg)
+SHARP_API ic_status sharp_mask_debug(const ic_image *gray, const uint8_t *mask, float iso, sharp_subject_features *out,
+                                     sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
-    if (!image_ok(gray, width, height, stride, 1) || !mask || !out || !dbg) return SHARP_E_ARG;
-    const int rc = api_guard([&] { return measure_mask(gray, width, height, stride, mask, iso, out, dbg); });
-    if (rc != SHARP_OK) debug_release(dbg);
+    const ic_status rc = ic::api_guard([&]() -> ic_status {
+        ic::require(gray && mask && out && dbg, "null argument");
+        auto v = mask_view(gray);
+        return to_status(measure_mask(v.data, v.width, v.height, v.stride, mask, iso, out, dbg));
+    });
+    if (rc != IC_OK && dbg) debug_release(dbg);
     return rc;
 }
 
-SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                       const uint8_t *mask, const uint8_t *exclude, float iso, int flags,
-                                       sharp_subject_features *out, sharp_subject_features_ex *ex,
-                                       sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg)
+SHARP_API ic_status sharp_mask_ex(const ic_image *gray, const uint8_t *mask, const uint8_t *exclude, float iso,
+                                  int32_t flags, sharp_subject_features *out, sharp_subject_features_ex *ex,
+                                  sharp_mask_tile *tiles, int32_t tiles_cap, sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
     if (ex) memset(ex, 0, sizeof *ex);
-    if (!image_ok(gray, width, height, stride, 1) || !mask || !out || !ex || tiles_cap < 0 || (tiles_cap && !tiles))
-        return SHARP_E_ARG;
-    ex->es_c50_all_raw = ex->es_n50_all_raw = ex->ob_q25_all_raw = NAN;
-    const int rc = api_guard([&] {
-        return measure_mask(gray, width, height, stride, mask, iso, out, dbg, exclude, flags, ex, tiles, tiles_cap);
+    const ic_status rc = ic::api_guard([&]() -> ic_status {
+        ic::require(gray && mask && out && ex, "null argument");
+        ic::require(tiles_cap >= 0 && (tiles_cap == 0 || tiles), "invalid tile buffer");
+        auto v = mask_view(gray);
+        ex->es_c50_all_raw = ex->es_n50_all_raw = ex->ob_q25_all_raw = NAN;
+        return to_status(measure_mask(v.data, v.width, v.height, v.stride, mask, iso, out, dbg, exclude, flags, ex,
+                                      tiles, tiles_cap));
     });
-    if (rc != SHARP_OK && dbg) debug_release(dbg);
+    if (rc != IC_OK && dbg) debug_release(dbg);
     return rc;
 }
 

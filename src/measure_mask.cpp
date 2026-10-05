@@ -142,7 +142,7 @@ static void init_subject_features(sharp_subject_features *o)
     memset(o, 0, sizeof *o);
     o->es_c50_best = o->es_n50_best = o->ob_q25_best = NAN;
     o->es_c50_all = o->es_n50_all = o->ob_q25_all = NAN;
-    for (int i = 0; i < 4; i++) o->zone[i] = -1;
+    o->zone = ic_box{-1, -1, -1, -1};
 }
 
 /* the subject features from the kernel's box features f on the band and its capture mc; R: crop origin.
@@ -266,10 +266,7 @@ static void mask_features(const Features &f, const MaskCapture &mc, const Params
             if (p.pass) sw.emplace_back(p.sigma, p.weight);
         }
         if (cand >= P.ob_min_cand && (int)sw.size() >= P.ob_min_n) o->ob_q25_best = weighted_q(sw, 0.25);
-        o->zone[0] = zr[0] + R[0];
-        o->zone[1] = zr[1] + R[1];
-        o->zone[2] = zr[2] + R[0];
-        o->zone[3] = zr[3] + R[1];
+        o->zone = ic_box{zr[0] + R[0], zr[1] + R[1], zr[2] + R[0], zr[3] + R[1]};
     }
 }
 
@@ -417,10 +414,7 @@ int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t stride, co
         const MaskTile &m = mc.tiles[i];
         sharp_mask_tile &o = tiles[i];
         o.grid = m.grid;
-        o.box[0] = m.x0 + R[0];
-        o.box[1] = m.y0 + R[1];
-        o.box[2] = m.x1 + R[0];
-        o.box[3] = m.y1 + R[1];
+        o.box = ic_box{m.x0 + R[0], m.y0 + R[1], m.x1 + R[0], m.y1 + R[1]};
         o.es_c = m.es_c;
         o.es_n = m.es_n;
         o.cover = m.cover;

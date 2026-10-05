@@ -131,4 +131,26 @@ static inline ic_status t_subject_rgb_hybrid(const uint8_t *rgb, int w, int h, p
     return sharp_subject_rgb_hybrid(&im, box ? &b : nullptr, seed, cam, out, mask, how);
 }
 
+/* the mask calls over the old argument list */
+static inline ic_status t_measure_mask_u8(const uint8_t *g, int w, int h, ptrdiff_t stride, const uint8_t *mask,
+                                          float iso, sharp_subject_features *out)
+{
+    ic_image im = t_grey_u8(g, w, h, stride);
+    return sharp_measure_mask(&im, mask, iso, out);
+}
+static inline ic_status t_measure_mask_debug_u8(const uint8_t *g, int w, int h, ptrdiff_t stride, const uint8_t *mask,
+                                                float iso, sharp_subject_features *out, sharp_debug *dbg)
+{
+    ic_image im = t_grey_u8(g, w, h, stride);
+    return sharp_mask_debug(&im, mask, iso, out, dbg);
+}
+static inline ic_status t_measure_mask_ex_u8(const uint8_t *g, int w, int h, ptrdiff_t stride, const uint8_t *mask,
+                                             const uint8_t *exclude, float iso, int flags, sharp_subject_features *out,
+                                             sharp_subject_features_ex *ex, sharp_mask_tile *tiles, int tiles_cap,
+                                             sharp_debug *dbg)
+{
+    ic_image im = t_grey_u8(g, w, h, stride);
+    return sharp_mask_ex(&im, mask, exclude, iso, flags, out, ex, tiles, tiles_cap, dbg);
+}
+
 #endif

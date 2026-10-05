@@ -973,6 +973,11 @@ SIGS4 = {
         'sharp_subject_rgb_seeded': ('i', 'p p p p p'),
         'sharp_subject_rgb_hybrid': ('i', 'p p p p p p p'),
     },
+    'mask': {
+        'sharp_measure_mask': ('i', 'p p f p'),
+        'sharp_mask_debug': ('i', 'p p f p p'),
+        'sharp_mask_ex': ('i', 'p p p f i p p p i p'),
+    },
     'jpeg': {
         'sharp_measure_jpeg': ('i', 'p z p f p'),
         'sharp_jpeg_size': ('i', 'p z p p'),
@@ -1265,6 +1270,57 @@ class Abi4(Abi3):
             C.addressof(im), C.addressof(b), _p(sd), _p(cm), _sref(s), _p(mask), C.addressof(how)
         )
         return dict(rc=np.int32(self.legacy(rc)), how=np.int32(how.value), mask=mask, **sdict(s))
+
+    # ---- mask-aware features
+    def measure_mask_u8(self, gray, mask, iso):
+        if not self.converted('mask'):
+            return super().measure_mask_u8(gray, mask, iso)
+        g, m = _contig(gray, np.uint8), _contig(mask, np.uint8)
+        o = SubjectFeatures()
+        im = _img(g)
+        rc = self.lib.sharp_measure_mask(C.addressof(im), _p(m), iso, _sref(o))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+
+    def measure_mask_debug_u8(self, gray, mask, iso):
+        if not self.converted('mask'):
+            return super().measure_mask_debug_u8(gray, mask, iso)
+        g, m = _contig(gray, np.uint8), _contig(mask, np.uint8)
+        o, d = SubjectFeatures(), Debug()
+        im = _img(g)
+        rc = self.lib.sharp_mask_debug(C.addressof(im), _p(m), iso, _sref(o), _sref(d))
+        out = dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+        out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
+        self._dfree(d)
+        return out
+
+    def measure_mask_ex_u8(self, gray, mask, exclude, iso, flags, tiles_cap=4096, with_debug=False):
+        if not self.converted('mask'):
+            return super().measure_mask_ex_u8(gray, mask, exclude, iso, flags, tiles_cap, with_debug)
+        g, m = _contig(gray, np.uint8), _contig(mask, np.uint8)
+        ex = None if exclude is None else _contig(exclude, np.uint8)
+        o, e, d = SubjectFeatures(), SubjectFeaturesEx(), Debug()
+        tiles = (MaskTile * tiles_cap)() if tiles_cap else None
+        im = _img(g)
+        rc = self.lib.sharp_mask_ex(
+            C.addressof(im),
+            _p(m),
+            _p(ex),
+            iso,
+            flags,
+            _sref(o),
+            _sref(e),
+            None if tiles is None else C.addressof(tiles),
+            tiles_cap,
+            _sref(d) if with_debug else None,
+        )
+        out = dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+        out.update({'ex.' + k: v for k, v in sdict(e).items()})
+        n = min(e.n_tiles, tiles_cap)
+        out.update(struct_columns(MaskTile, C.addressof(tiles) if tiles is not None else 0, n, 'tile.'))
+        if with_debug:
+            out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
+            self._dfree(d)
+        return out
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

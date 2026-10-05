@@ -12,8 +12,8 @@ extern "C" {
 #endif
 
 /* Mask-aware sharpness features (Subject mode): the sharpness of the subject wherever the AF box sits.
- * gray: 8-bit luma, rows `stride` bytes apart; mask: width x height bytes (row stride = width), > 0 on
- * the subject (a detector's or the subject finder's mask). The same kernels as sharp_measure_u8 run on
+ * gray: 8-bit luma (IC_GREY, IC_U8, a negative stride is accepted); mask: width x height bytes (row stride =
+ * width), > 0 on the subject (a detector's or the subject finder's mask). The same kernels as sharp_measure run on
  * the mask's band (the mask dilated by 8 px, so the outline counts): pixels outside the band feed no edge
  * and no outline point, and a 160 px tile of any of the 16 grids is measured only when at least half of
  * it lies in the band. The measured region is the band's bounding box plus the usual margin, clipped to
@@ -27,26 +27,26 @@ extern "C" {
  *            zone (NaN with fewer than 20 accepted or 50 candidate points there).
  *   tiles_q: the most tiles with an es_c value at any grid; tiles_total: the most tiles that met the
  *            coverage at any grid.
- * Features that could not be measured are NaN. Returns SHARP_OK, SHARP_E_SMALL when the band's bounding
- * box is under 32 px a side (an empty mask included), or another SHARP_E_* code.
+ * Features that could not be measured are NaN. Returns IC_OK, IC_E_SMALL when the band's bounding
+ * box is under 32 px a side (an empty mask included), or another ic_status.
  * Environment (tuning runs only): SHARP_MASK_ZONE (block side in tiles, 1-4), SHARP_MASK_COVER (0-1). */
 typedef struct sharp_subject_features {
     float es_c50_best, es_n50_best, ob_q25_best; /* the sharpest zone of the subject */
     float es_c50_all, es_n50_all, ob_q25_all; /* all qualifying subject tiles */
-    int tiles_q, tiles_total, zone[4]; /* zone: the sharpest zone, image px */
+    int tiles_q, tiles_total;
+    ic_box zone; /* the sharpest zone, image px, half-open (all -1 when no block qualified) */
     float ms; /* time spent, ms */
 } sharp_subject_features;
 
-SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride, const uint8_t *mask,
-                                    float iso, sharp_subject_features *out);
+SHARP_API ic_status sharp_measure_mask(const ic_image *gray, const uint8_t *mask, float iso,
+                                       sharp_subject_features *out);
 
-/* sharp_measure_mask_u8 with the debug kernel: the same features (bit for bit), and *dbg filled as by
+/* sharp_measure_mask with the debug kernel: the same features (bit for bit), and *dbg filled as by
  * sharp_measure_debug for the mask call's region: box = the band's bounding box (crop pixels), tiles =
  * only the tiles that met the coverage, points = the outline candidates of the band, features = the
  * kernel's box features on the band. Free with sharp_free_debug. */
-SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                          const uint8_t *mask, float iso, sharp_subject_features *out,
-                                          sharp_debug *dbg);
+SHARP_API ic_status sharp_mask_debug(const ic_image *gray, const uint8_t *mask, float iso, sharp_subject_features *out,
+                                     sharp_debug *dbg);
 
 /* Mask-aware features with occluder rejection (Subject mode, all tiles).
  * A foreground object in focus that crosses the subject (a leaf, twig, grass blade or fence wire in
@@ -70,8 +70,8 @@ SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int he
  *            pixels; es_c NaN where the tile did not qualify; occ_frac NaN without rejection or
  *            without candidates); ex->n_tiles gives how many exist (entries beyond tiles_cap are not
  *            written).
- *   dbg:     optional, filled as by sharp_measure_mask_debug_u8; free with sharp_free_debug.
- * flags 0 and exclude NULL give exactly sharp_measure_mask_u8's features (bit for bit). */
+ *   dbg:     optional, filled as by sharp_mask_debug; free with sharp_free_debug.
+ * flags 0 and exclude NULL give exactly sharp_measure_mask's features (bit for bit). */
 #define SHARP_MASK_REJECT 1
 #define SHARP_MASK_KEEP_ALL 2
 
@@ -87,16 +87,15 @@ typedef struct sharp_subject_features_ex {
 
 typedef struct sharp_mask_tile {
     int grid; /* 0..15: the tile grid (x / y offset pair) */
-    int box[4]; /* image px, x0, y0, x1, y1 */
+    ic_box box; /* image px, half-open */
     float es_c, es_n, cover; /* the tile's steepness (NaN: not qualifying) and band coverage */
     float occ_frac; /* share of flagged samples among its strongest candidates */
     int rejected; /* 1: rejected as occluded */
 } sharp_mask_tile;
 
-SHARP_API int sharp_measure_mask_ex_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                       const uint8_t *mask, const uint8_t *exclude, float iso, int flags,
-                                       sharp_subject_features *out, sharp_subject_features_ex *ex,
-                                       sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg);
+SHARP_API ic_status sharp_mask_ex(const ic_image *gray, const uint8_t *mask, const uint8_t *exclude, float iso,
+                                  int32_t flags, sharp_subject_features *out, sharp_subject_features_ex *ex,
+                                  sharp_mask_tile *tiles, int32_t tiles_cap, sharp_debug *dbg);
 
 #ifdef __cplusplus
 }

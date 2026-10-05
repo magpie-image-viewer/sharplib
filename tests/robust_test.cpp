@@ -581,15 +581,15 @@ static void test_api()
                    return t_debug_f32((const float *)p, w, h, s, box, iso, &f, &dbg);
                });
     bad_images("sharp_measure_mask_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_mask_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf);
+        return t_measure_mask_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf);
     });
     bad_images("sharp_measure_mask_debug_u8", img.data(), W, H, W, 1, true,
                [&](const void *p, int w, int h, ptrdiff_t s) {
-                   return sharp_measure_mask_debug_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf, &dbg);
+                   return t_measure_mask_debug_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf, &dbg);
                });
     bad_images("sharp_measure_mask_ex_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_mask_ex_u8((const uint8_t *)p, w, h, s, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &sf,
-                                        &ex, tiles, 4, &dbg);
+        return t_measure_mask_ex_u8((const uint8_t *)p, w, h, s, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &sf, &ex,
+                                    tiles, 4, &dbg);
     });
     bad_images("sharp_subject_rgb", rgb.data(), W, H, 3 * W, 1, false, [&](const void *p, int w, int h, ptrdiff_t s) {
         return t_subject_rgb((const uint8_t *)p, w, h, s, box, &subj, nullptr);
@@ -613,15 +613,13 @@ static void test_api()
     EXPECT_ARG(t_debug_u8(img.data(), W, H, W, box, iso, nullptr, &dbg));
     EXPECT_ARG(t_debug_u8(img.data(), W, H, W, box, iso, &f, nullptr));
     EXPECT_ARG(t_debug_f32(imgf.data(), W, H, W, box, iso, &f, nullptr));
-    EXPECT_ARG(sharp_measure_mask_u8(img.data(), W, H, W, nullptr, iso, &sf));
-    EXPECT_ARG(sharp_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, nullptr));
-    EXPECT_ARG(sharp_measure_mask_debug_u8(img.data(), W, H, W, mask.data(), iso, &sf, nullptr));
+    EXPECT_ARG(t_measure_mask_u8(img.data(), W, H, W, nullptr, iso, &sf));
+    EXPECT_ARG(t_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, nullptr));
+    EXPECT_ARG(t_measure_mask_debug_u8(img.data(), W, H, W, mask.data(), iso, &sf, nullptr));
     EXPECT_ARG(
-        sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, nullptr, nullptr, 0, nullptr));
-    EXPECT_ARG(
-        sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, -1, nullptr));
-    EXPECT_ARG(
-        sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, 4, nullptr));
+        t_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, nullptr, nullptr, 0, nullptr));
+    EXPECT_ARG(t_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, -1, nullptr));
+    EXPECT_ARG(t_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, 4, nullptr));
     EXPECT_ARG(t_subject_rgb(rgb.data(), W, H, 3 * W, nullptr, &subj, nullptr));
     EXPECT_ARG(t_subject_rgb(rgb.data(), W, H, 3 * W, box, nullptr, nullptr));
     EXPECT_ARG(t_subject_rgb_hybrid(rgb.data(), W, H, 3 * W, box, nullptr, nullptr, nullptr, nullptr, nullptr));
@@ -710,15 +708,15 @@ static void test_api()
         CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "debug f32 pad %d, stride -%d: rc %d %d", pad, S, ra,
               rb);
         sharp_subject_features ma, mb;
-        ra = sharp_measure_mask_u8(up.data(), W, H, S, mask.data(), iso, &ma);
-        rb = sharp_measure_mask_u8(top, W, H, -S, mask.data(), iso, &mb);
+        ra = t_measure_mask_u8(up.data(), W, H, S, mask.data(), iso, &ma);
+        rb = t_measure_mask_u8(top, W, H, -S, mask.data(), iso, &mb);
         CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(ma, mb), "mask pad %d, stride -%d: rc %d %d", pad, S, ra,
               rb);
         sharp_subject_features_ex ea, eb;
-        ra = sharp_measure_mask_ex_u8(up.data(), W, H, S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &ma, &ea,
-                                      nullptr, 0, nullptr);
-        rb = sharp_measure_mask_ex_u8(top, W, H, -S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &mb, &eb, nullptr, 0,
-                                      nullptr);
+        ra = t_measure_mask_ex_u8(up.data(), W, H, S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &ma, &ea, nullptr,
+                                  0, nullptr);
+        rb = t_measure_mask_ex_u8(top, W, H, -S, mask.data(), nullptr, iso, SHARP_MASK_REJECT, &mb, &eb, nullptr, 0,
+                                  nullptr);
         ea.reject_ms = eb.reject_ms = 0;
         CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(ma, mb) && !memcmp(&ea, &eb, sizeof ea),
               "mask ex pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
@@ -852,9 +850,9 @@ static void test_nomem()
         rc = t_debug_f32(imgf.data(), W, H, W, box, iso, &f, &dbg);
         CHECK(rc == SHARP_E_NOMEM && zero_debug(dbg), "nomem debug f32: rc %d (debug buffers must be released)", rc);
         sharp_subject_features sf;
-        rc = sharp_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, &sf);
+        rc = t_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, &sf);
         CHECK(rc == SHARP_E_NOMEM, "nomem mask: rc %d", rc);
-        rc = sharp_measure_mask_debug_u8(img.data(), W, H, W, mask.data(), iso, &sf, &dbg);
+        rc = t_measure_mask_debug_u8(img.data(), W, H, W, mask.data(), iso, &sf, &dbg);
         CHECK(rc == SHARP_E_NOMEM && zero_debug(dbg), "nomem mask debug: rc %d (debug buffers must be released)", rc);
         sharp_blob *buf = nullptr;
         const ic_box ibox = t_box(box);
