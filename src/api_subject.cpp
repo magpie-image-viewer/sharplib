@@ -12,33 +12,52 @@
 bool sharp::subject_image_ok(const uint8_t *rgb, int width, int height, ptrdiff_t stride)
 { return sharp::image_ok(rgb, width, height, stride, 3) && stride > 0; }
 
-extern "C" SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                           const int box[4], sharp_subject *out, uint8_t *mask)
+/* the RGB image of a subject finder call, checked: IC_RGB8, a positive stride; pixels counted by the core */
+static ic::ImageView<const uint8_t> subject_view(const ic_image *rgb)
 {
-    if (!sharp::subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] {
-        return sharp::subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, nullptr, nullptr);
+    auto v = sharp::view_of<const uint8_t>(rgb, IC_RGB8);
+    ic::require(v.stride > 0, "the stride of an RGB image must be positive");
+    return v;
+}
+
+extern "C" SHARP_API ic_status sharp_subject_rgb(const ic_image *rgb, const ic_box *box, sharp_subject *out,
+                                                 uint8_t *mask)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(rgb && box && out, "null argument");
+        auto v = subject_view(rgb);
+        const sharp::IBox b(box);
+        return sharp::to_status(sharp::subject_run(v.data, v.width, v.height, v.stride, b.v, nullptr, nullptr, out,
+                                                   mask, nullptr, nullptr));
     });
 }
 
-extern "C" SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                                  const int box[4], const uint8_t *seed, sharp_subject *out,
-                                                  uint8_t *mask)
+extern "C" SHARP_API ic_status sharp_subject_rgb_seeded(const ic_image *rgb, const ic_box *box, const uint8_t *seed,
+                                                        sharp_subject *out, uint8_t *mask)
 {
-    if (!sharp::subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] {
-        return sharp::subject_run(rgb, width, height, stride, box, seed, nullptr, out, mask, nullptr, nullptr);
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(rgb && box && out, "null argument");
+        auto v = subject_view(rgb);
+        const sharp::IBox b(box);
+        return sharp::to_status(
+            sharp::subject_run(v.data, v.width, v.height, v.stride, b.v, seed, nullptr, out, mask, nullptr, nullptr));
     });
 }
 
-extern "C" SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                                  const int box[4], const uint8_t *seed, const uint8_t *cam,
-                                                  sharp_subject *out, uint8_t *mask, int *how)
+extern "C" SHARP_API ic_status sharp_subject_rgb_hybrid(const ic_image *rgb, const ic_box *box, const uint8_t *seed,
+                                                        const uint8_t *cam, sharp_subject *out, uint8_t *mask,
+                                                        int32_t *how)
 {
     if (how) *how = 0;
-    if (!sharp::subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard(
-        [&] { return sharp::subject_run(rgb, width, height, stride, box, seed, cam, out, mask, nullptr, how); });
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(rgb && box && out, "null argument");
+        auto v = subject_view(rgb);
+        const sharp::IBox b(box);
+        int h = 0;
+        const int rc = sharp::subject_run(v.data, v.width, v.height, v.stride, b.v, seed, cam, out, mask, nullptr, &h);
+        if (how) *how = h;
+        return sharp::to_status(rc);
+    });
 }
 
 extern "C" SHARP_API void sharp_defocus_cue_default(sharp_defocus_cue *c)
@@ -65,14 +84,17 @@ extern "C" SHARP_API int sharp_subject_dfx_rgb(const uint8_t *rgb, int width, in
 }
 
 #ifdef SHARP_SUBJ_TUNE
-extern "C" SHARP_API int sharp_subject_rgb_feat(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                                const int box[4], sharp_subject *out, uint8_t *mask, float *feat)
+extern "C" SHARP_API ic_status sharp_subject_rgb_feat(const ic_image *rgb, const ic_box *box, sharp_subject *out,
+                                                      uint8_t *mask, float *feat)
 {
     if (feat)
         for (int i = 0; i < sharp::NFEAT; i++) feat[i] = NAN;
-    if (!sharp::subject_image_ok(rgb, width, height, stride) || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] {
-        return sharp::subject_run(rgb, width, height, stride, box, nullptr, nullptr, out, mask, feat, nullptr);
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(rgb && box && out, "null argument");
+        auto v = subject_view(rgb);
+        const sharp::IBox b(box);
+        return sharp::to_status(
+            sharp::subject_run(v.data, v.width, v.height, v.stride, b.v, nullptr, nullptr, out, mask, feat, nullptr));
     });
 }
 #endif

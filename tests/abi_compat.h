@@ -101,4 +101,34 @@ static inline ic_status t_jpeg_luma(const void *jpeg, size_t size, int x0, int y
     return sharp_jpeg_luma(jpeg, size, &r, &im);
 }
 
+/* an interleaved 8-bit RGB image over caller memory (stride in bytes) */
+static inline ic_image t_rgb(const uint8_t *p, int w, int h, ptrdiff_t stride)
+{
+    ic_image im = {(void *)p, w, h, stride, IC_U8, IC_RGB8};
+    return im;
+}
+/* the subject finders over the old argument list */
+static inline ic_status t_subject_rgb(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4],
+                                      sharp_subject *out, uint8_t *mask)
+{
+    ic_image im = t_rgb(rgb, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_subject_rgb(&im, box ? &b : nullptr, out, mask);
+}
+static inline ic_status t_subject_rgb_seeded(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4],
+                                             const uint8_t *seed, sharp_subject *out, uint8_t *mask)
+{
+    ic_image im = t_rgb(rgb, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_subject_rgb_seeded(&im, box ? &b : nullptr, seed, out, mask);
+}
+static inline ic_status t_subject_rgb_hybrid(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4],
+                                             const uint8_t *seed, const uint8_t *cam, sharp_subject *out, uint8_t *mask,
+                                             int *how)
+{
+    ic_image im = t_rgb(rgb, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_subject_rgb_hybrid(&im, box ? &b : nullptr, seed, cam, out, mask, how);
+}
+
 #endif

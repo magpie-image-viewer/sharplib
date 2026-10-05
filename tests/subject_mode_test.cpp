@@ -113,8 +113,8 @@ static void test_seed_null_identical()
         for (const auto &box : boxes) {
             sharp_subject a{}, b{};
             std::vector<uint8_t> ma((size_t)s.W * s.H, 7), mb((size_t)s.W * s.H, 9);
-            int ra = sharp_subject_rgb(s.rgb.data(), s.W, s.H, 3 * s.W, box, &a, ma.data());
-            int rb = sharp_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, nullptr, &b, mb.data());
+            int ra = t_subject_rgb(s.rgb.data(), s.W, s.H, 3 * s.W, box, &a, ma.data());
+            int rb = t_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, nullptr, &b, mb.data());
             CHECK(ra == rb, "rc %d vs %d", ra, rb);
             CHECK(std::memcmp(&a, &b, offsetof(sharp_subject, ms)) == 0, "NULL seed: result differs (conf %g vs %g)",
                   a.conf, b.conf);
@@ -149,7 +149,7 @@ static void test_seed_occluder()
     }
     sharp_subject o{};
     std::vector<uint8_t> m(N);
-    CHECK(sharp_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
     CHECK(o.conf > 0, "seeded: no subject");
     double kb = share(m, body_only), kr = share(m, bar_in_seed), ko = share(m, outside);
     printf("seeded occluder: body kept %.3f, bar kept %.3f, outside %.4f, conf %.2f\n", kb, kr, ko, o.conf);
@@ -159,7 +159,7 @@ static void test_seed_occluder()
 
     /* seed with no occluder: the whole ellipse (both colours) is kept */
     Scene c = colour_scene(false);
-    CHECK(sharp_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
     double kc = share(m, c.body);
     printf("seeded clean: body kept %.3f, conf %.2f\n", kc, o.conf);
     CHECK(o.conf > 0 && kc > 0.9, "seeded clean: body kept %.3f conf %.2f", kc, o.conf);
@@ -169,8 +169,7 @@ static void test_seed_occluder()
     int fbox[4] = {10, 150, 70, 220};
     for (int y = fbox[1]; y < fbox[3]; y++)
         for (int x = fbox[0]; x < fbox[2]; x++) fseed[(size_t)y * c.W + x] = 255;
-    CHECK(sharp_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, fbox, fseed.data(), &o, m.data()) == SHARP_OK,
-          "rc");
+    CHECK(t_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, fbox, fseed.data(), &o, m.data()) == SHARP_OK, "rc");
     printf("seeded foliage: conf %.2f area %d\n", o.conf, o.area);
 }
 
@@ -217,8 +216,8 @@ static void test_hybrid_camera()
     sharp_subject a{}, b{};
     std::vector<uint8_t> ms(N), mh(N);
     int how = -1;
-    CHECK(sharp_subject_rgb_seeded(s.rgb.data(), W, H, 3 * W, box, seed.data(), &a, ms.data()) == SHARP_OK, "rc");
-    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cam.data(), &b, mh.data(), &how) ==
+    CHECK(t_subject_rgb_seeded(s.rgb.data(), W, H, 3 * W, box, seed.data(), &a, ms.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cam.data(), &b, mh.data(), &how) ==
               SHARP_OK,
           "rc");
     double sb = share(ms, blade), hb = share(mh, blade), hk = share(mh, body);
@@ -231,7 +230,7 @@ static void test_hybrid_camera()
     CHECK(b.conf == a.conf, "hybrid conf %.3f != seeded %.3f", b.conf, a.conf);
 
     /* under-segmented camera mask (the brown back only): the pale belly is thick and stays */
-    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), back.data(), &b, mh.data(), &how) ==
+    CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), back.data(), &b, mh.data(), &how) ==
               SHARP_OK,
           "rc");
     double kb = share(mh, belly), ks = share(ms, belly);
@@ -243,7 +242,7 @@ static void test_hybrid_camera()
     for (int k = 0; k < 3; k++) {
         std::vector<uint8_t> m2(N, 7);
         how = -1;
-        CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cams[k], &b, m2.data(), &how) ==
+        CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cams[k], &b, m2.data(), &how) ==
                   SHARP_OK,
               "rc");
         CHECK(m2 == ms && b.conf == a.conf && b.area == a.area && how == 0,
@@ -252,8 +251,8 @@ static void test_hybrid_camera()
     /* no seed: the plain finder */
     sharp_subject p{};
     std::vector<uint8_t> mp(N), m3(N);
-    CHECK(sharp_subject_rgb(s.rgb.data(), W, H, 3 * W, box, &p, mp.data()) == SHARP_OK, "rc");
-    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, nullptr, cam.data(), &b, m3.data(), nullptr) ==
+    CHECK(t_subject_rgb(s.rgb.data(), W, H, 3 * W, box, &p, mp.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, nullptr, cam.data(), &b, m3.data(), nullptr) ==
                   SHARP_OK &&
               m3 == mp && b.conf == p.conf,
           "hybrid without a seed differs from sharp_subject_rgb");
@@ -268,12 +267,12 @@ static void test_subject_too_big()
     int box[4] = {0, 0, 64, 64};
     sharp_subject o{};
     int how = 0;
-    CHECK(sharp_subject_rgb(px, W, H, 3 * (ptrdiff_t)W, box, &o, nullptr) == SHARP_E_ARG, "too big: plain");
-    CHECK(sharp_subject_rgb_seeded(px, W, H, 3 * (ptrdiff_t)W, box, sd, &o, nullptr) == SHARP_E_ARG, "too big: seeded");
-    CHECK(sharp_subject_rgb_hybrid(px, W, H, 3 * (ptrdiff_t)W, box, sd, sd, &o, nullptr, &how) == SHARP_E_ARG,
+    CHECK(t_subject_rgb(px, W, H, 3 * (ptrdiff_t)W, box, &o, nullptr) == SHARP_E_ARG, "too big: plain");
+    CHECK(t_subject_rgb_seeded(px, W, H, 3 * (ptrdiff_t)W, box, sd, &o, nullptr) == SHARP_E_ARG, "too big: seeded");
+    CHECK(t_subject_rgb_hybrid(px, W, H, 3 * (ptrdiff_t)W, box, sd, sd, &o, nullptr, &how) == SHARP_E_ARG,
           "too big: hybrid");
     const int W2 = 1 << 30, H2 = 4;   /* width x height overflows int */
-    CHECK(sharp_subject_rgb(px, W2, H2, 3 * (ptrdiff_t)W2, box, &o, nullptr) == SHARP_E_ARG, "too big: int overflow");
+    CHECK(t_subject_rgb(px, W2, H2, 3 * (ptrdiff_t)W2, box, &o, nullptr) == SHARP_E_ARG, "too big: int overflow");
 }
 
 /* a seed that fills nearly the whole image (a close, large subject): the default dilation (at least 2 cells,
@@ -315,14 +314,14 @@ static void test_seed_large()
     const int box[4] = {B, B, W - B, H - B};
     sharp_subject o{};
     std::vector<uint8_t> m(N);
-    CHECK(sharp_subject_rgb_seeded(rgb.data(), W, H, 3 * W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(rgb.data(), W, H, 3 * W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
     double kb = share(m, body);
     printf("seeded large seed: body kept %.3f, conf %.2f, area %d\n", kb, o.conf, o.area);
     CHECK(o.conf > 0, "large seed: conf 0 (no background sample outside the dilated seed)");
     CHECK(kb > 0.9, "large seed: body kept %.3f", kb);
 
     const int fbox[4] = {0, 0, W, H};
-    CHECK(sharp_subject_rgb_seeded(rgb.data(), W, H, 3 * W, fbox, all.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(rgb.data(), W, H, 3 * W, fbox, all.data(), &o, m.data()) == SHARP_OK, "rc");
     printf("seeded whole-image seed: conf %.2f, area %d\n", o.conf, o.area);
     CHECK(o.conf == 0, "whole-image seed: conf %.2f, expected 0", o.conf);
 }

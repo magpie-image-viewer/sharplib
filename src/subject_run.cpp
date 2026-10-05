@@ -825,10 +825,7 @@ int subject_run(const uint8_t *rgb, int width, int height, ptrdiff_t stride, con
         if (mask) std::memset(mask, 0, (size_t)width * height);
         return finish(SHARP_OK);
     }
-    out->box[0] = ax0;
-    out->box[1] = ay0;
-    out->box[2] = ax1;
-    out->box[3] = ay1;
+    out->box = ic_box{ax0, ay0, ax1, ay1};
     out->area = area;
     out->conf = conf;
     if (how) *how = cam ? 1 : 0;

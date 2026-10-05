@@ -592,16 +592,16 @@ static void test_api()
                                         &ex, tiles, 4, &dbg);
     });
     bad_images("sharp_subject_rgb", rgb.data(), W, H, 3 * W, 1, false, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_subject_rgb((const uint8_t *)p, w, h, s, box, &subj, nullptr);
+        return t_subject_rgb((const uint8_t *)p, w, h, s, box, &subj, nullptr);
     });
     bad_images("sharp_subject_rgb_seeded", rgb.data(), W, H, 3 * W, 1, false,
                [&](const void *p, int w, int h, ptrdiff_t s) {
-                   return sharp_subject_rgb_seeded((const uint8_t *)p, w, h, s, box, mask.data(), &subj, nullptr);
+                   return t_subject_rgb_seeded((const uint8_t *)p, w, h, s, box, mask.data(), &subj, nullptr);
                });
     bad_images("sharp_subject_rgb_hybrid", rgb.data(), W, H, 3 * W, 1, false,
                [&](const void *p, int w, int h, ptrdiff_t s) {
-                   return sharp_subject_rgb_hybrid((const uint8_t *)p, w, h, s, box, mask.data(), nullptr, &subj,
-                                                   nullptr, nullptr);
+                   return t_subject_rgb_hybrid((const uint8_t *)p, w, h, s, box, mask.data(), nullptr, &subj, nullptr,
+                                               nullptr);
                });
 
     /* the other required pointers */
@@ -622,9 +622,9 @@ static void test_api()
         sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, -1, nullptr));
     EXPECT_ARG(
         sharp_measure_mask_ex_u8(img.data(), W, H, W, mask.data(), nullptr, iso, 0, &sf, &ex, nullptr, 4, nullptr));
-    EXPECT_ARG(sharp_subject_rgb(rgb.data(), W, H, 3 * W, nullptr, &subj, nullptr));
-    EXPECT_ARG(sharp_subject_rgb(rgb.data(), W, H, 3 * W, box, nullptr, nullptr));
-    EXPECT_ARG(sharp_subject_rgb_hybrid(rgb.data(), W, H, 3 * W, box, nullptr, nullptr, nullptr, nullptr, nullptr));
+    EXPECT_ARG(t_subject_rgb(rgb.data(), W, H, 3 * W, nullptr, &subj, nullptr));
+    EXPECT_ARG(t_subject_rgb(rgb.data(), W, H, 3 * W, box, nullptr, nullptr));
+    EXPECT_ARG(t_subject_rgb_hybrid(rgb.data(), W, H, 3 * W, box, nullptr, nullptr, nullptr, nullptr, nullptr));
     EXPECT_ARG(t_measure_jpeg(nullptr, 100, box, iso, &f));
     EXPECT_ARG(t_measure_jpeg(jpeg_unknown_samp, jpeg_unknown_samp_len, nullptr, iso, &f));
     EXPECT_ARG(t_measure_jpeg(jpeg_unknown_samp, jpeg_unknown_samp_len, box, iso, nullptr));

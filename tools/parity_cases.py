@@ -968,6 +968,11 @@ SIGS4 = {
         'sharp_measure_debug': ('i', 'p p f p p'),
         'sharp_free_debug': ('v', 'p'),
     },
+    'subject': {
+        'sharp_subject_rgb': ('i', 'p p p p'),
+        'sharp_subject_rgb_seeded': ('i', 'p p p p p'),
+        'sharp_subject_rgb_hybrid': ('i', 'p p p p p p p'),
+    },
     'jpeg': {
         'sharp_measure_jpeg': ('i', 'p z p f p'),
         'sharp_jpeg_size': ('i', 'p z p p'),
@@ -1198,6 +1203,68 @@ class Abi4(Abi3):
         rows = [sdict(out[i]) for i in range(n)]
         res.update({k: np.stack([r[k] for r in rows]) for k in rows[0]})
         return res
+
+    # ---- subject finders
+    @staticmethod
+    def _rgb_img(a, w, h, stride):
+        return ICImage(a.ctypes.data, w, h, stride, IC_U8, IC_RGB8)
+
+    def subject_rgb(self, rgb, box, stride_pad=0):
+        if not self.converted('subject'):
+            return super().subject_rgb(rgb, box, stride_pad)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        b = _ibox(box)
+        stride = 3 * w + stride_pad
+        if stride_pad:  # a padded copy, to exercise the row stride
+            buf = np.zeros((h, stride), np.uint8)
+            buf[:, : 3 * w] = a.reshape(h, 3 * w)
+            a = buf
+        im = self._rgb_img(a, w, h, stride)
+        rc = self.lib.sharp_subject_rgb(C.addressof(im), C.addressof(b), _sref(s), _p(mask))
+        return dict(rc=np.int32(self.legacy(rc)), mask=mask, **sdict(s))
+
+    def subject_rgb_neg_stride(self, rgb, box):
+        if not self.converted('subject'):
+            return super().subject_rgb_neg_stride(rgb, box)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        b = _ibox(box)
+        im = ICImage(a.ctypes.data + (h - 1) * 3 * w, w, h, -3 * w, IC_U8, IC_RGB8)
+        return {
+            'rc': np.int32(self.legacy(self.lib.sharp_subject_rgb(C.addressof(im), C.addressof(b), _sref(s), None)))
+        }
+
+    def subject_rgb_seeded(self, rgb, box, seed):
+        if not self.converted('subject'):
+            return super().subject_rgb_seeded(rgb, box, seed)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        sd = None if seed is None else _contig(seed, np.uint8)
+        im, b = self._rgb_img(a, w, h, 3 * w), _ibox(box)
+        rc = self.lib.sharp_subject_rgb_seeded(C.addressof(im), C.addressof(b), _p(sd), _sref(s), _p(mask))
+        return dict(rc=np.int32(self.legacy(rc)), mask=mask, **sdict(s))
+
+    def subject_rgb_hybrid(self, rgb, box, seed, cam):
+        if not self.converted('subject'):
+            return super().subject_rgb_hybrid(rgb, box, seed, cam)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        sd = None if seed is None else _contig(seed, np.uint8)
+        cm = None if cam is None else _contig(cam, np.uint8)
+        how = C.c_int32(-7)
+        im, b = self._rgb_img(a, w, h, 3 * w), _ibox(box)
+        rc = self.lib.sharp_subject_rgb_hybrid(
+            C.addressof(im), C.addressof(b), _p(sd), _p(cm), _sref(s), _p(mask), C.addressof(how)
+        )
+        return dict(rc=np.int32(self.legacy(rc)), how=np.int32(how.value), mask=mask, **sdict(s))
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

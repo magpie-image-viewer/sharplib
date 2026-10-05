@@ -10,21 +10,19 @@ extern "C" {
 #endif
 
 /* Subject finder (CPU, experimental): the extent of the subject the AF box sits on, from colour.
- * rgb: interleaved 8-bit RGB (3 bytes per pixel, rows `stride` bytes apart), for example the region
- * around the AF box that a subject detector would search; box: the AF box in that image's pixels
- * (x0, y0, x1, y1, exclusive end). mask: width x height bytes (row stride = width) that receive
- * 255 on subject pixels and 0 elsewhere; it may be NULL. Returns SHARP_OK and fills out (out->conf 0
- * when no subject could be separated from the background), or a negative SHARP_E_* code (SHARP_E_ARG
- * also for images of more than 2^28 pixels). */
+ * rgb: an IC_RGB8 image (IC_U8, interleaved, rows `stride` bytes apart, a positive stride only), for example
+ * the region around the AF box that a subject detector would search; box: the AF box in that image's pixels
+ * (half-open). mask: width x height bytes (row stride = width) that receive 255 on subject pixels and 0
+ * elsewhere; it may be NULL. Returns IC_OK and fills out (out->conf 0 when no subject could be separated from
+ * the background), or IC_E_ARG (also for images of more than 2^28 pixels). */
 typedef struct sharp_subject {
-    int box[4]; /* bounding box of the mask (x0, y0, x1, y1), all 0 when none */
+    ic_box box; /* bounding box of the mask (half-open), all 0 when none */
     float conf; /* 0..1: how clearly the subject separates from its surroundings; 0 = none */
     int area; /* subject pixels */
     float ms; /* time taken */
 } sharp_subject;
 
-SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
-                                sharp_subject *out, uint8_t *mask);
+SHARP_API ic_status sharp_subject_rgb(const ic_image *rgb, const ic_box *box, sharp_subject *out, uint8_t *mask);
 
 /* Seeded subject finder: as sharp_subject_rgb, with an optional prior mask.
  * seed: width x height bytes (row stride = width), > 0 = likely subject (for example a detector's mask),
@@ -37,8 +35,8 @@ SHARP_API int sharp_subject_rgb(const uint8_t *rgb, int width, int height, ptrdi
  * connect to that intersection (thin parts a detector trimmed). Finder rejection inside the seed removes
  * occluders (a branch across a bird). out->conf 0 = the finder separated nothing; the caller decides
  * whether to fall back to the seed. */
-SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
-                                       const uint8_t *seed, sharp_subject *out, uint8_t *mask);
+SHARP_API ic_status sharp_subject_rgb_seeded(const ic_image *rgb, const ic_box *box, const uint8_t *seed,
+                                             sharp_subject *out, uint8_t *mask);
 
 /* Hybrid subject finder: sharp_subject_rgb_seeded with the AF-box finder's mask as a second opinion.
  * cam: width x height bytes (row stride = width), > 0 on the mask sharp_subject_rgb returned for the AF box
@@ -51,9 +49,8 @@ SHARP_API int sharp_subject_rgb_seeded(const uint8_t *rgb, int width, int height
  * missed), and the colour models are the seeded call's. *how (may be NULL) = 1 when the camera mask was
  * used, 0 when the result is the seeded call's (camera mask absent, mostly outside the seed, or covering
  * little of it). */
-SHARP_API int sharp_subject_rgb_hybrid(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4],
-                                       const uint8_t *seed, const uint8_t *cam, sharp_subject *out, uint8_t *mask,
-                                       int *how);
+SHARP_API ic_status sharp_subject_rgb_hybrid(const ic_image *rgb, const ic_box *box, const uint8_t *seed,
+                                             const uint8_t *cam, sharp_subject *out, uint8_t *mask, int32_t *how);
 
 #ifdef __cplusplus
 }

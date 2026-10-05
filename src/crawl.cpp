@@ -19,6 +19,7 @@
  * The caller decides from these numbers whether the crawl holds the subject (field/track.py). Prototype:
  * not bit-identity critical (no model features depend on it). */
 #include "internal.h"
+#include "subject_internal.h"
 
 #include <algorithm>
 #include <chrono>
@@ -177,7 +178,8 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
         if (c.rect[0] == 0 && c.rect[1] == 0 && c.rect[2] == 0 && c.rect[3] == 0) c.rect[2] = c.rect[3] = -1;
         rc = sharp::subject_dfx(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &c, &so, fm.data(), nullptr);
     } else {
-        rc = sharp_subject_rgb_seeded(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &so, fm.data());
+        rc = sharp::subject_run(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), nullptr, &so, fm.data(),
+                                nullptr, nullptr);
     }
     if (rc != SHARP_OK) return rc;
     out->conf = so.conf;

@@ -43,7 +43,7 @@ static uint32_t urand()
 
 static bool same(const sharp_subject &a, const sharp_subject &b)
 {
-    return a.box[0] == b.box[0] && a.box[1] == b.box[1] && a.box[2] == b.box[2] && a.box[3] == b.box[3] &&
+    return a.box.x0 == b.box.x0 && a.box.y0 == b.box.y0 && a.box.x1 == b.box.x1 && a.box.y1 == b.box.y1 &&
            a.conf == b.conf && a.area == b.area;
 }
 
@@ -146,7 +146,7 @@ int main()
     /* no cue: identical to the colour-only finders */
     sharp_subject o0, o1;
     std::vector<uint8_t> m0((size_t)W * H), m1((size_t)W * H);
-    CHECK(sharp_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == SHARP_OK, "base rc");
+    CHECK(t_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == SHARP_OK, "base rc");
     int how = -1;
     CHECK(sharp_subject_dfx_rgb(img.data(), W, H, st, box, nullptr, nullptr, &o1, m1.data(), &how) == SHARP_OK,
           "NULL cue rc");
@@ -161,7 +161,7 @@ int main()
     std::vector<uint8_t> seed((size_t)W * H, 0);
     for (int y = box[1]; y < box[3]; y++)
         for (int x = box[0]; x < box[2]; x++) seed[(size_t)y * W + x] = 255;
-    CHECK(sharp_subject_rgb_seeded(img.data(), W, H, st, box, seed.data(), &o0, m0.data()) == SHARP_OK, "seeded rc");
+    CHECK(t_subject_rgb_seeded(img.data(), W, H, st, box, seed.data(), &o0, m0.data()) == SHARP_OK, "seeded rc");
     CHECK(sharp_subject_dfx_rgb(img.data(), W, H, st, box, seed.data(), nullptr, &o1, m1.data(), nullptr) == SHARP_OK,
           "seeded NULL cue rc");
     CHECK(same(o0, o1) && m0 == m1, "seeded NULL cue differs from sharp_subject_rgb_seeded");
@@ -177,7 +177,7 @@ int main()
           "crawl NULL cue differs from sharp_crawl_at");
 
     /* with the map: the cue separates the sharp ellipse at least as well as colour */
-    CHECK(sharp_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == SHARP_OK, "base rc");
+    CHECK(t_subject_rgb(img.data(), W, H, st, box, &o0, m0.data()) == SHARP_OK, "base rc");
     cue.map = map.data();
     cue.dw = dw;
     cue.dh = dh;
