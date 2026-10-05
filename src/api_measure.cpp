@@ -451,6 +451,32 @@ SHARP_API ic_status sharp_jpeg_luma(const void *jpeg, size_t size, const ic_box 
     });
 }
 
+SHARP_API ic_status sharp_jpeg_decode(const void *jpeg, size_t size, const ic_box *region, int32_t scale_denom,
+                                      const ic_image *out)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(jpeg && out && size >= 4, "null argument or a JPEG shorter than 4 bytes");
+        ic::require(scale_denom == 1 || scale_denom == 2 || scale_denom == 4 || scale_denom == 8,
+                    "scale_denom must be 1, 2, 4 or 8");
+        ic::require(out->layout == IC_GREY || out->layout == IC_RGB8, "the output layout must be IC_GREY or IC_RGB8");
+        int box[4];
+        if (region) {
+            ic::require(region->x0 >= 0 && region->y0 >= 0 && region->x1 > region->x0 && region->y1 > region->y0,
+                        "empty or negative region");
+            box[0] = region->x0, box[1] = region->y0, box[2] = region->x1, box[3] = region->y1;
+        }
+#if defined(SHARP_WITH_TURBOJPEG)
+        const bool rgb = out->layout == IC_RGB8;
+        auto v = view_of<uint8_t>(out, rgb ? IC_RGB8 : IC_GREY);
+        ic::require(v.stride > 0, "the output stride must be positive");
+        return to_status(jpeg_decode(jpeg, size, region ? box : nullptr, scale_denom, rgb ? 3 : 1, v.data, v.stride,
+                                     v.width, v.height));
+#else
+        return to_status(SHARP_E_JPEG);
+#endif
+    });
+}
+
 SHARP_API ic_status sharp_cr3_jpeg(const char *path, sharp_blob **out)
 {
     return ic::api_guard([&]() -> ic_status {
