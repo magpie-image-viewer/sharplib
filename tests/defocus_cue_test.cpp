@@ -168,7 +168,7 @@ int main()
     const float fb[4] = {ex - ea, ey - eb, ex + ea, ey + eb};   /* the crawl candidate: the ellipse's box */
     sharp_crawl_res c0, c1;
     std::vector<uint8_t> q0(64 * 64), q1(64 * 64);
-    CHECK(sharp_crawl_at(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, &c0, q0.data(), 64, 64) == SHARP_OK,
+    CHECK(t_crawl_at(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, &c0, q0.data(), 64, 64) == SHARP_OK,
           "crawl rc");
     CHECK(sharp_crawl_at_dfx(img.data(), W, H, st, nullptr, 0, 0, fb, 0.5f, 0.15f, 320, nullptr, &c1, q1.data(), 64,
                              64) == SHARP_OK,

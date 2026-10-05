@@ -252,4 +252,14 @@ static inline ic_status t_pdiff_residual(const sharp_pdiff *d, int frame, float 
     return sharp_pdiff_residual(d, frame, out ? &o : nullptr);
 }
 
+/* the crawl step over the old argument list */
+static inline ic_status t_crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *prior, int pw,
+                                   int ph, const float box[4], float grow, float dilate, int max_side,
+                                   sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
+{
+    ic_image im = t_rgb(rgb, w, h, stride), pi = t_grey_u8(prior, pw, ph, pw), mi = t_grey_u8(mask, mw, mh, mw);
+    return sharp_crawl_at(rgb ? &im : nullptr, prior ? &pi : nullptr, box, grow, dilate, max_side, out,
+                          mask ? &mi : nullptr);
+}
+
 #endif

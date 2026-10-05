@@ -992,6 +992,9 @@ SIGS4 = {
         'sharp_mh_params_default': ('i', 'p'),
         'sharp_motion_mh': ('i', 'p p p p p p p p'),
     },
+    'crawl': {
+        'sharp_crawl_at': ('i', 'p p p f f i p p'),
+    },
     'pdiff': {
         'sharp_pdiff_params_default': ('i', 'p'),
         'sharp_pdiff_open': ('i', 'i i p p'),
@@ -1621,6 +1624,23 @@ class Abi4(Abi3):
         finally:
             self.lib.sharp_pdiff_close(d)
         return res
+
+    def crawl_at(self, rgb, prior, box, grow, dilate, max_side, mw, mh, cue=None):
+        if cue is not None or not self.converted('crawl'):
+            return super().crawl_at(rgb, prior, box, grow, dilate, max_side, mw, mh, cue)
+        a = _contig(rgb, np.uint8)
+        ai = _img(a, IC_RGB8)
+        pr = None if prior is None else _contig(prior, np.uint8)
+        pi = None if pr is None else _img(pr)
+        r = CrawlRes()
+        mask = np.zeros((mh, mw), np.uint8)
+        mi = _img(mask)
+        b = _fbox(box)
+        rc = self.lib.sharp_crawl_at(
+            C.addressof(ai), None if pi is None else C.addressof(pi), C.addressof(b), grow, dilate, max_side,
+            _sref(r), C.addressof(mi),
+        )  # fmt: skip
+        return dict(rc=np.int32(self.legacy(rc)), mask=mask, **sdict(r))
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}
