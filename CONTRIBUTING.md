@@ -48,7 +48,7 @@ ctest --test-dir build-asan --output-on-failure
   `docs/RESEARCH-NOTES.md`.
 - **Determinism and cross-ISA agreement.** Same input and path, same output. The SIMD paths must agree
   with the scalar path within the tolerances in `tests/sharp_test.cpp`.
-- **The C ABI.** Append struct fields only; bump `SHARP_VERSION` or `SHARP_DEBUG_VERSION` when a layout
+- **The C ABI.** Append struct fields only; bump `SHARP_ABI_VERSION` or `SHARP_DEBUG_VERSION` when a layout
   changes and update `python/sharplib.py` in the same change. Note in the pull request that Magpie's
   `field/cppbox.py` needs the same update.
 - **Portability.** Linux (GCC, Clang) and Windows (MSVC, clang-cl). No platform-specific code without a

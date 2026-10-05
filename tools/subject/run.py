@@ -13,7 +13,7 @@ OUTDIR/<id>.json ({"conf", "area", "ms"}), then prints the median and 95th perce
 Score the result with tools/subject/eval.py OUTDIR.
 """
 
-import argparse, ctypes, json, os, sys, time
+import argparse, json, os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
@@ -21,12 +21,11 @@ from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'python'))
+import sharplib  # noqa: E402
+
 SSD = _paths.data()
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-class Subject(ctypes.Structure):
-    _fields_ = [('box', ctypes.c_int * 4), ('conf', ctypes.c_float), ('area', ctypes.c_int), ('ms', ctypes.c_float)]
 
 
 def main():
@@ -39,31 +38,7 @@ def main():
     ap.add_argument('--seed', choices=['yolo'])
     ap.add_argument('--fallback', action='store_true')
     a = ap.parse_args()
-    lib = ctypes.CDLL(os.path.abspath(a.lib))
-    f = lib.sharp_subject_rgb
-    f.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_ssize_t,
-        ctypes.POINTER(ctypes.c_int),
-        ctypes.POINTER(Subject),
-        ctypes.c_void_p,
-    ]
-    f.restype = ctypes.c_int
-    fs = lib.sharp_subject_rgb_seeded if a.seed else None
-    if fs:
-        fs.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_ssize_t,
-            ctypes.POINTER(ctypes.c_int),
-            ctypes.c_void_p,
-            ctypes.POINTER(Subject),
-            ctypes.c_void_p,
-        ]
-        fs.restype = ctypes.c_int
+    os.environ['SHARP_LIB'] = os.path.abspath(a.lib)  # python/sharplib.py loads this library
     meta = [json.loads(l) for l in open(f'{a.set}/meta.jsonl')]
     if a.only:
         meta = [m for m in meta if m['id'] in a.only or m['file'].split('.')[0] in a.only]
@@ -82,19 +57,19 @@ def main():
             b = m['yolo']['box']
         else:
             b = m['box']
-        box = (ctypes.c_int * 4)(
+        box = (
             int(round((b[0] - R[0]) / sc)),
             int(round((b[1] - R[1]) / sc)),
             int(round((b[2] - R[0]) / sc)),
             int(round((b[3] - R[1]) / sc)),
         )
         mask = np.zeros((h, w), np.uint8)
-        s = Subject()
         t = time.perf_counter()
-        if seed is not None:
-            rc = fs(rgb.ctypes.data, w, h, w * 3, box, seed.ctypes.data, ctypes.byref(s), mask.ctypes.data)
-        else:
-            rc = f(rgb.ctypes.data, w, h, w * 3, box, ctypes.byref(s), mask.ctypes.data)
+        try:
+            s, mask = sharplib.subject_rgb(rgb, box, seed)  # seed None: the plain finder
+            rc = 0
+        except sharplib.SharpError as e:
+            s, rc = sharplib.Subject(), e.rc
         ms = (time.perf_counter() - t) * 1e3
         conf = float(s.conf) if rc == 0 else 0.0
         if seed is not None and a.fallback and not (conf > 0 and mask.any()):

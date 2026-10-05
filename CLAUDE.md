@@ -70,7 +70,7 @@ bit; `isa_test bench [W H [REPS]]` times them. On AArch64 the NEON path is `SHAR
   whether or not the debug or mask features exist.
 - **C ABI stability.** `include/sharp.h` is the contract with `python/sharplib.py` and with Magpie's
   `field/cppbox.py`. Append fields to the end of structs only. When a struct layout changes, bump
-  `SHARP_VERSION` (or `SHARP_DEBUG_VERSION` for the debug structs) and update both bindings in the
+  `SHARP_ABI_VERSION` (or `SHARP_DEBUG_VERSION` for the debug structs) and the `sharp_struct_size` table and update both bindings in the
   same change.
 - **Cross-platform.** The library must build on Linux (GCC or Clang) and Windows (MSVC or clang-cl).
   Use only standard C++17 and the intrinsics headers; guard compiler-specific code.
