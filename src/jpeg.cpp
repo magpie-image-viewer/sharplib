@@ -132,7 +132,11 @@ int jpeg_decode(const void *jpeg, size_t size, const int *box, int scale, int ch
         jpeg_luma_crop_u8((const uint8_t *)jpeg, size, x0, y0, x1, y1, out, stride) == 0)
         return SHARP_OK;
     const tjscalingfactor sf = {1, scale};
-    if (tj3SetScalingFactor(t.h, sf) < 0) return SHARP_E_JPEG;
+    if (tj3SetScalingFactor(t.h, sf) < 0) {
+        const tjscalingfactor one = {1, 1};
+        tj3SetScalingFactor(t.h, one);
+        return SHARP_E_JPEG;
+    }
     /* a stream of unknown subsampling cannot be cropped: decode the whole image, take the region out of it */
     const bool crop = !whole && ss >= 0 && ss < TJ_NUMSAMP;
     const bool full = !whole && !crop;
@@ -142,7 +146,14 @@ int jpeg_decode(const void *jpeg, size_t size, const int *box, int scale, int ch
         const int mw = std::max(1, tjMCUWidth[ss] / scale);
         ax = x0 - x0 % mw;
         cr = {ax, y0, x1 - ax, y1 - y0};
-        if (tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
+        if (tj3SetCroppingRegion(t.h, cr) < 0) {
+            /* the handle is per thread and shared with other users: leave it at no crop, 1:1 */
+            const tjregion none = {0, 0, 0, 0};
+            tj3SetCroppingRegion(t.h, none);
+            const tjscalingfactor one = {1, 1};
+            tj3SetScalingFactor(t.h, one);
+            return SHARP_E_JPEG;
+        }
     }
     const int dw = full ? sw : x1 - ax, dh = full ? sh : y1 - y0; /* the size turbojpeg writes */
     const bool direct = !full && ax == x0;
