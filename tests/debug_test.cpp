@@ -437,23 +437,22 @@ int main()
             int box[4];
             if (sscanf(c[ib].c_str(), "%d,%d,%d,%d", &box[0], &box[1], &box[2], &box[3]) != 4) continue;
             const float iso = ii >= 0 ? (float)atof(c[ii].c_str()) : 0.0f;
-            void *jb = nullptr;
-            uint64_t off, sz;
-            if (sharp_cr3_jpeg(c[ip].c_str(), &off, &sz, &jb) != SHARP_OK) {
+            sharp_blob *jb = nullptr;
+            if (sharp_cr3_jpeg(c[ip].c_str(), &jb) != IC_OK) {
                 printf("  skip %s (unreadable)\n", c[ip].c_str());
                 continue;
             }
             std::vector<uint8_t> img;
             int W = 0, H = 0;
-            if (tj3DecompressHeader(tj, (const unsigned char *)jb, sz) == 0) {
+            if (tj3DecompressHeader(tj, jb->data, jb->size) == 0) {
                 W = tj3Get(tj, TJPARAM_JPEGWIDTH);
                 H = tj3Get(tj, TJPARAM_JPEGHEIGHT);
                 img.resize((size_t)W * H);
-                if (tj3Decompress8(tj, (const unsigned char *)jb, sz, img.data(), W, TJPF_GRAY) < 0 &&
+                if (tj3Decompress8(tj, jb->data, jb->size, img.data(), W, TJPF_GRAY) < 0 &&
                     tj3GetErrorCode(tj) == TJERR_FATAL)
                     W = 0;
             }
-            sharp_free(jb);
+            sharp_free_blob(jb);
             if (!W) {
                 printf("  skip %s (decode)\n", c[ip].c_str());
                 continue;

@@ -919,6 +919,10 @@ class ICImage(C.Structure):
     ]  # fmt: skip
 
 
+class ICBlob(C.Structure):
+    _fields_ = [('data', C.c_void_p), ('size', C.c_size_t), ('offset', C.c_int64)]
+
+
 class ICBox(C.Structure):
     """imgcore's ic_box: half-open (x0, y0, x1, y1)"""
 
@@ -950,6 +954,12 @@ SIGS4 = {
         'sharp_classify': ('i', 'p f'),
         'sharp_level_name': ('c', 'i'),
         'sharp_measure': ('i', 'p p f p'),
+    },
+    'cr3': {
+        'sharp_measure_cr3': ('i', 'c p f p'),
+        'sharp_cr3_jpeg': ('i', 'c p'),
+        'sharp_free_blob': ('v', 'p'),
+        'sharp_measure_cr3_batch': ('i', 'i p p p i p p p'),
     },
     'jpeg': {
         'sharp_measure_jpeg': ('i', 'p z p f p'),
@@ -1098,6 +1108,64 @@ class Abi4(Abi3):
         b = _ibox(region)
         rc = self.lib.sharp_jpeg_luma(_p(buf), buf.size, C.addressof(b), C.addressof(im))
         return {'rc': np.int32(self.legacy(rc)), 'luma': out}
+
+    # ---- CR3
+    def measure_cr3(self, path, box, iso):
+        if not self.converted('cr3'):
+            return super().measure_cr3(path, box, iso)
+        f = Features()
+        b = _ibox(box)
+        rc = self.lib.sharp_measure_cr3(os.fsencode(path), C.addressof(b), iso, _sref(f))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+
+    def _blob(self, path):
+        """-> (rc, offset, size, bytes or None) of sharp_cr3_jpeg, the blob freed"""
+        blob = C.c_void_p()
+        rc = self.lib.sharp_cr3_jpeg(os.fsencode(path), C.addressof(blob))
+        if rc != 0 or not blob.value:
+            return self.legacy(rc), 0, 0, None
+        hdr = ICBlob.from_address(blob.value)
+        data = C.string_at(hdr.data, hdr.size)
+        off, size = hdr.offset, hdr.size
+        self.lib.sharp_free_blob(blob.value)
+        return 0, off, size, data
+
+    def cr3_jpeg_bytes(self, path):
+        if not self.converted('cr3'):
+            return super().cr3_jpeg_bytes(path)
+        return self._blob(path)[3]
+
+    def cr3_jpeg(self, path):
+        """the ABI 4 export has no offset-and-size-only call: the `_nobuf` fields repeat the blob's offset and size"""
+        if not self.converted('cr3'):
+            return super().cr3_jpeg(path)
+        rc, off, size, data = self._blob(path)
+        out = {'rc': np.int32(rc), 'offset': np.uint64(off), 'size': np.uint64(size)}
+        if data is not None:
+            out['sha256'] = np.frombuffer(hashlib.sha256(data).digest(), np.uint8)
+        out['rc_nobuf'] = np.int32(rc)
+        out['offset_nobuf'], out['size_nobuf'] = np.uint64(off), np.uint64(size)
+        return out
+
+    def measure_cr3_batch(self, paths, boxes, isos, threads):
+        if not self.converted('cr3'):
+            return super().measure_cr3_batch(paths, boxes, isos, threads)
+        n = len(paths)
+        arr = (C.c_char_p * n)(*[os.fsencode(p) for p in paths])
+        bx = _contig(boxes, np.int32).reshape(n, 4)
+        iso = _contig(isos, np.float32)
+        out = (Features * n)()
+        rc = np.zeros(n, np.int32)
+        ok = C.c_int32()
+        r = self.lib.sharp_measure_cr3_batch(
+            n, C.addressof(arr), _p(bx), _p(iso), threads, C.addressof(out), _p(rc), C.addressof(ok)
+        )
+        assert r == 0
+        rc = np.array([self.legacy(int(x)) for x in rc], np.int32)
+        res = {'ok': np.int32(ok.value), 'rc': rc}
+        rows = [sdict(out[i]) for i in range(n)]
+        res.update({k: np.stack([r[k] for r in rows]) for k in rows[0]})
+        return res
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

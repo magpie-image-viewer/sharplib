@@ -83,7 +83,7 @@ SHARP_API const char *sharp_last_error(void) { return ic::last_error(); }
 
 /* TEMPORARY, removed with the last ABI 4 commit: bit n is set when domain n of tools/parity_cases.py DOMAINS has
  * its ABI 4 form, so the parity adapter can drive a library that is part way through the conversion. */
-SHARP_API int32_t sharp_abi4_wip(void) { return 3; }
+SHARP_API int32_t sharp_abi4_wip(void) { return 7; }
 
 SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset)
 {
@@ -418,69 +418,80 @@ SHARP_API ic_status sharp_jpeg_luma(const void *jpeg, size_t size, const ic_box 
     });
 }
 
-SHARP_API int sharp_cr3_jpeg(const char *path, uint64_t *offset, uint64_t *size, void **buf)
+SHARP_API ic_status sharp_cr3_jpeg(const char *path, sharp_blob **out)
 {
-    if (!path) return SHARP_E_ARG;
-    return api_guard([&] {
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(path && out, "null argument");
+        *out = nullptr;
         std::vector<uint8_t> jpg;
         uint64_t off = 0, sz = 0;
-        int rc;
-        if (buf) {
-            rc = cr3_read_jpeg(path, jpg, &off, &sz);
-            if (rc == SHARP_OK) {
-                void *p = malloc(jpg.size());
-                if (!p) return SHARP_E_NOMEM;
-                memcpy(p, jpg.data(), jpg.size());
-                *buf = p;
-            }
-        } else {
-            FileCloser fp(fopen(path, "rb"));
-            if (!fp.f) return SHARP_E_IO;
-            rc = cr3_locate(fp.f, &off, &sz);
-        }
-        if (offset) *offset = off;
-        if (size) *size = sz;
-        return rc;
+        const int rc = cr3_read_jpeg(path, jpg, &off, &sz);
+        if (rc != SHARP_OK) return to_status(rc);
+        /* one allocation: the header, then the bytes */
+        sharp_blob *b = (sharp_blob *)malloc(sizeof(sharp_blob) + jpg.size());
+        if (!b) return to_status(SHARP_E_NOMEM);
+        b->data = (const uint8_t *)(b + 1);
+        b->size = jpg.size();
+        b->offset = (int64_t)off;
+        memcpy(b + 1, jpg.data(), jpg.size());
+        *out = b;
+        return IC_OK;
     });
 }
 
-SHARP_API void sharp_free(void *p) { free(p); }
+SHARP_API void sharp_free_blob(sharp_blob *b) { free(b); }
 
-SHARP_API int sharp_measure_cr3(const char *path, const int box[4], float iso, sharp_features *out)
+/* the measurement of the embedded JPEG of a CR3 file; a core code */
+static int measure_cr3_core(const char *path, const int box[4], float iso, sharp_features *out)
 {
-    if (!path || !box || !out) return SHARP_E_ARG;
     init_features(out);
 #if defined(SHARP_WITH_TURBOJPEG)
     static thread_local std::vector<uint8_t> jpg;
-    return api_guard([&] {
-        auto t0 = std::chrono::steady_clock::now();
-        int rc = cr3_read_jpeg(path, jpg, nullptr, nullptr);
-        g_stage_ms[10] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        if (rc != SHARP_OK) return rc;
-        /* the grain dump's file tag, reset also when jpeg_measure throws */
-        struct GrainTag {
-            explicit GrainTag(const char *p) { g_grain_tag = p; }
-            ~GrainTag() { g_grain_tag = nullptr; }
-        } tag(path);
-        return jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
-    });
+    auto t0 = std::chrono::steady_clock::now();
+    int rc = cr3_read_jpeg(path, jpg, nullptr, nullptr);
+    g_stage_ms[10] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (rc != SHARP_OK) return rc;
+    /* the grain dump's file tag, reset also when jpeg_measure throws */
+    struct GrainTag {
+        explicit GrainTag(const char *p) { g_grain_tag = p; }
+        ~GrainTag() { g_grain_tag = nullptr; }
+    } tag(path);
+    return jpeg_measure(jpg.data(), jpg.size(), box, iso, out);
 #else
+    (void)path;
+    (void)box;
+    (void)iso;
     return SHARP_E_JPEG;
 #endif
 }
 
-SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int *boxes, const float *isos, int threads,
-                                      sharp_features *out, int *rc)
+SHARP_API ic_status sharp_measure_cr3(const char *path, const ic_box *box, float iso, sharp_features *out)
 {
-    if (n <= 0 || !paths || !boxes || !out) return 0;
-    std::atomic<int> ok{0};
-    /* sharp_measure_cr3 is guarded and does not throw; one frame per task */
-    ic::parallel_for(threads, n, [&](int i, int) {
-        int r = sharp_measure_cr3(paths[i], boxes + 4 * i, isos ? isos[i] : 0.0f, out + i);
-        if (rc) rc[i] = r;
-        if (r == SHARP_OK) ok.fetch_add(1);
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(path && box && out, "null argument");
+        const IBox b(box);
+        return to_status(measure_cr3_core(path, b.v, iso, out));
     });
-    return ok.load();
+}
+
+SHARP_API ic_status sharp_measure_cr3_batch(int32_t n, const char *const *paths, const ic_box *boxes, const float *isos,
+                                            int32_t threads, sharp_features *out, ic_status *rc, int32_t *n_ok)
+{
+    return ic::api_guard([&]() -> ic_status {
+        if (n_ok) *n_ok = 0;
+        ic::require(n >= 0, "negative frame count");
+        if (n == 0) return IC_OK;
+        ic::require(paths && boxes && out, "null argument");
+        std::atomic<int> ok{0};
+        /* one frame per task; sharp_measure_cr3 is guarded and does not throw */
+        ic::parallel_for(threads, n, [&](int i, int) {
+            const ic_status r = sharp_measure_cr3(paths[i], boxes + i, isos ? isos[i] : 0.0f, out + i);
+            if (rc) rc[i] = r;
+            if (r == IC_OK) ok.fetch_add(1);
+        });
+        if (n_ok) *n_ok = ok.load();
+        return IC_OK;
+    });
 }
 
 } // extern "C"

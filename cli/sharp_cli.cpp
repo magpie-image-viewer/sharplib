@@ -115,7 +115,9 @@ int main(int argc, char **argv)
         int b[4] = {atoi(pos[1].c_str()), atoi(pos[2].c_str()), atoi(pos[3].c_str()), atoi(pos[4].c_str())};
         float iso = pos.size() > 5 ? (float)atof(pos[5].c_str()) : 0.0f;
         sharp_features f;
-        int rc = sharp_measure_cr3(pos[0].c_str(), b, iso, &f);
+        const ic_box ib = {b[0], b[1], b[2], b[3]};
+        int rc = sharp_measure_cr3(pos[0].c_str(), &ib, iso, &f);
+        if (rc != IC_OK) fprintf(stderr, "%s: %s\n", pos[0].c_str(), sharp_last_error());
         fputs(HEADER, stdout);
         print_row(stdout, pos[0], f, rc);
         return rc == 0 ? 0 : 1;
@@ -155,19 +157,20 @@ int main(int argc, char **argv)
     }
     int n = (int)rows.size();
     std::vector<const char *> paths(n);
-    std::vector<int> boxes((size_t)n * 4);
+    std::vector<ic_box> boxes((size_t)n);
     std::vector<float> isos(n);
     for (int i = 0; i < n; i++) {
         paths[i] = rows[i].path.c_str();
-        memcpy(&boxes[(size_t)i * 4], rows[i].box, sizeof(int) * 4);
+        boxes[i] = {rows[i].box[0], rows[i].box[1], rows[i].box[2], rows[i].box[3]};
         isos[i] = rows[i].iso;
     }
     std::vector<sharp_features> feats(n);
-    std::vector<int> rc(n);
+    std::vector<ic_status> rc(n);
     double best_total = 1e30, best_meas = 1e30;
     for (int k = 0; k < repeat; k++) {
         auto t0 = std::chrono::steady_clock::now();
-        int ok = sharp_measure_cr3_batch(n, paths.data(), boxes.data(), isos.data(), threads, feats.data(), rc.data());
+        int32_t ok = 0;
+        sharp_measure_cr3_batch(n, paths.data(), boxes.data(), isos.data(), threads, feats.data(), rc.data(), &ok);
         double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         double meas = 0;
         for (int i = 0; i < n; i++) meas += feats[i].ms;

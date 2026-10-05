@@ -550,30 +550,30 @@ int main()
     {
         const char *path = "sharp_test_synthetic.cr3";
         std::vector<uint8_t> jpg = {0xff, 0xd8, 0xff, 0xd9, 1, 2, 3, 4};
-        uint64_t off = 0, sz = 0;
-        void *buf = nullptr;
+        sharp_blob *buf = nullptr;
         CHECK(write_file(path, cr3_file("JPEG", jpg)), "write %s", path);
-        int rc = sharp_cr3_jpeg(path, &off, &sz, &buf);
-        CHECK(rc == SHARP_OK && sz == jpg.size() && buf && !memcmp(buf, jpg.data(), jpg.size()), "cr3 jpeg rc %d", rc);
-        sharp_free(buf);
+        int rc = sharp_cr3_jpeg(path, &buf);
+        CHECK(rc == IC_OK && buf && buf->size == jpg.size() && !memcmp(buf->data, jpg.data(), jpg.size()) &&
+                  buf->offset > 0,
+              "cr3 jpeg rc %d", rc);
+        sharp_free_blob(buf);
         buf = nullptr;
         CHECK(write_file(path, cr3_file("hvcC", jpg)), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_HEVC, "hdr pq locate rc %d", rc);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, &buf)) == SHARP_E_HEVC && !buf, "hdr pq read rc %d", rc);
-        int b4[4] = {0, 0, 64, 64};
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_DECODE && !buf, "hdr pq read rc %d", rc);
+        const int b4[4] = {0, 0, 64, 64};
+        const ic_box ib4 = t_box(b4);
         sharp_features f;
-        CHECK((rc = sharp_measure_cr3(path, b4, 0, &f)) == SHARP_E_HEVC || rc == SHARP_E_JPEG, "hdr pq measure rc %d",
-              rc);
+        CHECK((rc = sharp_measure_cr3(path, &ib4, 0, &f)) == IC_E_DECODE, "hdr pq measure rc %d", rc);
         CHECK(write_file(path, cr3_file("JPEG", jpg, false)), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_FORMAT, "no stbl rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_FORMAT && !buf, "no stbl rc %d", rc);
         std::vector<uint8_t> not_jpeg = {1, 2, 3, 4, 5, 6};
         CHECK(write_file(path, cr3_file("JPEG", not_jpeg)), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, &buf)) == SHARP_E_FORMAT && !buf, "not a jpeg rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_FORMAT && !buf, "not a jpeg rc %d", rc);
         /* a damaged top-level box: 64-bit size of 2^60 must end the walk, not allocate */
         auto bad = cat({bx("ftyp", {'c', 'r', 'x', ' '}), {0, 0, 0, 1, 'u', 'u', 'i', 'd', 0x10, 0, 0, 0, 0, 0, 0, 0}});
         CHECK(write_file(path, bad), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_FORMAT, "damaged box rc %d", rc);
-        CHECK((rc = sharp_cr3_jpeg("no/such/file.cr3", &off, &sz, nullptr)) == SHARP_E_IO, "missing file rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_FORMAT && !buf, "damaged box rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg("no/such/file.cr3", &buf)) == IC_E_IO && !buf, "missing file rc %d", rc);
         remove(path);
     }
     printf(fails ? "%d FAILURES\n" : "all tests passed\n", fails);
