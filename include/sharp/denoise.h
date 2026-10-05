@@ -74,22 +74,22 @@ typedef struct sharp_dn_info {
     double reserved[8];
 } sharp_dn_info;
 
-SHARP_API int sharp_denoise_version(void);
 /* The defaults: est GRB, gain MODEL, mono 0, smooth 1, calib 1, dc 0, sectors 8, k_sig 0, nscale 1,
  * taper 0.06, wmin 0. */
-SHARP_API void sharp_dn_params_default(sharp_dn_params *p);
+SHARP_API ic_status sharp_dn_params_default(sharp_dn_params *p);
 /* Denoise one RAW window.
- *   win, width, height, stride, cfa, black, ob_var, iso, noise: as sharp_raw_lum_features; the window must
- *            be at least 64 x 64 px (after rounding to even), else SHARP_E_SMALL.
+ *   win, cfa, black, ob_var, iso, noise: as sharp_raw_lum_features; the window must be at least 64 x 64 px
+ *            (after rounding to even), else IC_E_SMALL.
  *   gain:    gain per plane, R, G1, G2, B (finite, > 0), e.g. the white balance over its green.
  *   par:     parameters, or NULL for the defaults.
- *   threads: 1 = the calling thread only; 0 = one per hardware thread (up to 64); n > 1 = up to n.
- *   out, out_stride: float output, width x height (row stride in elements), written in full.
+ *   threads: <= 0: one per hardware thread (up to 64); n >= 1: up to n; 1 = the calling thread only.
+ *   out:     the float output, IC_F32, IC_GREY, exactly the size of win (row stride in elements), written in
+ *            full.
  *   info:    diagnostics, or NULL. */
-SHARP_API int sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
-                                     const double black[4], const double gain[4], const double ob_var[4], double iso,
-                                     const sharp_raw_noise *noise, const sharp_dn_params *par, int threads, float *out,
-                                     ptrdiff_t out_stride, sharp_dn_info *info);
+SHARP_API ic_status sharp_raw_denoise_grey(const ic_image *win, int32_t cfa, const double black[4],
+                                           const double gain[4], const double ob_var[4], double iso,
+                                           const sharp_raw_noise *noise, const sharp_dn_params *par, int32_t threads,
+                                           const ic_image *out, sharp_dn_info *info);
 
 #ifdef __cplusplus
 }

@@ -184,4 +184,16 @@ static inline ic_status t_raw_lum_features(const uint16_t *win, int w, int h, pt
     return sharp_raw_lum_features(win ? &im : nullptr, cfa, black, ob_var, iso, noise, threads, out);
 }
 
+/* sharp_raw_denoise_grey over the old argument list */
+static inline ic_status t_raw_denoise_grey(const uint16_t *win, int w, int h, ptrdiff_t stride, int cfa,
+                                           const double black[4], const double gain[4], const double ob_var[4],
+                                           double iso, const sharp_raw_noise *noise, const sharp_dn_params *par,
+                                           int threads, float *out, ptrdiff_t out_stride, sharp_dn_info *info)
+{
+    ic_image wi = t_cfa_u16(win, w, h, stride);
+    ic_image oi = {out, w, h, out_stride, IC_F32, IC_GREY};
+    return sharp_raw_denoise_grey(win ? &wi : nullptr, cfa, black, gain, ob_var, iso, noise, par, threads,
+                                  out ? &oi : nullptr, info);
+}
+
 #endif

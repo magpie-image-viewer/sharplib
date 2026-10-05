@@ -984,6 +984,10 @@ SIGS4 = {
         'sharp_raw_ob_variance': ('i', 'p i p'),
         'sharp_raw_lum_features': ('i', 'p i p p d p i p'),
     },
+    'denoise': {
+        'sharp_dn_params_default': ('i', 'p'),
+        'sharp_raw_denoise_grey': ('i', 'p i p p p d p p i p p'),
+    },
     'jpeg': {
         'sharp_measure_jpeg': ('i', 'p z p f p'),
         'sharp_jpeg_size': ('i', 'p z p p'),
@@ -1372,6 +1376,37 @@ class Abi4(Abi3):
         )
         del keep
         return dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+
+    # ---- RAW denoiser
+    def dn_params_default(self):
+        if not self.converted('denoise'):
+            return super().dn_params_default()
+        p = DnParams()
+        self.lib.sharp_dn_params_default(_sref(p))
+        return sdict(p)
+
+    def raw_denoise_grey(self, win, cfa, black, gain, ob_var, iso, table=None, params=None, threads=1):
+        if not self.converted('denoise'):
+            return super().raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table, params, threads)
+        a = _contig(win, np.uint16)
+        bl, gn, ov = _contig(black, np.float64), _contig(gain, np.float64), _contig(ob_var, np.float64)
+        nz, keep = self._noise(table)
+        par = None
+        if params is not None:
+            par = DnParams()
+            self.lib.sharp_dn_params_default(_sref(par))
+            sfill(par, params)
+        h, w = a.shape[0] & ~1, a.shape[1] & ~1
+        out = np.zeros((h, w), np.float32)
+        info = DnInfo()
+        wi, oi = _img(a, IC_CFA_RGGB), _img(out)
+        rc = self.lib.sharp_raw_denoise_grey(
+            C.addressof(wi), cfa, _p(bl), _p(gn), _p(ov), iso,
+            None if nz is None else _sref(nz), None if par is None else _sref(par), threads,
+            C.addressof(oi), _sref(info),
+        )  # fmt: skip
+        del keep
+        return dict(rc=np.int32(self.legacy(rc)), out=out, **{'info.' + k: v for k, v in sdict(info).items()})
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

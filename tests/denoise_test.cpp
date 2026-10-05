@@ -74,13 +74,12 @@ static int run(const std::vector<uint16_t> &m, int W, int H, int cfa, double iso
                std::vector<float> &out, sharp_dn_info *info)
 {
     out.assign((size_t)W * H, -1.0f);
-    return sharp_raw_denoise_grey(m.data(), W, H, W, cfa, kBlack, kGain, kOb, iso, nullptr, p, threads, out.data(), W,
-                                  info);
+    return t_raw_denoise_grey(m.data(), W, H, W, cfa, kBlack, kGain, kOb, iso, nullptr, p, threads, out.data(), W,
+                              info);
 }
 
 int main()
 {
-    CHECK(sharp_denoise_version() == SHARP_DENOISE_VERSION, "version");
     const double iso = 6400;
     const double a = t_raw_noise_a(iso, nullptr);
 
@@ -213,8 +212,8 @@ int main()
             for (int x = 0; x < W; x++) big[(size_t)y * PW + x] = m[(size_t)y * W + x];
         std::vector<float> ref, o((size_t)OW * H, -7.0f);
         CHECK(run(m, W, H, 1, iso, nullptr, 1, ref, nullptr) == SHARP_OK, "stride ref");
-        const int rc = sharp_raw_denoise_grey(big.data(), W, H, PW, 1, kBlack, kGain, kOb, iso, nullptr, nullptr, 1,
-                                              o.data(), OW, nullptr);
+        const int rc = t_raw_denoise_grey(big.data(), W, H, PW, 1, kBlack, kGain, kOb, iso, nullptr, nullptr, 1,
+                                          o.data(), OW, nullptr);
         CHECK(rc == SHARP_OK, "stride rc %d", rc);
         bool same = true, pad = true;
         for (int y = 0; y < H; y++) {
@@ -230,24 +229,24 @@ int main()
         std::vector<uint16_t> m = mosaic(96, 96, 0, a, 800, nullptr);
         std::vector<float> out((size_t)96 * 96);
         sharp_dn_info info;
-        CHECK(sharp_raw_denoise_grey(m.data(), 62, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(),
-                                     96, &info) == SHARP_E_SMALL,
+        CHECK(t_raw_denoise_grey(m.data(), 62, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
+                                 &info) == SHARP_E_SMALL,
               "small");
         sharp_dn_params p;
         sharp_dn_params_default(&p);
         p.sectors = 0;
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, &p, 1, out.data(), 96,
-                                     &info) == SHARP_E_ARG,
+        CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, &p, 1, out.data(), 96,
+                                 &info) == SHARP_E_ARG,
               "sectors 0");
         const double g0[4] = {1, 0, 1, 1};
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, g0, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
-                                     &info) == SHARP_E_ARG,
+        CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, g0, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
+                                 &info) == SHARP_E_ARG,
               "gain 0");
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 4, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(),
-                                     96, &info) == SHARP_E_ARG,
+        CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 4, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, out.data(), 96,
+                                 &info) == SHARP_E_ARG,
               "cfa 4");
-        CHECK(sharp_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, nullptr, 96,
-                                     &info) == SHARP_E_ARG,
+        CHECK(t_raw_denoise_grey(m.data(), 96, 96, 96, 0, kBlack, kGain, kOb, iso, nullptr, nullptr, 1, nullptr, 96,
+                                 &info) == SHARP_E_ARG,
               "out NULL");
     }
 
