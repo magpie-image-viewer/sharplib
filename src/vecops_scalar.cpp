@@ -20,6 +20,11 @@ const VecOps &vecops_for(int isa)
     return isa_scalar::vecops_table();
 }
 
-const VecOps &vecops() { return vecops_for(sharp_get_isa()); }
+const VecOps &vecops()
+{
+    int32_t isa = 0;
+    sharp_get_isa(&isa);
+    return vecops_for(isa);
+}
 
 } // namespace sharp

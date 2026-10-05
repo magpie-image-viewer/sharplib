@@ -2,7 +2,7 @@
 /* Tests of the Subject-mode calls: the seeded subject finder (sharp_subject_rgb_seeded) and the
  * mask-aware sharpness features (sharp_measure_mask_u8, sharp_measure_mask_debug_u8, and
  * sharp_measure_mask_ex_u8 with occluder rejection). */
-#include "sharp.h"
+#include "abi_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -113,8 +113,8 @@ static void test_seed_null_identical()
         for (const auto &box : boxes) {
             sharp_subject a{}, b{};
             std::vector<uint8_t> ma((size_t)s.W * s.H, 7), mb((size_t)s.W * s.H, 9);
-            int ra = sharp_subject_rgb(s.rgb.data(), s.W, s.H, 3 * s.W, box, &a, ma.data());
-            int rb = sharp_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, nullptr, &b, mb.data());
+            int ra = t_subject_rgb(s.rgb.data(), s.W, s.H, 3 * s.W, box, &a, ma.data());
+            int rb = t_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, nullptr, &b, mb.data());
             CHECK(ra == rb, "rc %d vs %d", ra, rb);
             CHECK(std::memcmp(&a, &b, offsetof(sharp_subject, ms)) == 0, "NULL seed: result differs (conf %g vs %g)",
                   a.conf, b.conf);
@@ -149,7 +149,7 @@ static void test_seed_occluder()
     }
     sharp_subject o{};
     std::vector<uint8_t> m(N);
-    CHECK(sharp_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(s.rgb.data(), s.W, s.H, 3 * s.W, box, seed.data(), &o, m.data()) == IC_OK, "rc");
     CHECK(o.conf > 0, "seeded: no subject");
     double kb = share(m, body_only), kr = share(m, bar_in_seed), ko = share(m, outside);
     printf("seeded occluder: body kept %.3f, bar kept %.3f, outside %.4f, conf %.2f\n", kb, kr, ko, o.conf);
@@ -159,7 +159,7 @@ static void test_seed_occluder()
 
     /* seed with no occluder: the whole ellipse (both colours) is kept */
     Scene c = colour_scene(false);
-    CHECK(sharp_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, box, seed.data(), &o, m.data()) == IC_OK, "rc");
     double kc = share(m, c.body);
     printf("seeded clean: body kept %.3f, conf %.2f\n", kc, o.conf);
     CHECK(o.conf > 0 && kc > 0.9, "seeded clean: body kept %.3f conf %.2f", kc, o.conf);
@@ -169,8 +169,7 @@ static void test_seed_occluder()
     int fbox[4] = {10, 150, 70, 220};
     for (int y = fbox[1]; y < fbox[3]; y++)
         for (int x = fbox[0]; x < fbox[2]; x++) fseed[(size_t)y * c.W + x] = 255;
-    CHECK(sharp_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, fbox, fseed.data(), &o, m.data()) == SHARP_OK,
-          "rc");
+    CHECK(t_subject_rgb_seeded(c.rgb.data(), c.W, c.H, 3 * c.W, fbox, fseed.data(), &o, m.data()) == IC_OK, "rc");
     printf("seeded foliage: conf %.2f area %d\n", o.conf, o.area);
 }
 
@@ -217,9 +216,8 @@ static void test_hybrid_camera()
     sharp_subject a{}, b{};
     std::vector<uint8_t> ms(N), mh(N);
     int how = -1;
-    CHECK(sharp_subject_rgb_seeded(s.rgb.data(), W, H, 3 * W, box, seed.data(), &a, ms.data()) == SHARP_OK, "rc");
-    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cam.data(), &b, mh.data(), &how) ==
-              SHARP_OK,
+    CHECK(t_subject_rgb_seeded(s.rgb.data(), W, H, 3 * W, box, seed.data(), &a, ms.data()) == IC_OK, "rc");
+    CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cam.data(), &b, mh.data(), &how) == IC_OK,
           "rc");
     double sb = share(ms, blade), hb = share(mh, blade), hk = share(mh, body);
     printf("hybrid blade: seeded keeps blade %.3f; hybrid keeps blade %.3f, body %.3f, how %d, conf %.2f\n", sb, hb, hk,
@@ -231,8 +229,7 @@ static void test_hybrid_camera()
     CHECK(b.conf == a.conf, "hybrid conf %.3f != seeded %.3f", b.conf, a.conf);
 
     /* under-segmented camera mask (the brown back only): the pale belly is thick and stays */
-    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), back.data(), &b, mh.data(), &how) ==
-              SHARP_OK,
+    CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), back.data(), &b, mh.data(), &how) == IC_OK,
           "rc");
     double kb = share(mh, belly), ks = share(ms, belly);
     printf("hybrid under-segmented camera: belly kept %.3f (seeded %.3f), how %d\n", kb, ks, how);
@@ -243,8 +240,7 @@ static void test_hybrid_camera()
     for (int k = 0; k < 3; k++) {
         std::vector<uint8_t> m2(N, 7);
         how = -1;
-        CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cams[k], &b, m2.data(), &how) ==
-                  SHARP_OK,
+        CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, seed.data(), cams[k], &b, m2.data(), &how) == IC_OK,
               "rc");
         CHECK(m2 == ms && b.conf == a.conf && b.area == a.area && how == 0,
               "hybrid with camera mask %d differs from the seeded call (how %d)", k, how);
@@ -252,15 +248,14 @@ static void test_hybrid_camera()
     /* no seed: the plain finder */
     sharp_subject p{};
     std::vector<uint8_t> mp(N), m3(N);
-    CHECK(sharp_subject_rgb(s.rgb.data(), W, H, 3 * W, box, &p, mp.data()) == SHARP_OK, "rc");
-    CHECK(sharp_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, nullptr, cam.data(), &b, m3.data(), nullptr) ==
-                  SHARP_OK &&
+    CHECK(t_subject_rgb(s.rgb.data(), W, H, 3 * W, box, &p, mp.data()) == IC_OK, "rc");
+    CHECK(t_subject_rgb_hybrid(s.rgb.data(), W, H, 3 * W, box, nullptr, cam.data(), &b, m3.data(), nullptr) == IC_OK &&
               m3 == mp && b.conf == p.conf,
           "hybrid without a seed differs from sharp_subject_rgb");
 }
 
 /* images too big for the finder's int pixel counts and max-flow indices (more than 2^28 pixels) give
- * SHARP_E_ARG before any pixel is read (the buffers here are tiny on purpose) */
+ * IC_E_ARG before any pixel is read (the buffers here are tiny on purpose) */
 static void test_subject_too_big()
 {
     uint8_t px[3] = {0, 0, 0}, sd[1] = {255};
@@ -268,12 +263,12 @@ static void test_subject_too_big()
     int box[4] = {0, 0, 64, 64};
     sharp_subject o{};
     int how = 0;
-    CHECK(sharp_subject_rgb(px, W, H, 3 * (ptrdiff_t)W, box, &o, nullptr) == SHARP_E_ARG, "too big: plain");
-    CHECK(sharp_subject_rgb_seeded(px, W, H, 3 * (ptrdiff_t)W, box, sd, &o, nullptr) == SHARP_E_ARG, "too big: seeded");
-    CHECK(sharp_subject_rgb_hybrid(px, W, H, 3 * (ptrdiff_t)W, box, sd, sd, &o, nullptr, &how) == SHARP_E_ARG,
+    CHECK(t_subject_rgb(px, W, H, 3 * (ptrdiff_t)W, box, &o, nullptr) == IC_E_ARG, "too big: plain");
+    CHECK(t_subject_rgb_seeded(px, W, H, 3 * (ptrdiff_t)W, box, sd, &o, nullptr) == IC_E_ARG, "too big: seeded");
+    CHECK(t_subject_rgb_hybrid(px, W, H, 3 * (ptrdiff_t)W, box, sd, sd, &o, nullptr, &how) == IC_E_ARG,
           "too big: hybrid");
     const int W2 = 1 << 30, H2 = 4;   /* width x height overflows int */
-    CHECK(sharp_subject_rgb(px, W2, H2, 3 * (ptrdiff_t)W2, box, &o, nullptr) == SHARP_E_ARG, "too big: int overflow");
+    CHECK(t_subject_rgb(px, W2, H2, 3 * (ptrdiff_t)W2, box, &o, nullptr) == IC_E_ARG, "too big: int overflow");
 }
 
 /* a seed that fills nearly the whole image (a close, large subject): the default dilation (at least 2 cells,
@@ -315,14 +310,14 @@ static void test_seed_large()
     const int box[4] = {B, B, W - B, H - B};
     sharp_subject o{};
     std::vector<uint8_t> m(N);
-    CHECK(sharp_subject_rgb_seeded(rgb.data(), W, H, 3 * W, box, seed.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(rgb.data(), W, H, 3 * W, box, seed.data(), &o, m.data()) == IC_OK, "rc");
     double kb = share(m, body);
     printf("seeded large seed: body kept %.3f, conf %.2f, area %d\n", kb, o.conf, o.area);
     CHECK(o.conf > 0, "large seed: conf 0 (no background sample outside the dilated seed)");
     CHECK(kb > 0.9, "large seed: body kept %.3f", kb);
 
     const int fbox[4] = {0, 0, W, H};
-    CHECK(sharp_subject_rgb_seeded(rgb.data(), W, H, 3 * W, fbox, all.data(), &o, m.data()) == SHARP_OK, "rc");
+    CHECK(t_subject_rgb_seeded(rgb.data(), W, H, 3 * W, fbox, all.data(), &o, m.data()) == IC_OK, "rc");
     printf("seeded whole-image seed: conf %.2f, area %d\n", o.conf, o.area);
     CHECK(o.conf == 0, "whole-image seed: conf %.2f, expected 0", o.conf);
 }
@@ -401,31 +396,31 @@ static void test_mask_box_equivalence()
     std::vector<uint8_t> g = textured(W, H, 0.0);
     int box[4] = {300, 200, 900, 700};
     sharp_features fb{};
-    CHECK(sharp_measure_u8(g.data(), W, H, W, box, 1600, &fb) == SHARP_OK, "box rc");
+    CHECK(t_measure_u8(g.data(), W, H, W, box, 1600, &fb) == IC_OK, "box rc");
     std::vector<uint8_t> m((size_t)W * H, 0);
     for (int y = box[1]; y < box[3]; y++)
         for (int x = box[0]; x < box[2]; x++) m[(size_t)y * W + x] = 1;
     sharp_subject_features fm{};
-    CHECK(sharp_measure_mask_u8(g.data(), W, H, W, m.data(), 1600, &fm) == SHARP_OK, "mask rc");
+    CHECK(t_measure_mask_u8(g.data(), W, H, W, m.data(), 1600, &fm) == IC_OK, "mask rc");
     printf("mask box: es_c50 %.4f / box %.4f, es_n50 %.4f / %.4f, ob_q25 %.3f / %.3f, best %.4f, zone %d %d %d %d, "
            "tiles %d / %d (box tiles_c %d), %.1f ms\n",
-           fm.es_c50_all, fb.es_c50, fm.es_n50_all, fb.es_n50, fm.ob_q25_all, fb.ob_q25, fm.es_c50_best, fm.zone[0],
-           fm.zone[1], fm.zone[2], fm.zone[3], fm.tiles_q, fm.tiles_total, fb.tiles_c, fm.ms);
+           fm.es_c50_all, fb.es_c50, fm.es_n50_all, fb.es_n50, fm.ob_q25_all, fb.ob_q25, fm.es_c50_best, fm.zone.x0,
+           fm.zone.y0, fm.zone.x1, fm.zone.y1, fm.tiles_q, fm.tiles_total, fb.tiles_c, fm.ms);
     CHECK(rel(fm.es_c50_all, fb.es_c50) < 0.10, "es_c50_all %.4f vs box %.4f", fm.es_c50_all, fb.es_c50);
     CHECK(rel(fm.es_n50_all, fb.es_n50) < 0.10, "es_n50_all %.4f vs box %.4f", fm.es_n50_all, fb.es_n50);
     CHECK(std::fabs(fm.ob_q25_all - fb.ob_q25) < 0.25, "ob_q25_all %.3f vs box %.3f", fm.ob_q25_all, fb.ob_q25);
     /* zone: SHARP_MASK_ZONE x SHARP_MASK_ZONE tiles (default 3 x 3) */
-    CHECK(fm.zone[2] - fm.zone[0] >= 160 && fm.zone[2] - fm.zone[0] <= 520, "zone width %d", fm.zone[2] - fm.zone[0]);
-    CHECK(fm.zone[0] >= box[0] - 8 && fm.zone[2] <= box[2] + 8 && fm.zone[1] >= box[1] - 8 && fm.zone[3] <= box[3] + 8,
+    CHECK(fm.zone.x1 - fm.zone.x0 >= 160 && fm.zone.x1 - fm.zone.x0 <= 520, "zone width %d", fm.zone.x1 - fm.zone.x0);
+    CHECK(fm.zone.x0 >= box[0] - 8 && fm.zone.x1 <= box[2] + 8 && fm.zone.y0 >= box[1] - 8 && fm.zone.y1 <= box[3] + 8,
           "zone outside the band");
     /* uniform texture: the best block's median is not guaranteed above the mean of the grid medians, only close */
     CHECK(fm.es_c50_best >= 0.98f * fm.es_c50_all, "best %.4f well below all %.4f", fm.es_c50_best, fm.es_c50_all);
     /* empty and tiny masks */
     std::vector<uint8_t> z((size_t)W * H, 0);
-    CHECK(sharp_measure_mask_u8(g.data(), W, H, W, z.data(), 1600, &fm) == SHARP_E_SMALL, "empty mask rc");
-    CHECK(std::isnan(fm.es_c50_best) && fm.zone[0] == -1, "empty mask: features not reset");
+    CHECK(t_measure_mask_u8(g.data(), W, H, W, z.data(), 1600, &fm) == IC_E_SMALL, "empty mask rc");
+    CHECK(std::isnan(fm.es_c50_best) && fm.zone.x0 == -1, "empty mask: features not reset");
     z[(size_t)400 * W + 400] = 1;
-    CHECK(sharp_measure_mask_u8(g.data(), W, H, W, z.data(), 1600, &fm) == SHARP_E_SMALL, "one-pixel mask rc");
+    CHECK(t_measure_mask_u8(g.data(), W, H, W, z.data(), 1600, &fm) == IC_E_SMALL, "one-pixel mask rc");
 }
 
 static void test_mask_blur_monotone()
@@ -436,7 +431,7 @@ static void test_mask_blur_monotone()
     for (double s : {0.0, 1.0, 2.0, 3.0, 4.5}) {
         std::vector<uint8_t> g = textured(W, H, s);
         sharp_subject_features f{};
-        CHECK(sharp_measure_mask_u8(g.data(), W, H, W, m.data(), 800, &f) == SHARP_OK, "rc");
+        CHECK(t_measure_mask_u8(g.data(), W, H, W, m.data(), 800, &f) == IC_OK, "rc");
         printf("mask blur %.1f: best %.4f all %.4f n_best %.4f ob_best %.3f ob_all %.3f tiles %d/%d\n", s,
                f.es_c50_best, f.es_c50_all, f.es_n50_best, f.ob_q25_best, f.ob_q25_all, f.tiles_q, f.tiles_total);
         CHECK(f.es_c50_best < prev, "blur %.1f: best %.4f not below %.4f", s, f.es_c50_best, prev);
@@ -461,9 +456,9 @@ static void test_mask_outside_ignored()
     std::vector<uint8_t> gm = to_u8(mix, 3.0f, 4242u), gb = to_u8(eb, 3.0f, 4242u), gs = to_u8(e, 3.0f, 4242u);
     std::vector<uint8_t> m = disc_mask(W, H, cx, cy, r);
     sharp_subject_features fm{}, fb{}, fs{};
-    CHECK(sharp_measure_mask_u8(gm.data(), W, H, W, m.data(), 800, &fm) == SHARP_OK, "rc");
-    CHECK(sharp_measure_mask_u8(gb.data(), W, H, W, m.data(), 800, &fb) == SHARP_OK, "rc");
-    CHECK(sharp_measure_mask_u8(gs.data(), W, H, W, m.data(), 800, &fs) == SHARP_OK, "rc");
+    CHECK(t_measure_mask_u8(gm.data(), W, H, W, m.data(), 800, &fm) == IC_OK, "rc");
+    CHECK(t_measure_mask_u8(gb.data(), W, H, W, m.data(), 800, &fb) == IC_OK, "rc");
+    CHECK(t_measure_mask_u8(gs.data(), W, H, W, m.data(), 800, &fs) == IC_OK, "rc");
     printf("mask outside: mixed %.4f / %.4f, all blurred %.4f / %.4f, all sharp %.4f / %.4f (all / best)\n",
            fm.es_c50_all, fm.es_c50_best, fb.es_c50_all, fb.es_c50_best, fs.es_c50_all, fs.es_c50_best);
     CHECK(rel(fm.es_c50_all, fb.es_c50_all) < 0.05, "all: mixed %.4f vs blurred %.4f", fm.es_c50_all, fb.es_c50_all);
@@ -473,7 +468,7 @@ static void test_mask_outside_ignored()
     /* the box call on the disc's bounding box does see the sharp surroundings */
     int box[4] = {(int)(cx - r), (int)(cy - r), (int)(cx + r), (int)(cy + r)};
     sharp_features f{};
-    CHECK(sharp_measure_u8(gm.data(), W, H, W, box, 800, &f) == SHARP_OK, "box rc");
+    CHECK(t_measure_u8(gm.data(), W, H, W, box, 800, &f) == IC_OK, "box rc");
     printf("mask outside: box call on the mixed image %.4f\n", f.es_c50);
 }
 
@@ -485,16 +480,16 @@ static void test_mask_isa_and_debug()
     sharp_subject_features ref{};
     bool have_ref = false;
     for (int isa = 0; isa <= 2; isa++) {
-        if (!sharp_isa_available(isa)) continue;
-        sharp_set_isa(isa);
+        if (!t_isa_available(isa)) continue;
+        t_set_isa(isa);
         sharp_subject_features f{}, fd{};
-        CHECK(sharp_measure_mask_u8(g.data(), W, H, W, m.data(), 1600, &f) == SHARP_OK, "rc");
+        CHECK(t_measure_mask_u8(g.data(), W, H, W, m.data(), 1600, &f) == IC_OK, "rc");
         sharp_debug d;
-        CHECK(sharp_measure_mask_debug_u8(g.data(), W, H, W, m.data(), 1600, &fd, &d) == SHARP_OK, "debug rc");
+        CHECK(t_measure_mask_debug_u8(g.data(), W, H, W, m.data(), 1600, &fd, &d) == IC_OK, "debug rc");
         CHECK(std::memcmp(&f, &fd, offsetof(sharp_subject_features, ms)) == 0, "isa %d: debug features differ", isa);
         printf("mask isa %s: best %.5f all %.5f n %.5f ob %.4f zone %d %d %d %d, debug tiles %d points %d\n",
-               sharp_isa_name(isa), f.es_c50_best, f.es_c50_all, f.es_n50_best, f.ob_q25_best, f.zone[0], f.zone[1],
-               f.zone[2], f.zone[3], d.n_tiles, d.n_points);
+               sharp_isa_name(isa), f.es_c50_best, f.es_c50_all, f.es_n50_best, f.ob_q25_best, f.zone.x0, f.zone.y0,
+               f.zone.x1, f.zone.y1, d.n_tiles, d.n_points);
         /* every debug tile holds at least half band (mask dilated 8 px, square), counted on the half-res samples */
         int bad = 0;
         for (int i = 0; i < d.n_tiles; i++) {
@@ -517,7 +512,7 @@ static void test_mask_isa_and_debug()
         }
         CHECK(bad == 0, "isa %d: %d debug tiles under half band", isa, bad);
         CHECK(d.n_tiles > 0 && d.n_points > 0, "isa %d: empty debug capture", isa);
-        sharp_debug_free(&d);
+        sharp_free_debug(&d);
         if (!have_ref) {
             ref = f;
             have_ref = true;
@@ -527,9 +522,9 @@ static void test_mask_isa_and_debug()
               ref.es_c50_best);
         CHECK(rel(f.es_c50_all, ref.es_c50_all) < 0.02, "isa %d: all %.5f vs scalar %.5f", isa, f.es_c50_all,
               ref.es_c50_all);
-        CHECK(std::memcmp(f.zone, ref.zone, sizeof f.zone) == 0, "isa %d: zone differs from scalar", isa);
+        CHECK(std::memcmp(&f.zone, &ref.zone, sizeof f.zone) == 0, "isa %d: zone differs from scalar", isa);
     }
-    sharp_set_isa(-1);
+    t_set_isa(-1);
 }
 
 /* occluder rejection: a sharp bar (a twig or grass blade in focus) across a blurred subject */
@@ -557,16 +552,15 @@ static void test_mask_occluder()
     sharp_subject_features plain{}, e0{}, clean{}, rej{};
     sharp_subject_features_ex x0{}, xc{}, xo{};
     /* flags 0, no exclusion: exactly the plain call */
-    CHECK(sharp_measure_mask_u8(go.data(), W, H, W, m.data(), 800, &plain) == SHARP_OK, "rc");
-    CHECK(sharp_measure_mask_ex_u8(go.data(), W, H, W, m.data(), nullptr, 800, 0, &e0, &x0, nullptr, 0, nullptr) ==
-              SHARP_OK,
+    CHECK(t_measure_mask_u8(go.data(), W, H, W, m.data(), 800, &plain) == IC_OK, "rc");
+    CHECK(t_measure_mask_ex_u8(go.data(), W, H, W, m.data(), nullptr, 800, 0, &e0, &x0, nullptr, 0, nullptr) == IC_OK,
           "rc");
     CHECK(std::memcmp(&plain, &e0, offsetof(sharp_subject_features, ms)) == 0,
           "ex call without flags differs from the plain call");
     CHECK(x0.tiles_rejected == 0 && x0.es_c50_all_raw == plain.es_c50_all, "ex without flags: raw fields");
     /* no occluder: nothing rejected, the features unchanged */
-    CHECK(sharp_measure_mask_ex_u8(gs.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &clean, &xc, nullptr,
-                                   0, nullptr) == SHARP_OK,
+    CHECK(t_measure_mask_ex_u8(gs.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &clean, &xc, nullptr, 0,
+                               nullptr) == IC_OK,
           "rc");
     printf("occluder: clean all %.4f (raw %.4f) ob %.3f (raw %.3f), rejected %d of %d, rejection %.1f ms\n",
            clean.es_c50_all, xc.es_c50_all_raw, clean.ob_q25_all, xc.ob_q25_all_raw, xc.tiles_rejected,
@@ -575,8 +569,8 @@ static void test_mask_occluder()
     CHECK(clean.es_c50_all == xc.es_c50_all_raw && clean.ob_q25_all == xc.ob_q25_all_raw, "clean: features changed");
     /* the bar: lifts the raw features, rejection brings them back near the clean ones */
     std::vector<sharp_mask_tile> tiles(2048);
-    CHECK(sharp_measure_mask_ex_u8(go.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &rej, &xo,
-                                   tiles.data(), (int)tiles.size(), nullptr) == SHARP_OK,
+    CHECK(t_measure_mask_ex_u8(go.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &rej, &xo, tiles.data(),
+                               (int)tiles.size(), nullptr) == IC_OK,
           "rc");
     printf("occluder: bar raw all %.4f ob %.3f, after rejection all %.4f best %.4f ob %.3f, rejected %d of %d\n",
            xo.es_c50_all_raw, xo.ob_q25_all_raw, rej.es_c50_all, rej.es_c50_best, rej.ob_q25_all, xo.tiles_rejected,
@@ -593,8 +587,8 @@ static void test_mask_occluder()
         const sharp_mask_tile &t = tiles[(size_t)i];
         nrej += t.rejected && std::isfinite(t.es_c);
         /* a rejected tile touches the bar (within 40 px) */
-        const float yc0 = 300.0f + 0.25f * t.box[0], yc1 = 300.0f + 0.25f * t.box[2];
-        if (t.rejected && (std::min(yc0, yc1) > t.box[3] + 40 || std::max(yc0, yc1) < t.box[1] - 40)) bad++;
+        const float yc0 = 300.0f + 0.25f * t.box.x0, yc1 = 300.0f + 0.25f * t.box.x1;
+        if (t.rejected && (std::min(yc0, yc1) > t.box.y1 + 40 || std::max(yc0, yc1) < t.box.y0 - 40)) bad++;
     }
     CHECK(nrej == xo.tiles_rejected, "tiles: %d rejected vs count %d", nrej, xo.tiles_rejected);
     CHECK(bad == 0, "%d rejected tiles away from the bar", bad);
@@ -609,11 +603,11 @@ static void test_mask_occluder()
                 ex[(size_t)y * W + x] = 1;
     sharp_subject_features fi{}, fe{};
     sharp_subject_features_ex xi{}, xe{};
-    CHECK(sharp_measure_mask_ex_u8(gi.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &fi, &xi, nullptr, 0,
-                                   nullptr) == SHARP_OK,
+    CHECK(t_measure_mask_ex_u8(gi.data(), W, H, W, m.data(), nullptr, 800, SHARP_MASK_REJECT, &fi, &xi, nullptr, 0,
+                               nullptr) == IC_OK,
           "rc");
-    CHECK(sharp_measure_mask_ex_u8(gi.data(), W, H, W, m.data(), ex.data(), 800, SHARP_MASK_REJECT, &fe, &xe, nullptr,
-                                   0, nullptr) == SHARP_OK,
+    CHECK(t_measure_mask_ex_u8(gi.data(), W, H, W, m.data(), ex.data(), 800, SHARP_MASK_REJECT, &fe, &xe, nullptr, 0,
+                               nullptr) == IC_OK,
           "rc");
     printf("occluder: inner bar raw %.4f, no exclusion %.4f (%d rejected), excluded %.4f (%d rejected)\n",
            xi.es_c50_all_raw, fi.es_c50_all, xi.tiles_rejected, fe.es_c50_all, xe.tiles_rejected);
@@ -627,11 +621,11 @@ static void test_mask_occluder()
     std::vector<uint8_t> small = disc_mask(W, H, cx, cy, 90);
     sharp_subject_features fa{}, fk{};
     sharp_subject_features_ex xa{}, xk{};
-    CHECK(sharp_measure_mask_ex_u8(gc.data(), W, H, W, small.data(), nullptr, 800, SHARP_MASK_REJECT, &fa, &xa, nullptr,
-                                   0, nullptr) == SHARP_OK,
+    CHECK(t_measure_mask_ex_u8(gc.data(), W, H, W, small.data(), nullptr, 800, SHARP_MASK_REJECT, &fa, &xa, nullptr, 0,
+                               nullptr) == IC_OK,
           "rc");
-    CHECK(sharp_measure_mask_ex_u8(gc.data(), W, H, W, small.data(), nullptr, 800,
-                                   SHARP_MASK_REJECT | SHARP_MASK_KEEP_ALL, &fk, &xk, nullptr, 0, nullptr) == SHARP_OK,
+    CHECK(t_measure_mask_ex_u8(gc.data(), W, H, W, small.data(), nullptr, 800, SHARP_MASK_REJECT | SHARP_MASK_KEEP_ALL,
+                               &fk, &xk, nullptr, 0, nullptr) == IC_OK,
           "rc");
     printf("occluder: fence over a small subject: rejected %d of %d, all %.4f, keep-all %.4f (raw %.4f)\n",
            xa.tiles_rejected, xa.tiles_measured, fa.es_c50_all, fk.es_c50_all, xk.es_c50_all_raw);

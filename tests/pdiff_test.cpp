@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tests of Pan Diff Blobs (src/pdiff.cpp: sharp_pdiff_*): a synthetic burst whose background is panned by a whole
+/* Tests of Pan Diff Blobs (src/pdiff_core.cpp: sharp_pdiff_*): a synthetic burst whose background is panned by a whole
  * number of pixels per frame and which carries a square patch held at one place in the image (the subject the
  * photographer follows). Checks: the pan is recovered; the held patch is the one blob of every frame, with one id;
  * a seed on it gives a target track that stays on it (state ok); a patch that disappears gives held then lost
@@ -8,7 +8,7 @@
  * that vanishes), nmin (a small neighbour patch joins the track or not), size_cap (a row of patches grows the box or
  * not) and exit_x (a patch that leaves the frame ends its track). Prints the time per frame at 2048 x 1366 (no assertion).
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <algorithm>
 #include <chrono>
@@ -80,7 +80,7 @@ static int run(const std::vector<std::vector<uint8_t>> &fr, int w, int h, const 
     int rc = sharp_pdiff_open(w, h, &p, &d);
     if (rc) return rc;
     for (auto &f : fr) {
-        rc = sharp_pdiff_push(d, f.data(), w, nullptr, nullptr, 0, 0, 0);
+        rc = t_pdiff_push(d, f.data(), w, h, w, nullptr, nullptr, 0, 0, 0);
         if (rc) {
             sharp_pdiff_close(d);
             return rc;
@@ -108,7 +108,6 @@ int main()
 
     sharp_pdiff_params p, q;
     sharp_pdiff_params_default(&p);
-    CHECK(sharp_pdiff_version() == SHARP_PDIFF_VERSION, "version");
     CHECK(p.pan_reduce == 2 && p.hyps == 1 && p.eps == 8.f && p.k_sig == 8.f && p.r_floor == 0.6f && p.cell == 4 &&
               p.min_cells == 6 && p.lost_n == 2 && p.pick == 1 && p.str_frac == 0.5f && p.gate == 1.f &&
               p.keep_maps == 0,
@@ -181,11 +180,11 @@ int main()
     {
         sharp_pdiff *d = nullptr;
         CHECK(sharp_pdiff_open(w, h, &q, &d) == 0, "open maps");
-        for (auto &f : fr) sharp_pdiff_push(d, f.data(), w, nullptr, nullptr, 0, 0, 0);
+        for (auto &f : fr) t_pdiff_push(d, f.data(), w, h, w, nullptr, nullptr, 0, 0, 0);
         sharp_pdiff_info in2;
         CHECK(sharp_pdiff_finish(d, &in2) == 0, "finish maps");
         std::vector<uint8_t> m((size_t)in2.map_w * in2.map_h);
-        CHECK(sharp_pdiff_map(d, 3, m.data(), in2.map_w) == 0, "map");
+        CHECK(t_pdiff_map(d, 3, m.data(), in2.map_w, in2.map_h, in2.map_w) == 0, "map");
         double inside = 0, outside = 0;
         int ni = 0, no = 0;
         for (int y = 0; y < in2.map_h; y++)
@@ -198,9 +197,9 @@ int main()
         outside /= no;
         CHECK(inside > 5 * outside + 10, "map inside %.1f outside %.1f", inside, outside);
         std::vector<float> r((size_t)w * h);
-        CHECK(sharp_pdiff_residual(d, 3, r.data(), w) == 0, "residual");
-        CHECK(sharp_pdiff_map(d, NF, m.data(), in2.map_w) != 0, "map frame range");
-        CHECK(sharp_pdiff_map(d, 0, m.data(), 1) != 0, "map stride");
+        CHECK(t_pdiff_residual(d, 3, r.data(), w, h, w) == 0, "residual");
+        CHECK(t_pdiff_map(d, NF, m.data(), in2.map_w, in2.map_h, in2.map_w) != 0, "map frame range");
+        CHECK(t_pdiff_map(d, 0, m.data(), in2.map_w, in2.map_h, 1) != 0, "map stride");
         sharp_pdiff_close(d);
     }
 
@@ -370,7 +369,7 @@ int main()
         }
         sharp_pdiff *d2 = nullptr;
         sharp_pdiff_open(w, h, &p, &d2);
-        for (auto &f : f4) sharp_pdiff_push(d2, f.data(), w, nullptr, nullptr, 0, 0, 0);
+        for (auto &f : f4) t_pdiff_push(d2, f.data(), w, h, w, nullptr, nullptr, 0, 0, 0);
         float sb[4];
         CHECK(sharp_pdiff_seed_auto(d2, sb) == 0, "seed_auto");
         // seed_auto takes the stronger patch; the second seed is the other one
@@ -408,33 +407,33 @@ int main()
 
     // hostile arguments
     sharp_pdiff *d = nullptr;
-    CHECK(sharp_pdiff_open(0, 100, &p, &d) == SHARP_E_ARG, "w 0");
-    CHECK(sharp_pdiff_open(100, 100, &p, nullptr) == SHARP_E_ARG, "out null");
-    CHECK(sharp_pdiff_open(32, 32, &p, &d) == SHARP_E_SMALL, "small");
+    CHECK(sharp_pdiff_open(0, 100, &p, &d) == IC_E_ARG, "w 0");
+    CHECK(sharp_pdiff_open(100, 100, &p, nullptr) == IC_E_ARG, "out null");
+    CHECK(sharp_pdiff_open(32, 32, &p, &d) == IC_E_SMALL, "small");
     q = p;
     q.pan_reduce = 3;
-    CHECK(sharp_pdiff_open(w, h, &q, &d) == SHARP_E_ARG, "pan_reduce 3");
+    CHECK(sharp_pdiff_open(w, h, &q, &d) == IC_E_ARG, "pan_reduce 3");
     q = p;
     q.hyps = 0;
-    CHECK(sharp_pdiff_open(w, h, &q, &d) == SHARP_E_ARG, "hyps 0");
+    CHECK(sharp_pdiff_open(w, h, &q, &d) == IC_E_ARG, "hyps 0");
     q = p;
     q.eps = std::nanf("");
-    CHECK(sharp_pdiff_open(w, h, &q, &d) == SHARP_E_ARG, "eps nan");
+    CHECK(sharp_pdiff_open(w, h, &q, &d) == IC_E_ARG, "eps nan");
     CHECK(sharp_pdiff_open(w, h, nullptr, &d) == 0 && d, "null params = defaults");
-    CHECK(sharp_pdiff_push(d, nullptr, w, nullptr, nullptr, 0, 0, 0) == SHARP_E_ARG, "grey null");
-    CHECK(sharp_pdiff_push(d, fr[0].data(), w - 1, nullptr, nullptr, 0, 0, 0) == SHARP_E_ARG, "stride");
-    CHECK(sharp_pdiff_push(d, fr[0].data(), w, fr[0].data(), nullptr, 8, 8, 8) == SHARP_E_ARG, "one chroma plane");
+    CHECK(t_pdiff_push(d, nullptr, w, h, w, nullptr, nullptr, 0, 0, 0) == IC_E_ARG, "grey null");
+    CHECK(t_pdiff_push(d, fr[0].data(), w, h, w - 1, nullptr, nullptr, 0, 0, 0) == IC_E_ARG, "stride");
+    CHECK(t_pdiff_push(d, fr[0].data(), w, h, w, fr[0].data(), nullptr, 8, 8, 8) == IC_E_ARG, "one chroma plane");
     sharp_pdiff_info in3;
-    CHECK(sharp_pdiff_finish(d, &in3) == SHARP_E_ARG, "finish with 0 frames");
-    CHECK(sharp_pdiff_push(d, fr[0].data(), w, nullptr, nullptr, 0, 0, 0) == 0, "push 0");
-    CHECK(sharp_pdiff_finish(d, &in3) == SHARP_E_ARG, "finish with 1 frame");
-    CHECK(sharp_pdiff_push(d, fr[1].data(), w, nullptr, nullptr, 0, 0, 0) == 0, "push 1");
+    CHECK(sharp_pdiff_finish(d, &in3) == IC_E_ARG, "finish with 0 frames");
+    CHECK(t_pdiff_push(d, fr[0].data(), w, h, w, nullptr, nullptr, 0, 0, 0) == 0, "push 0");
+    CHECK(sharp_pdiff_finish(d, &in3) == IC_E_ARG, "finish with 1 frame");
+    CHECK(t_pdiff_push(d, fr[1].data(), w, h, w, nullptr, nullptr, 0, 0, 0) == 0, "push 1");
     const float bad[4] = {5, 5, 4, 9};
-    CHECK(sharp_pdiff_seed(d, 0, bad) == SHARP_E_ARG, "seed box");
+    CHECK(sharp_pdiff_seed(d, 0, bad) == IC_E_ARG, "seed box");
     CHECK(sharp_pdiff_seed(d, 0, seed) == 0, "seed");
-    CHECK(sharp_pdiff_get(d, nullptr, nullptr, nullptr) == SHARP_E_ARG, "get before finish");
+    CHECK(sharp_pdiff_get(d, nullptr, nullptr, nullptr) == IC_E_ARG, "get before finish");
     CHECK(sharp_pdiff_finish(d, &in3) == 0, "finish 2 frames");
-    CHECK(sharp_pdiff_push(d, fr[2].data(), w, nullptr, nullptr, 0, 0, 0) == SHARP_E_ARG, "push after finish");
+    CHECK(t_pdiff_push(d, fr[2].data(), w, h, w, nullptr, nullptr, 0, 0, 0) == IC_E_ARG, "push after finish");
     sharp_pdiff_close(d);
     sharp_pdiff_close(nullptr);
     sharp_pdiff_params_default(nullptr);
@@ -448,7 +447,7 @@ int main()
                 cr[(size_t)y * (w / 2) + x] = 60;
             }
         sharp_pdiff_open(w, h, &p, &d);
-        for (auto &f : fr) sharp_pdiff_push(d, f.data(), w, cb.data(), cr.data(), w / 2, h / 2, w / 2);
+        for (auto &f : fr) t_pdiff_push(d, f.data(), w, h, w, cb.data(), cr.data(), w / 2, h / 2, w / 2);
         sharp_pdiff_finish(d, &info);
         B.resize(info.blobs);
         sharp_pdiff_get(d, nullptr, B.data(), nullptr);
@@ -471,8 +470,8 @@ int main()
         for (int k = 0; k < 3; k++) {
             sharp_pdiff *dt = nullptr;
             CHECK(sharp_pdiff_open(w, h, &tp, &dt) == 0, "open threads");
-            if (counts[k] >= 0) CHECK(sharp_pdiff_threads(dt, counts[k]) == SHARP_OK, "threads %d", counts[k]);
-            for (auto &f : fr) sharp_pdiff_push(dt, f.data(), w, nullptr, nullptr, 0, 0, 0);
+            if (counts[k] >= 0) CHECK(sharp_pdiff_threads(dt, counts[k]) == IC_OK, "threads %d", counts[k]);
+            for (auto &f : fr) t_pdiff_push(dt, f.data(), w, h, w, nullptr, nullptr, 0, 0, 0);
             sharp_pdiff_seed(dt, 2, seed);
             sharp_pdiff_info it;
             CHECK(sharp_pdiff_finish(dt, &it) == 0, "finish threads");
@@ -490,8 +489,8 @@ int main()
             std::vector<float> r((size_t)w * h);
             std::vector<unsigned char> m((size_t)it.map_w * it.map_h);
             for (int f = 0; f < it.frames; f++) {
-                CHECK(sharp_pdiff_residual(dt, f, r.data(), w) == 0, "residual threads");
-                CHECK(sharp_pdiff_map(dt, f, m.data(), it.map_w) == 0, "map threads");
+                CHECK(t_pdiff_residual(dt, f, r.data(), w, h, w) == 0, "residual threads");
+                CHECK(t_pdiff_map(dt, f, m.data(), it.map_w, it.map_h, it.map_w) == 0, "map threads");
                 add_bytes(r.data(), r.size() * sizeof(float));
                 add_bytes(m.data(), m.size());
             }
@@ -502,8 +501,9 @@ int main()
         CHECK(dumps[0] == dumps[2], "threads 1 and auto differ");
         sharp_pdiff *de = nullptr;
         sharp_pdiff_open(w, h, &p, &de);
-        CHECK(sharp_pdiff_threads(de, -1) == SHARP_E_ARG, "threads -1");
-        CHECK(sharp_pdiff_threads(nullptr, 1) == SHARP_E_ARG, "threads null");
+        CHECK(sharp_pdiff_threads(de, -1) == IC_OK, "threads -1 = auto");
+        CHECK(sharp_pdiff_threads(de, 65) == IC_E_ARG, "threads 65");
+        CHECK(sharp_pdiff_threads(nullptr, 1) == IC_E_ARG, "threads null");
         sharp_pdiff_close(de);
     }
 
@@ -517,7 +517,7 @@ int main()
         sharp_pdiff *dd = nullptr;
         if (sharp_pdiff_open(W, H, &p, &dd) == 0) {
             const auto t0 = std::chrono::steady_clock::now();
-            for (auto &f : bf) sharp_pdiff_push(dd, f.data(), W, nullptr, nullptr, 0, 0, 0);
+            for (auto &f : bf) t_pdiff_push(dd, f.data(), W, H, W, nullptr, nullptr, 0, 0, 0);
             sharp_pdiff_info in4;
             sharp_pdiff_finish(dd, &in4);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

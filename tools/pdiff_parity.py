@@ -141,6 +141,22 @@ class Target(C.Structure):
     ]
 
 
+class ICImage(C.Structure):
+    """imgcore's ic_image (stride in elements)"""
+
+    _fields_ = [
+        ('data', C.c_void_p),
+        ('width', C.c_int32),
+        ('height', C.c_int32),
+        ('stride', C.c_ssize_t),
+        ('pixel', C.c_int32),
+        ('layout', C.c_int32),
+    ]
+
+
+IC_U8, IC_F32, IC_GREY = 1, 3, 1
+
+
 def load_lib():
     p = os.environ.get('MAGPIE_SHARPLIB') or os.path.join(os.path.dirname(HERE), 'build')
     if os.path.isdir(p):
@@ -148,20 +164,11 @@ def load_lib():
     lib = C.CDLL(p)
     lib.sharp_pdiff_params_default.argtypes = [C.POINTER(Params)]
     lib.sharp_pdiff_open.argtypes = [C.c_int, C.c_int, C.POINTER(Params), C.POINTER(C.c_void_p)]
-    lib.sharp_pdiff_push.argtypes = [
-        C.c_void_p,
-        C.c_void_p,
-        C.c_ssize_t,
-        C.c_void_p,
-        C.c_void_p,
-        C.c_int,
-        C.c_int,
-        C.c_ssize_t,
-    ]
+    lib.sharp_pdiff_push.argtypes = [C.c_void_p, C.POINTER(ICImage), C.c_void_p, C.c_void_p]
     lib.sharp_pdiff_seed.argtypes = [C.c_void_p, C.c_int, C.POINTER(C.c_float)]
     lib.sharp_pdiff_finish.argtypes = [C.c_void_p, C.POINTER(Info)]
     lib.sharp_pdiff_get.argtypes = [C.c_void_p, C.c_void_p, C.c_void_p, C.c_void_p]
-    lib.sharp_pdiff_residual.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_ssize_t]
+    lib.sharp_pdiff_residual.argtypes = [C.c_void_p, C.c_int, C.POINTER(ICImage)]
     lib.sharp_pdiff_close.argtypes = [C.c_void_p]
     return lib
 
@@ -181,7 +188,8 @@ def run_cpp(lib, greys, seeds, **over):
     assert lib.sharp_pdiff_open(w, h, C.byref(p), C.byref(d)) == 0
     for g in greys:
         g = np.ascontiguousarray(g)
-        assert lib.sharp_pdiff_push(d, g.ctypes.data, g.strides[0], None, None, 0, 0, 0) == 0
+        gi = ICImage(g.ctypes.data, w, h, g.strides[0], IC_U8, IC_GREY)
+        assert lib.sharp_pdiff_push(d, C.byref(gi), None, None) == 0
     for f, bx in seeds:
         b = (C.c_float * 4)(*bx)
         assert lib.sharp_pdiff_seed(d, f, b) == 0
@@ -194,7 +202,8 @@ def run_cpp(lib, greys, seeds, **over):
     res = []
     for i in range(info.frames):
         r = np.zeros((h, w), np.float32)
-        assert lib.sharp_pdiff_residual(d, i, r.ctypes.data, w) == 0  # the stride is in floats
+        ri = ICImage(r.ctypes.data, w, h, w, IC_F32, IC_GREY)  # the stride is in floats
+        assert lib.sharp_pdiff_residual(d, i, C.byref(ri)) == 0
         res.append(r)
     lib.sharp_pdiff_close(d)
     return dict(

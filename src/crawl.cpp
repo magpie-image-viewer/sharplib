@@ -19,6 +19,7 @@
  * The caller decides from these numbers whether the crawl holds the subject (field/track.py). Prototype:
  * not bit-identity critical (no model features depend on it). */
 #include "internal.h"
+#include "subject_internal.h"
 
 #include <algorithm>
 #include <chrono>
@@ -90,8 +91,8 @@ int label(const std::vector<uint8_t> &m, int w, int h, std::vector<int> &lab)
 }
 
 int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *prior, int pw, int ph,
-             const float box[4], float grow, float dil, int max_side, const sharp_defocus_cue *cue,
-             sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
+             ptrdiff_t pstride, const float box[4], float grow, float dil, int max_side, const sharp_defocus_cue *cue,
+             sharp_crawl_res *out, uint8_t *mask, int mw, int mh, ptrdiff_t mstride)
 {
     auto t0 = std::chrono::steady_clock::now();
     std::memset(out, 0, sizeof(*out));
@@ -138,7 +139,8 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
             float u = (x + 0.5f - bx0) / gbw, v = (y + 0.5f - by0) / gbh;
             if (u < 0 || v < 0 || u >= 1 || v >= 1) continue;
             bool on;
-            if (prior) on = prior[(size_t)std::min(ph - 1, (int)(v * ph)) * pw + std::min(pw - 1, (int)(u * pw))] > 0;
+            if (prior)
+                on = prior[(ptrdiff_t)std::min(ph - 1, (int)(v * ph)) * pstride + std::min(pw - 1, (int)(u * pw))] > 0;
             else on = (2 * u - 1) * (2 * u - 1) + (2 * v - 1) * (2 * v - 1) <= 1.f;
             if (on) {
                 pl[(size_t)y * gw + x] = 255;
@@ -177,7 +179,8 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
         if (c.rect[0] == 0 && c.rect[1] == 0 && c.rect[2] == 0 && c.rect[3] == 0) c.rect[2] = c.rect[3] = -1;
         rc = sharp::subject_dfx(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &c, &so, fm.data(), nullptr);
     } else {
-        rc = sharp_subject_rgb_seeded(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), &so, fm.data());
+        rc = sharp::subject_run(reg.data(), gw, gh, (ptrdiff_t)gw * 3, sb, seed.data(), nullptr, &so, fm.data(),
+                                nullptr, nullptr);
     }
     if (rc != SHARP_OK) return rc;
     out->conf = so.conf;
@@ -244,7 +247,7 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
                     for (int x = 0; x < mw; x++) {
                         int sx = bb[0] + std::min(bb[2] - bb[0] - 1, (int)((x + 0.5f) * (bb[2] - bb[0]) / mw));
                         int sy = bb[1] + std::min(bb[3] - bb[1] - 1, (int)((y + 0.5f) * (bb[3] - bb[1]) / mh));
-                        mask[(size_t)y * mw + x] = fm[(size_t)sy * gw + sx];
+                        mask[(ptrdiff_t)y * mstride + x] = fm[(size_t)sy * gw + sx];
                     }
         } else {
             out->conf = 0;
@@ -256,24 +259,31 @@ int crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *
 
 } // namespace
 
-extern "C" SHARP_API int sharp_crawl_at(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                        const uint8_t *prior, int pw, int ph, const float box[4], float grow,
-                                        float dilate, int max_side, sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
+/* the crawl's images: the RGB frame (a positive stride), an optional prior and an optional output mask (grey u8) */
+static ic_status crawl_api(const ic_image *rgb, const ic_image *prior, const float box[4], float grow, float dilate,
+                           int32_t max_side, const sharp_defocus_cue *cue, sharp_crawl_res *out, const ic_image *mask)
 {
-    if (!sharp::image_ok(rgb, width, height, stride, 3) || stride <= 0 || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] {
-        return crawl_at(rgb, width, height, stride, prior, pw, ph, box, grow, dilate, max_side, nullptr, out, mask, mw,
-                        mh);
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(rgb && box && out, "null argument");
+        const auto v = sharp::view_of<const uint8_t>(rgb, IC_RGB8);
+        ic::require(v.stride > 0, "the stride of an RGB image must be positive");
+        ic::ImageView<const uint8_t> pv{};
+        if (prior) pv = sharp::view_of<const uint8_t>(prior, IC_GREY);
+        ic::ImageView<uint8_t> mo{};
+        if (mask) mo = sharp::view_of<uint8_t>(mask, IC_GREY);
+        return sharp::to_status(crawl_at(v.data, v.width, v.height, v.stride, prior ? pv.data : nullptr, pv.width,
+                                         pv.height, pv.stride, box, grow, dilate, max_side, cue, out,
+                                         mask ? mo.data : nullptr, mo.width, mo.height, mo.stride));
     });
 }
 
-extern "C" SHARP_API int sharp_crawl_at_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                            const uint8_t *prior, int pw, int ph, const float box[4], float grow,
-                                            float dilate, int max_side, const sharp_defocus_cue *cue,
-                                            sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
-{
-    if (!sharp::image_ok(rgb, width, height, stride, 3) || stride <= 0 || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] {
-        return crawl_at(rgb, width, height, stride, prior, pw, ph, box, grow, dilate, max_side, cue, out, mask, mw, mh);
-    });
-}
+extern "C" SHARP_API ic_status sharp_crawl_at(const ic_image *rgb, const ic_image *prior, const float box[4],
+                                              float grow, float dilate, int32_t max_side, sharp_crawl_res *out,
+                                              const ic_image *mask)
+{ return crawl_api(rgb, prior, box, grow, dilate, max_side, nullptr, out, mask); }
+
+extern "C" SHARP_API ic_status sharp_crawl_at_dfx(const ic_image *rgb, const ic_image *prior, const float box[4],
+                                                  float grow, float dilate, int32_t max_side,
+                                                  const sharp_defocus_cue *cue, sharp_crawl_res *out,
+                                                  const ic_image *mask)
+{ return crawl_api(rgb, prior, box, grow, dilate, max_side, cue, out, mask); }

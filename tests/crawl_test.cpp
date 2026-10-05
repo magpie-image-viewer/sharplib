@@ -5,7 +5,7 @@
  * infinite boxes, tiny or inverted boxes, boxes outside the frame, bad grow / dilate / max_side, bad strides,
  * NULL pointers) return an error or a clean result and never read out of bounds.
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <cmath>
 #include <cstdint>
@@ -67,9 +67,9 @@ int main()
 
     /* found from an offset box, ellipse prior */
     const float off[4] = {truth[0] + 18, truth[1] - 12, truth[2] + 18, truth[3] - 12};
-    int rc = sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, mask.data(),
-                            64, 64);
-    CHECK(rc == SHARP_OK, "offset crawl rc %d", rc);
+    int rc =
+        t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, mask.data(), 64, 64);
+    CHECK(rc == IC_OK, "offset crawl rc %d", rc);
     CHECK(r.conf > 0, "offset crawl conf %g", r.conf);
     CHECK(iou(r.box, truth) >= 0.7f, "offset crawl box (%g %g %g %g) IoU %g", r.box[0], r.box[1], r.box[2], r.box[3],
           iou(r.box, truth));
@@ -81,16 +81,16 @@ int main()
     /* with the crawled mask as the next prior: still on the ellipse */
     const float off2[4] = {truth[0] - 10, truth[1] + 8, truth[2] - 10, truth[3] + 8};
     sharp_crawl_res r2;
-    rc = sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, mask.data(), 64, 64, off2, 0.5f, 0.15f, 320, &r2, nullptr,
-                        0, 0);
-    CHECK(rc == SHARP_OK && r2.conf > 0 && iou(r2.box, truth) >= 0.7f, "prior crawl rc %d conf %g IoU %g", rc, r2.conf,
+    rc =
+        t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, mask.data(), 64, 64, off2, 0.5f, 0.15f, 320, &r2, nullptr, 0, 0);
+    CHECK(rc == IC_OK && r2.conf > 0 && iou(r2.box, truth) >= 0.7f, "prior crawl rc %d conf %g IoU %g", rc, r2.conf,
           iou(r2.box, truth));
 
     /* plain background: nothing, or nothing that looks like the ellipse */
     const float bg[4] = {20, 200, 100, 280};
-    rc = sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, bg, 0.5f, 0.15f, 320, &r, nullptr, 0, 0);
-    CHECK(rc == SHARP_OK || rc < 0, "background crawl rc %d", rc);
-    if (rc == SHARP_OK && r.conf > 0)
+    rc = t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, bg, 0.5f, 0.15f, 320, &r, nullptr, 0, 0);
+    CHECK(rc == IC_OK || rc < 0, "background crawl rc %d", rc);
+    if (rc == IC_OK && r.conf > 0)
         CHECK(iou(r.box, truth) < 0.1f, "background crawl reached the ellipse, IoU %g", iou(r.box, truth));
 
     /* hostile arguments */
@@ -105,46 +105,42 @@ int main()
                             {-1e30f, -1e30f, 1e30f, 1e30f},
                             {W - 3.f, H - 3.f, W + 50.f, H + 50.f}};
     for (const auto &b : bad) {
-        rc = sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, b, 0.5f, 0.15f, 320, &r, mask.data(), 64,
-                            64);
-        CHECK(rc == SHARP_OK || rc < 0, "box (%g %g %g %g) rc %d", b[0], b[1], b[2], b[3], rc);
-        if (rc == SHARP_OK && r.conf > 0)
+        rc =
+            t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, b, 0.5f, 0.15f, 320, &r, mask.data(), 64, 64);
+        CHECK(rc == IC_OK || rc < 0, "box (%g %g %g %g) rc %d", b[0], b[1], b[2], b[3], rc);
+        if (rc == IC_OK && r.conf > 0)
             CHECK(r.box[0] >= 0 && r.box[1] >= 0 && r.box[2] <= W && r.box[3] <= H, "box outside the frame");
     }
     const float gs[] = {-1.f, 9.f, nan}, ds[] = {-0.1f, 3.f, nan};
     for (float g : gs)
-        CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, g, 0.15f, 320, &r, nullptr, 0, 0) <
-                  0,
+        CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, g, 0.15f, 320, &r, nullptr, 0, 0) < 0,
               "grow %g accepted", g);
     for (float d : ds)
-        CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, d, 320, &r, nullptr, 0, 0) <
-                  0,
+        CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, d, 320, &r, nullptr, 0, 0) < 0,
               "dilate %g accepted", d);
-    CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 8, &r, nullptr, 0, 0) < 0,
+    CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 8, &r, nullptr, 0, 0) < 0,
           "max_side 8 accepted");
-    CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 5000, &r, nullptr, 0, 0) <
-              0,
+    CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 5000, &r, nullptr, 0, 0) < 0,
           "max_side 5000 accepted");
-    CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 2, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0) <
-              0,
+    CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 2, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0) < 0,
           "short stride accepted");
-    CHECK(sharp_crawl_at(nullptr, W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0) < 0,
+    CHECK(t_crawl_at(nullptr, W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0) < 0,
           "NULL image accepted");
-    CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, nullptr, 0.5f, 0.15f, 320, &r, nullptr, 0,
-                         0) < 0,
+    CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, nullptr, 0.5f, 0.15f, 320, &r, nullptr, 0, 0) <
+              0,
           "NULL box accepted");
-    CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, nullptr, nullptr, 0,
-                         0) < 0,
+    CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, nullptr, nullptr, 0, 0) <
+              0,
           "NULL result accepted");
-    CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, mask.data(), 0, 64, off, 0.5f, 0.15f, 320, &r, nullptr, 0,
-                         0) < 0,
+    CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, mask.data(), 0, 64, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0) <
+              0,
           "prior width 0 accepted");
-    CHECK(sharp_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, mask.data(), 64,
-                         0) < 0,
+    CHECK(t_crawl_at(img.data(), W, H, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, mask.data(), 64, 0) <
+              0,
           "mask height 0 accepted");
     /* a tiny image */
-    rc = sharp_crawl_at(img.data(), 4, 4, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0);
-    CHECK(rc == SHARP_OK || rc < 0, "tiny image rc %d", rc);
+    rc = t_crawl_at(img.data(), 4, 4, (ptrdiff_t)W * 3, nullptr, 0, 0, off, 0.5f, 0.15f, 320, &r, nullptr, 0, 0);
+    CHECK(rc == IC_OK || rc < 0, "tiny image rc %d", rc);
 
     printf("%s (%d failures)\n", fails ? "FAIL" : "OK", fails);
     return fails ? 1 : 0;

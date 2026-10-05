@@ -23,6 +23,7 @@
 #include <complex>
 #include <exception>
 #include <thread>
+#include <imgcore/pool.hpp>
 #include <vector>
 
 namespace sharp {
@@ -145,28 +146,10 @@ void load_tile(const DnJob &j, const Geo &g, int ty, int tx, double *t, double m
 /* per-tile record of pass 1: P, C, C12 per bin, then N_model and the four plane means */
 inline size_t rec_len(int nb) { return 3 * (size_t)nb + 5; }
 
+/* f() drains a shared counter and keeps its scratch inside the call, so n calls on up to n workers split the work */
 template <class F> void run_threads(int n, F &&f)
 {
-    std::vector<std::exception_ptr> err((size_t)n);
-    auto work = [&](int slot) {
-        try {
-            f();
-        } catch (...) {
-            err[(size_t)slot] = std::current_exception();
-        }
-    };
-    std::vector<std::thread> pool;
-    for (int t = 1; t < n; t++) {
-        try {
-            pool.emplace_back(work, t);
-        } catch (...) {
-            break;
-        }
-    }
-    work(0);
-    for (auto &th : pool) th.join();
-    for (auto &e : err)
-        if (e) std::rethrow_exception(e);
+    ic::parallel_for(n, n, [&](int, int) { f(); });
 }
 
 double median(std::vector<double> &v)

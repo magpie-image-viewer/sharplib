@@ -21,6 +21,7 @@
  * it replaces, up to float summation order. */
 #include "motion_pc.h"
 #include "sharp.h"
+#include "api_util.h"
 
 #include <algorithm>
 #include <chrono>
@@ -52,7 +53,7 @@ static inline float mag_of(float re, float im) { return (float)std::sqrt((double
 /* the mean-free, Hann-windowed spectrum of A (w x h floats). pool (optional): the windowing and the transform run on
  * its workers; total (optional): the exact sum of A when the caller knows it (an exact sum does not depend on the
  * order of the additions, so it equals the sequential double sum below) */
-Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, sharp_par::Pool *pool, const double *total)
+Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool, const double *total)
 {
     std::vector<float> a(A.size());
     double ma = 0;
@@ -92,7 +93,7 @@ Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, sharp_par::Pool 
 /* the phase-correlation surface of two spectra of one size: the cross spectrum B conj(A) divided by
  * |B conj(A)| + eps_abs + eps_rel max |B conj(A)|, inverse transformed (h x w floats). pool (optional): the loops
  * and the transform run on its workers; the result is the same */
-std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel, sharp_par::Pool *pool)
+std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel, ic::Pool *pool)
 {
     const int w = A.w, h = A.h;
     using namespace sharp_pocketfft_motion;
@@ -379,22 +380,8 @@ int run(const uint8_t *a8, const uint8_t *b8, int width, int height, ptrdiff_t s
 
 } // namespace
 
-extern "C" SHARP_API int sharp_motion_version(void) { return SHARP_MOTION_VERSION; }
-
-extern "C" SHARP_API void sharp_mh_params_default(sharp_mh_params *p)
-{
-    if (!p) return;
-    p->block = 24;
-    p->step = 12;
-    p->hyps = 3;
-    p->jitter = 1;
-    p->ncc_min = 0.5f;
-    p->margin = 0.15f;
-}
-
-extern "C" SHARP_API int sharp_motion_mh(const uint8_t *a, const uint8_t *b, int width, int height, ptrdiff_t stride,
-                                         const sharp_mh_params *params, float *vx, float *vy, float *ncc, int8_t *hyp,
-                                         sharp_mh_info *info)
+static int mh_checked(const uint8_t *a, const uint8_t *b, int width, int height, ptrdiff_t stride,
+                      const sharp_mh_params *params, float *vx, float *vy, float *ncc, int8_t *hyp, sharp_mh_info *info)
 {
     if (!a || !b || !info || width <= 0 || height <= 0) return SHARP_E_ARG;
     const ptrdiff_t as = stride < 0 ? -stride : stride;
@@ -414,4 +401,33 @@ extern "C" SHARP_API int sharp_motion_mh(const uint8_t *a, const uint8_t *b, int
     } catch (...) {
         return SHARP_E_INTERNAL;
     }
+}
+
+extern "C" SHARP_API ic_status sharp_mh_params_default(sharp_mh_params *p)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(p, "null argument");
+        p->block = 24;
+        p->step = 12;
+        p->hyps = 3;
+        p->jitter = 1;
+        p->ncc_min = 0.5f;
+        p->margin = 0.15f;
+        return IC_OK;
+    });
+}
+
+extern "C" SHARP_API ic_status sharp_motion_mh(const ic_image *a, const ic_image *b, const sharp_mh_params *params,
+                                               float *vx, float *vy, float *ncc, int8_t *hyp, sharp_mh_info *info)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(a && b && info, "null argument");
+        const auto va = sharp::view_of<uint8_t>(a, IC_GREY);
+        const auto vb = sharp::view_of<uint8_t>(b, IC_GREY);
+        ic::require(va.width == vb.width && va.height == vb.height && va.stride == vb.stride,
+                    "the two frames differ in size or stride");
+        ic::require((vx == nullptr) == (vy == nullptr), "vx and vy are given together");
+        return sharp::to_status(
+            mh_checked(va.data, vb.data, va.width, va.height, va.stride, params, vx, vy, ncc, hyp, info));
+    });
 }

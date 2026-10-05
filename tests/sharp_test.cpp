@@ -2,7 +2,7 @@
 /* Tests: SIMD paths against the scalar path (agreement within a tolerance), noise robustness of the
  * version-2 features and the default model under added low-pass grain, blur-series monotonicity on a
  * synthetic textured image, model kinds, small-box and API checks. */
-#include "sharp.h"
+#include "abi_compat.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -221,9 +221,17 @@ static bool write_file(const char *path, const std::vector<uint8_t> &v)
 
 int main()
 {
-    printf("sharp %d, best isa %s\n", sharp_version(), sharp_isa_name(sharp_get_isa()));
+    printf("sharp %d, best isa %s\n", (int)sharp_abi_version(), sharp_isa_name(t_get_isa()));
     const int W = 700, H = 520;
     int box[4] = {60, 40, 640, 480};
+
+    /* --- ABI version and structure sizes --- */
+    CHECK(sharp_abi_version() == SHARP_ABI_VERSION && SHARP_ABI_VERSION == 4, "abi version");
+    CHECK(sharp_struct_size(SHARP_STRUCT_FEATURES) == (int32_t)sizeof(sharp_features), "features size");
+    CHECK(sharp_struct_size(SHARP_STRUCT_DEBUG) == (int32_t)sizeof(sharp_debug), "debug size");
+    CHECK(sharp_struct_size(SHARP_STRUCT_MODEL) == (int32_t)sizeof(sharp_model), "model size");
+    CHECK(sharp_struct_size(SHARP_STRUCT_CRAWL) == (int32_t)sizeof(sharp_crawl_res), "crawl size");
+    CHECK(sharp_struct_size(0) == 0 && sharp_struct_size(1000) == 0, "unknown struct id");
 
     /* --- ISA agreement (within a tolerance: reductions differ in order, the AVX-512 unit may use FMA) --- */
     sharp_model mdef;
@@ -231,16 +239,16 @@ int main()
     for (float noise : {0.0f, 3.0f, 12.0f}) {
         auto img = scene(W, H, 1.2, noise);
         sharp_features ref;
-        sharp_set_isa(SHARP_ISA_SCALAR);
-        CHECK(sharp_measure_u8(img.data(), W, H, W, box, 3200.0f, &ref) == 0, "scalar measure");
+        t_set_isa(SHARP_ISA_SCALAR);
+        CHECK(t_measure_u8(img.data(), W, H, W, box, 3200.0f, &ref) == 0, "scalar measure");
         for (int isa = SHARP_ISA_AVX2; isa <= SHARP_ISA_AVX512; isa++) {
-            if (!sharp_isa_available(isa)) {
+            if (!t_isa_available(isa)) {
                 printf("  %s: not available on this CPU, skipped\n", sharp_isa_name(isa));
                 continue;
             }
-            CHECK(sharp_set_isa(isa) == isa, "set isa %d", isa);
+            CHECK(t_set_isa(isa) == isa, "set isa %d", isa);
             sharp_features f;
-            CHECK(sharp_measure_u8(img.data(), W, H, W, box, 3200.0f, &f) == 0, "%s measure", sharp_isa_name(isa));
+            CHECK(t_measure_u8(img.data(), W, H, W, box, 3200.0f, &f) == 0, "%s measure", sharp_isa_name(isa));
             const char *nm = sharp_isa_name(isa);
             CHECK(close(f.noise_sigma, ref.noise_sigma, 1e-3f) && close(f.noise_ref, ref.noise_ref, 1e-3f),
                   "%s noise %g/%g vs %g/%g", nm, f.noise_sigma, f.noise_ref, ref.noise_sigma, ref.noise_ref);
@@ -267,14 +275,14 @@ int main()
             /* the band may differ only when p_sharp sits at a threshold */
             bool near_t = false;
             for (float t : {mdef.t_sharp, mdef.t_likely, mdef.t_unsure}) near_t |= std::fabs(ref.p_sharp - t) < 0.02f;
-            CHECK(close(f.p_sharp, ref.p_sharp, 0.01f) && (f.band == ref.band || near_t), "%s p %g band %d vs %g %d",
-                  nm, f.p_sharp, f.band, ref.p_sharp, ref.band);
+            CHECK(close(f.p_sharp, ref.p_sharp, 0.01f) && (f.level == ref.level || near_t), "%s p %g band %d vs %g %d",
+                  nm, f.p_sharp, f.level, ref.p_sharp, ref.level);
             printf("  noise %4.1f %-7s es_q75 %.4f es_n50 %.4f hf %.4f hf_n %.4f ob %.3f (n %d) sn %.3f p %.3f %s  "
                    "%.2f ms\n",
                    noise, nm, f.es_q75, f.es_n50, f.hf_snr, f.hf_n, f.ob_med, f.ob_n, f.noise_sigma, f.p_sharp,
-                   sharp_band_name(f.band), f.ms);
+                   sharp_level_name(f.level), f.ms);
         }
-        sharp_set_isa(-1);
+        t_set_isa(-1);
     }
 
     /* --- noise robustness: low-pass grain added to a sharp and a soft scene ---------------------
@@ -285,13 +293,13 @@ int main()
     for (double s : {1.0, 2.0}) {
         auto base = add_grain(scene(W, H, s, 0.0f), W, H, 1.5f, 99u);
         sharp_features f0;
-        CHECK(sharp_measure_u8(base.data(), W, H, W, box, 800.0f, &f0) == 0, "grain base");
+        CHECK(t_measure_u8(base.data(), W, H, W, box, 800.0f, &f0) == 0, "grain base");
         printf("  grain, sigma %.1f: base es_q50 %.4f es_n50 %.4f es_c50 %.4f hf_snr %.3f hf_n %.3f p %.3f\n", s,
                f0.es_q50, f0.es_n50, f0.es_c50, f0.hf_snr, f0.hf_n, f0.p_sharp);
         for (float sd : {3.0f, 5.0f, 7.0f}) {
             auto img = add_grain(scene(W, H, s, 0.0f), W, H, std::sqrt(1.5f * 1.5f + sd * sd), 99u);
             sharp_features f;
-            CHECK(sharp_measure_u8(img.data(), W, H, W, box, 800.0f, &f) == 0, "grain %g", sd);
+            CHECK(t_measure_u8(img.data(), W, H, W, box, 800.0f, &f) == 0, "grain %g", sd);
             const float d_esq = f.es_q50 - f0.es_q50, d_esn = f.es_n50 - f0.es_n50, d_esc = f.es_c50 - f0.es_c50;
             const float d_con = (f.es_c50 - f.es_n50) - (f0.es_c50 - f0.es_n50);
             printf("    sd %.0f: d es_c50 %+.4f contrast es_c50 - es_n50 %+.4f\n", sd, d_esc, d_con);
@@ -300,7 +308,7 @@ int main()
             CHECK(std::fabs(d_con) < RB_CON, "contrast moved %g at grain %g, sigma %g", d_con, sd, s);
             const float d_hfs = f.hf_snr - f0.hf_snr, d_hfn = f.hf_n - f0.hf_n;
             printf("    sd %.0f: d es_q50 %+.4f es_n50 %+.4f  d hf_snr %+.3f hf_n %+.3f  p %.3f (d %+.3f) %s\n", sd,
-                   d_esq, d_esn, d_hfs, d_hfn, f.p_sharp, f.p_sharp - f0.p_sharp, sharp_band_name(f.band));
+                   d_esq, d_esn, d_hfs, d_hfn, f.p_sharp, f.p_sharp - f0.p_sharp, sharp_level_name(f.level));
             CHECK(std::fabs(d_esn) < RB_ES * std::fabs(f0.es_n50), "es_n50 moved %g (es_q50 %g) at grain %g, sigma %g",
                   d_esn, d_esq, sd, s);
             CHECK(std::fabs(d_hfn) < RB_HF && std::fabs(d_hfn) < std::fabs(d_hfs),
@@ -316,12 +324,12 @@ int main()
         auto img = scene(W, H, 1.2, 3.0f);
         int b0[4] = {60, 40, 540, 480};
         sharp_features f0;
-        CHECK(sharp_measure_u8(img.data(), W, H, W, b0, 3200.0f, &f0) == 0, "placement base");
+        CHECK(t_measure_u8(img.data(), W, H, W, b0, 3200.0f, &f0) == 0, "placement base");
         printf("  box placement: base es_c50 %.5f es_n50 %.5f tiles_c %d\n", f0.es_c50, f0.es_n50, f0.tiles_c);
         for (int dx : {20, 40, 60, 100}) {
             int b1[4] = {b0[0] + dx, b0[1], b0[2] + dx, b0[3]};
             sharp_features f;
-            CHECK(sharp_measure_u8(img.data(), W, H, W, b1, 3200.0f, &f) == 0, "placement %d", dx);
+            CHECK(t_measure_u8(img.data(), W, H, W, b1, 3200.0f, &f) == 0, "placement %d", dx);
             const float rc = (f.es_c50 - f0.es_c50) / f0.es_c50, rn = (f.es_n50 - f0.es_n50) / f0.es_n50;
             printf("    dx %3d: rel d es_c50 %+.4f es_n50 %+.4f tiles_c %d p %.3f (d %+.3f)\n", dx, rc, rn, f.tiles_c,
                    f.p_sharp, f.p_sharp - f0.p_sharp);
@@ -339,7 +347,7 @@ int main()
         auto img = scene(W, H, 1.0, 2.0f);
         sharp_features f;
         sharp_model m, leg;
-        sharp_measure_u8(img.data(), W, H, W, box, 3200.0f, &f);
+        t_measure_u8(img.data(), W, H, W, box, 3200.0f, &f);
         sharp_model_get(&m);
         CHECK(m.kind == SHARP_MODEL_CONTRAST && m.b_iso == 0.0f, "default model kind %d b_iso %g", m.kind, m.b_iso);
         sharp_model_legacy(&leg);
@@ -375,7 +383,7 @@ int main()
         for (double s : {0.6, 1.0, 1.5, 2.0, 3.0, 4.0}) {
             auto img = scene(W, H, s, noise);
             sharp_features f;
-            CHECK(sharp_measure_u8(img.data(), W, H, W, box, 1600.0f, &f) == 0, "blur %g", s);
+            CHECK(t_measure_u8(img.data(), W, H, W, box, 1600.0f, &f) == 0, "blur %g", s);
             printf(" [s=%.1f es %.3f ob %.2f hf %.2f sn %.2f]", s, f.es_q75, f.ob_med, f.hf_snr, f.noise_sigma);
             CHECK(std::isnan(f.es_q75) || f.es_q75 < prev_es, "es_q75 not decreasing at sigma %g (%g >= %g)", s,
                   f.es_q75, prev_es);
@@ -430,7 +438,7 @@ int main()
                     else if (y >= yc) v = 0;
                 }
             sharp_features f;
-            CHECK(sharp_measure_u8(cl.data(), W, H, W, box, 0.0f, &f) == 0, "clip %g", frac);
+            CHECK(t_measure_u8(cl.data(), W, H, W, box, 0.0f, &f) == 0, "clip %g", frac);
             /* the clean-region reference: the unclipped image cut to the blocks of the analysed region
              * (box + 32 px, 16 px blocks from its corner) that hold no clipped pixel, measured whole */
             const int rx = box[0] - 32, ry = box[1] - 32, rx1 = rx + (box[2] - box[0] + 64) / 16 * 16;
@@ -438,27 +446,26 @@ int main()
             const int cw = rx1 - cx0, ch = cy1 - ry;
             int cbox[4] = {32, 32, cw - 32, ch - 32};
             sharp_features fc;
-            CHECK(sharp_measure_u8(&img[(size_t)ry * W + cx0], cw, ch, W, cbox, 0.0f, &fc) == 0, "clean region %g",
-                  frac);
+            CHECK(t_measure_u8(&img[(size_t)ry * W + cx0], cw, ch, W, cbox, 0.0f, &fc) == 0, "clean region %g", frac);
             printf(" [blown %.2f at %d: sn %.3f ref %.3f, clean region sn %.3f ref %.3f]", frac, cs.level,
                    f.noise_sigma, f.noise_ref, fc.noise_sigma, fc.noise_ref);
             CHECK(std::isfinite(f.noise_sigma) && std::fabs(f.noise_sigma - fc.noise_sigma) < 0.05f * fc.noise_sigma,
                   "blown %g at %d: noise sigma %g, clean region %g", frac, cs.level, f.noise_sigma, fc.noise_sigma);
             CHECK(std::isfinite(f.noise_ref) && std::fabs(f.noise_ref - fc.noise_ref) < 0.05f * fc.noise_ref,
                   "blown %g at %d: noise ref %g, clean region %g", frac, cs.level, f.noise_ref, fc.noise_ref);
-            sharp_set_isa(SHARP_ISA_SCALAR);
+            t_set_isa(SHARP_ISA_SCALAR);
             sharp_features r0;
-            sharp_measure_u8(cl.data(), W, H, W, box, 800.0f, &r0);
+            t_measure_u8(cl.data(), W, H, W, box, 800.0f, &r0);
             for (int isa = SHARP_ISA_AVX2; isa <= SHARP_ISA_AVX512; isa++) {
-                if (!sharp_isa_available(isa)) continue;
-                sharp_set_isa(isa);
+                if (!t_isa_available(isa)) continue;
+                t_set_isa(isa);
                 sharp_features r1;
-                sharp_measure_u8(cl.data(), W, H, W, box, 800.0f, &r1);
+                t_measure_u8(cl.data(), W, H, W, box, 800.0f, &r1);
                 CHECK(close(r1.noise_sigma, r0.noise_sigma, 1e-3f) && close(r1.noise_ref, r0.noise_ref, 1e-3f),
                       "blown %g, %s: noise %g ref %g vs scalar %g %g", frac, sharp_isa_name(isa), r1.noise_sigma,
                       r1.noise_ref, r0.noise_sigma, r0.noise_ref);
             }
-            sharp_set_isa(-1);
+            t_set_isa(-1);
         }
         printf("\n");
         /* every block clipped: no estimate, as before */
@@ -466,7 +473,7 @@ int main()
         for (size_t i = 0; i < white.size(); i += 97)
             white[i] = 200;   /* some range, still over 1/16 clipped per block */
         sharp_features fw;
-        CHECK(sharp_measure_u8(white.data(), W, H, W, box, 800.0f, &fw) == 0, "white");
+        CHECK(t_measure_u8(white.data(), W, H, W, box, 800.0f, &fw) == 0, "white");
         CHECK(std::isnan(fw.noise_sigma) && std::isnan(fw.noise_ref), "all clipped: noise %g ref %g", fw.noise_sigma,
               fw.noise_ref);
     }
@@ -476,24 +483,23 @@ int main()
         auto img = scene(W, H, 1.0, 2.0f);
         sharp_features f;
         int small[4] = {10, 10, 30, 30};
-        CHECK(sharp_measure_u8(img.data(), W, H, W, small, 0, &f) == SHARP_E_SMALL, "small box");
+        CHECK(t_measure_u8(img.data(), W, H, W, small, 0, &f) == IC_E_SMALL, "small box");
         int outside[4] = {-100, -100, 200, 200};
-        CHECK(sharp_measure_u8(img.data(), W, H, W, outside, 0, &f) == 0 && f.box[0] == 0 && f.box[1] == 0,
-              "clipped box");
+        CHECK(t_measure_u8(img.data(), W, H, W, outside, 0, &f) == 0 && f.box.x0 == 0 && f.box.y0 == 0, "clipped box");
         int huge[4] = {-5000 + W / 2, -5000 + H / 2, 5000 + W / 2, 5000 + H / 2};
-        CHECK(sharp_measure_u8(img.data(), W, H, W, huge, 0, &f) == 0 && f.box[2] == W && f.box[3] == H, "huge box");
+        CHECK(t_measure_u8(img.data(), W, H, W, huge, 0, &f) == 0 && f.box.x1 == W && f.box.y1 == H, "huge box");
         /* stride: the same image embedded in a wider buffer gives the same features */
         std::vector<uint8_t> wide((size_t)(W + 37) * H, 0);
         for (int y = 0; y < H; y++) memcpy(&wide[(size_t)y * (W + 37)], &img[(size_t)y * W], W);
         sharp_features a, b;
-        sharp_measure_u8(img.data(), W, H, W, box, 800, &a);
-        sharp_measure_u8(wide.data(), W, H, W + 37, box, 800, &b);
+        t_measure_u8(img.data(), W, H, W, box, 800, &a);
+        t_measure_u8(wide.data(), W, H, W + 37, box, 800, &b);
         CHECK(same(a.es_q75, b.es_q75) && same(a.hf_snr, b.hf_snr) && same(a.ob_med, b.ob_med), "stride");
-        CHECK(sharp_set_isa(99) == SHARP_E_ARG, "bad isa");
-        sharp_set_isa(-1);
+        CHECK(t_set_isa(99) == IC_E_ARG, "bad isa");
+        t_set_isa(-1);
         /* flat image: no edges */
         std::vector<uint8_t> flat((size_t)W * H, 128);
-        int rc = sharp_measure_u8(flat.data(), W, H, W, box, 800, &f);
+        int rc = t_measure_u8(flat.data(), W, H, W, box, 800, &f);
         CHECK(rc == 0 && f.tiles == 0, "flat image tiles %d", f.tiles);
     }
     /* --- texture measure: a box of fine texture without strong edges. No edge tile qualifies, so
@@ -503,22 +509,23 @@ int main()
     {
         sharp_features f0, f1;
         auto sharp_img = tex_scene(W, H, 5.0f, 0.0, 0.0f), soft_img = tex_scene(W, H, 5.0f, 3.0, 0.0f);
-        sharp_measure_u8(sharp_img.data(), W, H, W, box, 0.0f, &f0);
-        sharp_measure_u8(soft_img.data(), W, H, W, box, 0.0f, &f1);
+        t_measure_u8(sharp_img.data(), W, H, W, box, 0.0f, &f0);
+        t_measure_u8(soft_img.data(), W, H, W, box, 0.0f, &f1);
         printf("  texture: sharp tx %.3f ok %d s %.2f p %.3f %s (tiles_c %d); defocused tx %.3f ok %d s %.2f p %.3f %s "
                "(tiles_c %d)\n",
-               f0.tx, f0.tx_ok, f0.tx_s, f0.p_tex, sharp_band_name(f0.band), f0.tiles_c, f1.tx, f1.tx_ok, f1.tx_s,
-               f1.p_tex, sharp_band_name(f1.band), f1.tiles_c);
+               f0.tx, f0.tx_ok, f0.tx_s, f0.p_tex, sharp_level_name(f0.level), f0.tiles_c, f1.tx, f1.tx_ok, f1.tx_s,
+               f1.p_tex, sharp_level_name(f1.level), f1.tiles_c);
         CHECK(f0.tiles_c == 0 && f1.tiles_c == 0, "texture scene has edge tiles %d/%d", f0.tiles_c, f1.tiles_c);
         CHECK(f0.tx_ok && f0.tx > 0.5f && f0.p_tex > 0.8f, "sharp texture tx %g ok %d", f0.tx, f0.tx_ok);
         CHECK(f1.tx_ok && f1.tx < 0.15f && f1.p_tex < 0.2f, "defocused texture tx %g ok %d", f1.tx, f1.tx_ok);
-        CHECK(f0.band == SHARP_BAND_SHARP && f0.p_sharp == f0.p_tex, "sharp texture band %s", sharp_band_name(f0.band));
-        CHECK(f1.band == SHARP_BAND_SOFT, "defocused texture band %s", sharp_band_name(f1.band));
+        CHECK(f0.level == SHARP_LEVEL_SHARP && f0.p_sharp == f0.p_tex, "sharp texture band %s",
+              sharp_level_name(f0.level));
+        CHECK(f1.level == SHARP_LEVEL_SOFT, "defocused texture band %s", sharp_level_name(f1.level));
         for (float gsd : {1.5f, 3.0f}) {
             auto sg = tex_scene(W, H, 5.0f, 0.0, gsd), dg = tex_scene(W, H, 5.0f, 3.0, gsd);
             sharp_features a, b;
-            sharp_measure_u8(sg.data(), W, H, W, box, 0.0f, &a);
-            sharp_measure_u8(dg.data(), W, H, W, box, 0.0f, &b);
+            t_measure_u8(sg.data(), W, H, W, box, 0.0f, &a);
+            t_measure_u8(dg.data(), W, H, W, box, 0.0f, &b);
             printf("    grain sd %.1f: sharp tx %.3f ok %d s %.2f; defocused tx %.3f ok %d s %.2f\n", gsd, a.tx,
                    a.tx_ok, a.tx_s, b.tx, b.tx_ok, b.tx_s);
             CHECK(a.tx_ok && a.tx > 0.3f, "grain %g: sharp texture tx %g ok %d", gsd, a.tx, a.tx_ok);
@@ -527,54 +534,54 @@ int main()
         }
         /* with an ISO the prior caps the grain; the sharp texture stays valid and high */
         sharp_features fi;
-        sharp_measure_u8(sharp_img.data(), W, H, W, box, 3200.0f, &fi);
+        t_measure_u8(sharp_img.data(), W, H, W, box, 3200.0f, &fi);
         CHECK(fi.tx_ok && fi.tx > 0.5f, "sharp texture at ISO 3200 tx %g ok %d", fi.tx, fi.tx_ok);
-        sharp_set_isa(SHARP_ISA_SCALAR);
+        t_set_isa(SHARP_ISA_SCALAR);
         sharp_features r0;
-        sharp_measure_u8(sharp_img.data(), W, H, W, box, 1600.0f, &r0);
+        t_measure_u8(sharp_img.data(), W, H, W, box, 1600.0f, &r0);
         for (int isa = SHARP_ISA_AVX2; isa <= SHARP_ISA_AVX512; isa++) {
-            if (!sharp_isa_available(isa)) continue;
-            sharp_set_isa(isa);
+            if (!t_isa_available(isa)) continue;
+            t_set_isa(isa);
             sharp_features r1;
-            sharp_measure_u8(sharp_img.data(), W, H, W, box, 1600.0f, &r1);
-            CHECK(r1.tx_ok == r0.tx_ok && close(r1.tx, r0.tx, 1e-3f) && r1.band == r0.band,
-                  "%s texture tx %g band %d vs scalar %g %d", sharp_isa_name(isa), r1.tx, r1.band, r0.tx, r0.band);
+            t_measure_u8(sharp_img.data(), W, H, W, box, 1600.0f, &r1);
+            CHECK(r1.tx_ok == r0.tx_ok && close(r1.tx, r0.tx, 1e-3f) && r1.level == r0.level,
+                  "%s texture tx %g band %d vs scalar %g %d", sharp_isa_name(isa), r1.tx, r1.level, r0.tx, r0.level);
         }
-        sharp_set_isa(-1);
+        t_set_isa(-1);
         /* flat box: no texture, tx_ok 0 */
         std::vector<uint8_t> flat((size_t)W * H, 128);
         sharp_features ff;
-        sharp_measure_u8(flat.data(), W, H, W, box, 800.0f, &ff);
-        CHECK(!ff.tx_ok && std::isnan(ff.tx) && ff.band != SHARP_BAND_SHARP, "flat box tx %g ok %d", ff.tx, ff.tx_ok);
+        t_measure_u8(flat.data(), W, H, W, box, 800.0f, &ff);
+        CHECK(!ff.tx_ok && std::isnan(ff.tx) && ff.level != SHARP_LEVEL_SHARP, "flat box tx %g ok %d", ff.tx, ff.tx_ok);
     }
     /* --- CR3 front end: clean error codes on layouts other than a CRAW/JPEG first track --- */
     {
         const char *path = "sharp_test_synthetic.cr3";
         std::vector<uint8_t> jpg = {0xff, 0xd8, 0xff, 0xd9, 1, 2, 3, 4};
-        uint64_t off = 0, sz = 0;
-        void *buf = nullptr;
+        sharp_blob *buf = nullptr;
         CHECK(write_file(path, cr3_file("JPEG", jpg)), "write %s", path);
-        int rc = sharp_cr3_jpeg(path, &off, &sz, &buf);
-        CHECK(rc == SHARP_OK && sz == jpg.size() && buf && !memcmp(buf, jpg.data(), jpg.size()), "cr3 jpeg rc %d", rc);
-        sharp_free(buf);
+        int rc = sharp_cr3_jpeg(path, &buf);
+        CHECK(rc == IC_OK && buf && buf->size == jpg.size() && !memcmp(buf->data, jpg.data(), jpg.size()) &&
+                  buf->offset > 0,
+              "cr3 jpeg rc %d", rc);
+        sharp_free_blob(buf);
         buf = nullptr;
         CHECK(write_file(path, cr3_file("hvcC", jpg)), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_HEVC, "hdr pq locate rc %d", rc);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, &buf)) == SHARP_E_HEVC && !buf, "hdr pq read rc %d", rc);
-        int b4[4] = {0, 0, 64, 64};
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_DECODE && !buf, "hdr pq read rc %d", rc);
+        const int b4[4] = {0, 0, 64, 64};
+        const ic_box ib4 = t_box(b4);
         sharp_features f;
-        CHECK((rc = sharp_measure_cr3(path, b4, 0, &f)) == SHARP_E_HEVC || rc == SHARP_E_JPEG, "hdr pq measure rc %d",
-              rc);
+        CHECK((rc = sharp_measure_cr3(path, &ib4, 0, &f)) == IC_E_DECODE, "hdr pq measure rc %d", rc);
         CHECK(write_file(path, cr3_file("JPEG", jpg, false)), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_FORMAT, "no stbl rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_FORMAT && !buf, "no stbl rc %d", rc);
         std::vector<uint8_t> not_jpeg = {1, 2, 3, 4, 5, 6};
         CHECK(write_file(path, cr3_file("JPEG", not_jpeg)), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, &buf)) == SHARP_E_FORMAT && !buf, "not a jpeg rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_FORMAT && !buf, "not a jpeg rc %d", rc);
         /* a damaged top-level box: 64-bit size of 2^60 must end the walk, not allocate */
         auto bad = cat({bx("ftyp", {'c', 'r', 'x', ' '}), {0, 0, 0, 1, 'u', 'u', 'i', 'd', 0x10, 0, 0, 0, 0, 0, 0, 0}});
         CHECK(write_file(path, bad), "write %s", path);
-        CHECK((rc = sharp_cr3_jpeg(path, &off, &sz, nullptr)) == SHARP_E_FORMAT, "damaged box rc %d", rc);
-        CHECK((rc = sharp_cr3_jpeg("no/such/file.cr3", &off, &sz, nullptr)) == SHARP_E_IO, "missing file rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg(path, &buf)) == IC_E_FORMAT && !buf, "damaged box rc %d", rc);
+        CHECK((rc = sharp_cr3_jpeg("no/such/file.cr3", &buf)) == IC_E_IO && !buf, "missing file rc %d", rc);
         remove(path);
     }
     printf(fails ? "%d FAILURES\n" : "all tests passed\n", fails);

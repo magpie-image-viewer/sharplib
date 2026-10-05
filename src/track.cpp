@@ -17,6 +17,7 @@
  * the weighted means over the template footprint. Scalar C++; the inner loops are contiguous and
  * vectorise. Prototype: not bit-identity critical (no model features depend on it). */
 #include "sharp.h"
+#include "api_util.h"
 
 #include <algorithm>
 #include <cmath>
@@ -235,30 +236,55 @@ int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tm
 
 } // namespace
 
-extern "C" SHARP_API int sharp_track_peaks(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl,
-                                           int tw, int th, ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride,
-                                           float cx, float cy, float rx, float ry, const float *scales, int nscales,
-                                           int k, float *peaks)
-{
-    try {
-        return search(img, w, h, stride, tmpl, tw, th, tstride, weight, wstride, cx, cy, rx, ry, scales, nscales, k,
-                      peaks);
-    } catch (...) {
-        return SHARP_E_INTERNAL;
+/* the three images of a track call, checked: the grey search image, the grey template and the optional weight
+ * (IC_GREY, IC_U8, as large as the template); the core wants top-down rows */
+struct TrackViews {
+    ic::ImageView<const uint8_t> img, tmpl, wgt;
+    bool has_weight = false;
+    TrackViews(const ic_image *im, const ic_image *tm, const ic_image *wg)
+    {
+        img = sharp::view_of<const uint8_t>(im, IC_GREY);
+        tmpl = sharp::view_of<const uint8_t>(tm, IC_GREY);
+        if (wg) {
+            wgt = sharp::view_of<const uint8_t>(wg, IC_GREY);
+            ic::require(wgt.width == tmpl.width && wgt.height == tmpl.height,
+                        "the weight image must be as large as the template");
+            has_weight = true;
+        }
+        ic::require(img.stride > 0 && tmpl.stride > 0 && (!has_weight || wgt.stride > 0),
+                    "the strides of the tracker images must be positive");
     }
+};
+
+extern "C" SHARP_API ic_status sharp_track_peaks(const ic_image *img, const ic_image *tmpl, const ic_image *weight,
+                                                 float cx, float cy, float rx, float ry, const float *scales,
+                                                 int32_t nscales, int32_t k, float *peaks, int32_t *n_out)
+{
+    if (n_out) *n_out = 0;
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(img && tmpl && peaks && n_out, "null argument");
+        TrackViews t(img, tmpl, weight);
+        const int n = search(t.img.data, t.img.width, t.img.height, t.img.stride, t.tmpl.data, t.tmpl.width,
+                             t.tmpl.height, t.tmpl.stride, t.has_weight ? t.wgt.data : nullptr,
+                             t.has_weight ? t.wgt.stride : 0, cx, cy, rx, ry, scales, nscales, k, peaks);
+        if (n < 0) return sharp::to_status(n);
+        *n_out = n;
+        return IC_OK;
+    });
 }
 
-extern "C" SHARP_API int sharp_track_match(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl,
-                                           int tw, int th, ptrdiff_t tstride, const uint8_t *weight, ptrdiff_t wstride,
-                                           float cx, float cy, float rx, float ry, const float *scales, int nscales,
-                                           float *out8)
+extern "C" SHARP_API ic_status sharp_track_match(const ic_image *img, const ic_image *tmpl, const ic_image *weight,
+                                                 float cx, float cy, float rx, float ry, const float *scales,
+                                                 int32_t nscales, float *out8)
 {
-    if (!out8) return SHARP_E_ARG;
-    try {
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(img && tmpl && out8, "null argument");
+        TrackViews t(img, tmpl, weight);
         float pk[8];
-        int n =
-            search(img, w, h, stride, tmpl, tw, th, tstride, weight, wstride, cx, cy, rx, ry, scales, nscales, 2, pk);
-        if (n < 1) return n < 0 ? n : SHARP_E_SMALL;
+        const int n = search(t.img.data, t.img.width, t.img.height, t.img.stride, t.tmpl.data, t.tmpl.width,
+                             t.tmpl.height, t.tmpl.stride, t.has_weight ? t.wgt.data : nullptr,
+                             t.has_weight ? t.wgt.stride : 0, cx, cy, rx, ry, scales, nscales, 2, pk);
+        if (n < 1) return sharp::to_status(n < 0 ? n : SHARP_E_SMALL);
         out8[0] = pk[0];
         out8[1] = pk[1];
         out8[2] = pk[2];
@@ -267,8 +293,6 @@ extern "C" SHARP_API int sharp_track_match(const uint8_t *img, int w, int h, ptr
         out8[5] = (float)n;
         out8[6] = 0;
         out8[7] = 0;
-        return SHARP_OK;
-    } catch (...) {
-        return SHARP_E_INTERNAL;
-    }
+        return IC_OK;
+    });
 }

@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Phase-correlation helpers shared by Block Vectors (motion.cpp) and Point Trails (klt.cpp). */
+/* Phase-correlation helpers shared by Block Vectors (motion.cpp) and Point Trails (klt_core.cpp). */
 #pragma once
 #include <cstddef>
 #include <complex>
 #include <cstdint>
 #include <vector>
 
-#include "par.h"
+#include <imgcore/pool.hpp>
 
 namespace sharp_motion {
 
@@ -34,13 +34,13 @@ std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float>
 
 /* the spectrum of A (w x h floats). pool (optional): the windowing and the transform run on its workers (the result
  * is the same); total (optional): the exact sum of A when the caller knows it, which saves the sequential sum */
-Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, sharp_par::Pool *pool = nullptr,
+Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool = nullptr,
                      const double *total = nullptr);
 
 /* the phase-correlation surface (h x w floats) of two spectra of one size; the cross spectrum is divided by
  * |cross| + eps_abs + eps_rel x max |cross| */
 std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel,
-                              sharp_par::Pool *pool = nullptr);
+                              ic::Pool *pool = nullptr);
 
 /* the k strongest separated peaks of a surface from pc_surface, sub-pixel, best first (fewer when the surface is
  * exhausted) */

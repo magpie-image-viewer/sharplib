@@ -27,6 +27,7 @@
 #include <complex>
 #include <exception>
 #include <thread>
+#include <imgcore/pool.hpp>
 #include <vector>
 
 namespace sharp {
@@ -107,27 +108,7 @@ void raw_spectrum(const RawJob &j, RawSums &out)
 
     /* the four plane transforms, on up to j.threads threads (the calling thread is one of them) */
     const auto t0 = std::chrono::steady_clock::now();
-    std::atomic<int> next{0};
-    std::exception_ptr err[4];
-    auto work = [&](int slot) {
-        try {
-            for (int p; (p = next.fetch_add(1)) < 4;) plane_transform(j, p, hy.data(), hx.data(), &out.mean[p]);
-        } catch (...) {
-            err[slot] = std::current_exception();
-        }
-    };
-    std::vector<std::thread> pool;
-    for (int t = 1; t < j.threads && t < 4; t++) {
-        try {
-            pool.emplace_back(work, t);
-        } catch (...) {
-            break;   /* no more threads: the ones running (and this one) do the rest */
-        }
-    }
-    work(0);
-    for (auto &th : pool) th.join();
-    for (auto &e : err)
-        if (e) std::rethrow_exception(e);
+    ic::parallel_for(j.threads, 4, [&](int p, int) { plane_transform(j, p, hy.data(), hx.data(), &out.mean[p]); });
     out.fft_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     const double *QR = j.buf, *QG1 = j.buf + plane, *QG2 = j.buf + 2 * plane, *QB = j.buf + 3 * plane;

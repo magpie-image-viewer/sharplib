@@ -9,8 +9,17 @@
 #   SHARP_WITH_TURBOJPEG (ON)  link libjpeg-turbo 3 (turbojpeg) for the JPEG / CR3 front ends
 #   SHARP_BUILD_CLI (ON)       build the sharp_cli tool
 #   SHARP_BUILD_TESTS (ON)     build the test executable
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.24)
 project(sharp CXX)
+
+# imgcore: the shared thread pool, ISA detection and FP helper, pinned to a commit.
+# -DFETCHCONTENT_SOURCE_DIR_IMGCORE=<path> builds against a local checkout.
+include(FetchContent)
+set(IMGCORE_GIT_TAG "bec5728bcc1299c776de3eadaacd711f862ecc71" CACHE STRING "imgcore commit to build against")
+FetchContent_Declare(imgcore
+  GIT_REPOSITORY https://github.com/magpie-image-viewer/imgcore.git
+  GIT_TAG ${IMGCORE_GIT_TAG})
+FetchContent_MakeAvailable(imgcore)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,10 +43,10 @@ endif()
 
 # kernels_<isa>_dbg.cpp: the debug kernel (sharp_measure_debug_*), kernels_<isa>_mask.cpp and _mask_dbg.cpp: the
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
-set(SHARP_SOURCES src/sharp.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
-    src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject.cpp
+set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/measure_mask.cpp src/api_measure.cpp src/grain.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
+    src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject_finder.cpp src/subject_hybrid.cpp src/subject_run.cpp src/subject_dfx.cpp src/api_subject.cpp
     src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
-    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt.cpp src/pdiff.cpp src/pdiff_assoc.cpp
+    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
     src/vecops_scalar.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
 # vecops_<isa>.cpp: the image-map kernels (Defocus Map), bit-identical on every path (src/vecops.h)
@@ -79,15 +88,15 @@ endif()
 # (-DSHARP_AVX512_YMM=1) were about 6 % slower in every stage, so the default stays generic 512-bit,
 # which also runs on Zen 4 and Intel AVX-512 CPUs.
 # No floating-point contraction (fusing a * b + c into an FMA) on any compiler: it would change results between
-# the paths and against numpy. GCC and Clang: -ffp-contract=off. MSVC: /fp:precise does not contract from
-# Visual Studio 2022 (17.0) on (only /fp:contract or /fp:fast do); older versions could under /arch:AVX2, so
-# the ISA units also say #pragma fp_contract(off) (src/fpcontract.h). clang-cl maps /fp:precise to
-# -ffp-contract=on, hence the explicit /clang:-ffp-contract=off.
+# the paths and against numpy. imgcore_strict_fp sets GCC and Clang -ffp-contract=off and MSVC /fp:precise (plus
+# /clang:-ffp-contract=off for clang-cl). MSVC does not contract from Visual Studio 2022 (17.0) on; older versions
+# could under /arch:AVX2, so the ISA units also say #pragma fp_contract(off) (src/fpcontract.h).
+imgcore_library_defaults(sharp)
+imgcore_strict_fp(sharp)
+# the public headers include imgcore/imgcore.h (ic_status, ic_image, ic_box), so users of sharp need its include path
+target_link_libraries(sharp PUBLIC imgcore::imgcore)
 if(MSVC)
-  target_compile_options(sharp PRIVATE /O2 /fp:precise /EHsc)
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    target_compile_options(sharp PRIVATE /clang:-ffp-contract=off)
-  endif()
+  target_compile_options(sharp PRIVATE /O2 /EHsc)
   if(MSVC_VERSION GREATER_EQUAL 1920) # /Zc:lambda needs Visual Studio 2019 or newer
     target_compile_options(sharp PRIVATE /Zc:lambda)
   endif()
@@ -96,7 +105,7 @@ if(MSVC)
     set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
   endif()
 else()
-  target_compile_options(sharp PRIVATE -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra)
+  target_compile_options(sharp PRIVATE -O3 -fno-math-errno -Wall -Wextra)
   if(SHARP_X86)
     # the scalar unit stays at the baseline (x86-64 SSE2) so it runs on any CPU
     # -mfma only lets the compiler use the FMA instructions; -ffp-contract=off, repeated after the unit's own
@@ -113,7 +122,7 @@ endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_property(SOURCE src/rawfeat_scalar.cpp src/rawfeat_avx2.cpp src/rawfeat_avx512.cpp
                src/denoise_scalar.cpp src/denoise_avx2.cpp src/denoise_avx512.cpp src/motion.cpp
-               src/klt.cpp src/pdiff.cpp src/pdiff_assoc.cpp
+               src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
                APPEND PROPERTY COMPILE_OPTIONS -Wno-maybe-uninitialized)
 endif()
 
@@ -279,15 +288,24 @@ if(SHARP_BUILD_TESTS)
       set_tests_properties(isa_symbols PROPERTIES SKIP_RETURN_CODE 77)
     endif()
   endif()
+  # every public header compiles alone, as C99 and as C++17 (a C compiler is taken from CC or `cc`; skipped when missing)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME headers_alone
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_headers.py ${CMAKE_CURRENT_SOURCE_DIR}/include
+                     --imgcore-include $<TARGET_PROPERTY:imgcore::imgcore,INTERFACE_INCLUDE_DIRECTORIES>
+                     --cxx ${CMAKE_CXX_COMPILER})
+    set_tests_properties(headers_alone PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
   if(SHARP_TEST_MANIFEST AND TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     add_test(NAME debug_test_real COMMAND debug_test)
     set_tests_properties(debug_test_real PROPERTIES ENVIRONMENT "SHARP_TEST_MANIFEST=${SHARP_TEST_MANIFEST}")
   endif()
   if(TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     # the luma crop decoder against turbojpeg (built from source: its functions are internal)
-    add_executable(jpeg_test tests/jpeg_test.cpp src/jpeg_luma.cpp)
+    add_executable(jpeg_test tests/jpeg_test.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp)
     target_include_directories(jpeg_test PRIVATE include src ${TURBOJPEG_INCLUDE_DIR})
-    target_link_libraries(jpeg_test PRIVATE ${TURBOJPEG_LIBRARY})
+    target_link_libraries(jpeg_test PRIVATE ${TURBOJPEG_LIBRARY} imgcore::imgcore)
     if(NOT MSVC)
       target_compile_options(jpeg_test PRIVATE -O2 -Wall)
     endif()

@@ -3,7 +3,7 @@
  * full-resolution DFT of the zero-filled planes (the reference definition, Magpie field/rawfeat.py) for
  * every CFA phase and several window sizes (odd half-res sizes included), agreement of the ISA paths and
  * of the threaded transforms, the optical-black variance, the noise table and the argument checks. */
-#include "sharp.h"
+#include "abi_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -161,23 +161,20 @@ static void check_features(const sharp_rawfeat &f, const Ref &r, const double ob
 
 int main()
 {
-    CHECK(sharp_rawfeat_version() == SHARP_RAWFEAT_VERSION, "version");
 
     /* noise table */
     double ti[32], ta[32];
-    const int n = sharp_raw_noise_table(32, ti, ta);
+    const int n = t_raw_noise_table(32, ti, ta);
     CHECK(n == 13 && ti[0] == 400 && ti[12] == 12800, "table n %d", n);
-    CHECK(sharp_raw_noise_table(0, nullptr, nullptr) == n, "table size query");
-    CHECK(sharp_raw_noise_a(400, nullptr) == ta[0] && sharp_raw_noise_a(100, nullptr) == ta[0],
-          "a at / below the table");
-    CHECK(sharp_raw_noise_a(12800, nullptr) == ta[12] && sharp_raw_noise_a(51200, nullptr) == ta[12],
-          "a above the table");
-    CHECK(near(sharp_raw_noise_a(7200, nullptr), 0.5 * (ta[9] + ta[10]), 1e-12), "a interpolated");
-    CHECK(std::isnan(sharp_raw_noise_a(NAN, nullptr)), "a of NaN");
+    CHECK(t_raw_noise_table(0, nullptr, nullptr) == n, "table size query");
+    CHECK(t_raw_noise_a(400, nullptr) == ta[0] && t_raw_noise_a(100, nullptr) == ta[0], "a at / below the table");
+    CHECK(t_raw_noise_a(12800, nullptr) == ta[12] && t_raw_noise_a(51200, nullptr) == ta[12], "a above the table");
+    CHECK(near(t_raw_noise_a(7200, nullptr), 0.5 * (ta[9] + ta[10]), 1e-12), "a interpolated");
+    CHECK(std::isnan(t_raw_noise_a(NAN, nullptr)), "a of NaN");
     const double xi[2] = {100, 200}, xa[2] = {1, 3}, bad[2] = {200, 100};
     sharp_raw_noise tab = {2, xi, xa}, tbad = {2, bad, xa};
-    CHECK(sharp_raw_noise_a(150, &tab) == 2.0 && sharp_raw_noise_a(50, &tab) == 1.0, "custom table");
-    CHECK(std::isnan(sharp_raw_noise_a(150, &tbad)), "invalid table");
+    CHECK(t_raw_noise_a(150, &tab) == 2.0 && t_raw_noise_a(50, &tab) == 1.0, "custom table");
+    CHECK(std::isnan(t_raw_noise_a(150, &tbad)), "invalid table");
 
     /* features against the direct DFT, every CFA phase, even and odd half-res sizes, odd input sizes */
     const int sizes[][2] = {{64, 48}, {38, 50}, {94, 66}, {65, 49}, {16, 8}, {202, 118}};
@@ -189,11 +186,10 @@ int main()
             char what[64];
             snprintf(what, sizeof what, "%dx%d cfa %d", W, H, cfa);
             sharp_rawfeat f;
-            CHECK(sharp_raw_lum_features(m.data(), W, H, W, cfa, black, ob, 3200, nullptr, 1, &f) == 0, "%s call",
-                  what);
+            CHECK(t_raw_lum_features(m.data(), W, H, W, cfa, black, ob, 3200, nullptr, 1, &f) == 0, "%s call", what);
             CHECK(f.version == SHARP_RAWFEAT_VERSION && f.width == (W & ~1) && f.height == (H & ~1), "%s size", what);
             Ref r = reference(m.data(), W, H, W, cfa, black);
-            check_features(f, r, ob, sharp_raw_noise_a(3200, nullptr), what);
+            check_features(f, r, ob, t_raw_noise_a(3200, nullptr), what);
             /* bottom-up rows (negative stride) give the mirrored window: same values with the flipped phase */
             if (H % 2 == 0) {
                 std::vector<uint16_t> flip((size_t)W * H);
@@ -201,8 +197,8 @@ int main()
                     std::copy(m.begin() + (size_t)y * W, m.begin() + (size_t)(y + 1) * W,
                               flip.begin() + (size_t)(H - 1 - y) * W);
                 sharp_rawfeat g;
-                CHECK(sharp_raw_lum_features(flip.data() + (size_t)(H - 1) * W, W, H, -(ptrdiff_t)W, cfa, black, ob,
-                                             3200, nullptr, 1, &g) == 0,
+                CHECK(t_raw_lum_features(flip.data() + (size_t)(H - 1) * W, W, H, -(ptrdiff_t)W, cfa, black, ob, 3200,
+                                         nullptr, 1, &g) == 0,
                       "%s negative stride", what);
                 CHECK(near(g.s_b2, f.s_b2, 1e-12 * r.abs_b2) && near(g.lum_r2post, f.lum_r2post, 1e-12),
                       "%s negative stride values", what);
@@ -213,7 +209,7 @@ int main()
     {
         auto m = mosaic(64, 48, 0, 6.0);
         sharp_rawfeat f;
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 150, &tab, 1, &f) == 0 && f.a == 2.0,
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 150, &tab, 1, &f) == 0 && f.a == 2.0,
               "custom table a %g", f.a);
         check_features(f, reference(m.data(), 64, 48, 64, 0, black), ob, 2.0, "custom table");
     }
@@ -223,14 +219,13 @@ int main()
         const int W = 612, H = 404; /* half-res 306 x 202 = 61812 samples: threads engage */
         auto m = mosaic(W, H, 1, 20.0);
         sharp_rawfeat ref, f;
-        CHECK(sharp_set_isa(SHARP_ISA_SCALAR) == SHARP_ISA_SCALAR, "set scalar");
-        CHECK(sharp_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, 1, &ref) == 0, "scalar");
+        CHECK(t_set_isa(SHARP_ISA_SCALAR) == SHARP_ISA_SCALAR, "set scalar");
+        CHECK(t_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, 1, &ref) == 0, "scalar");
         for (int isa = SHARP_ISA_SCALAR; isa <= SHARP_ISA_AVX512; isa++) {
-            if (!sharp_isa_available(isa)) continue;
-            CHECK(sharp_set_isa(isa) == isa, "set isa %d", isa);
+            if (!t_isa_available(isa)) continue;
+            CHECK(t_set_isa(isa) == isa, "set isa %d", isa);
             for (int th : {1, 0, 2, 4}) {
-                CHECK(sharp_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, th, &f) == 0, "isa %d",
-                      isa);
+                CHECK(t_raw_lum_features(m.data(), W, H, W, 1, black, ob, 6400, nullptr, th, &f) == 0, "isa %d", isa);
                 const double tol = isa == SHARP_ISA_SCALAR ? 0.0 : 1e-12;
                 CHECK(near(f.s_b2, ref.s_b2, tol * std::fabs(ref.s_ref)) &&
                           near(f.s_ref, ref.s_ref, tol * std::fabs(ref.s_ref)),
@@ -240,7 +235,7 @@ int main()
                       "%s threads %d: features", sharp_isa_name(isa), th);
             }
         }
-        sharp_set_isa(-1);
+        t_set_isa(-1);
     }
 
     /* optical-black variance: column means removed per plane, population variance */
@@ -252,7 +247,7 @@ int main()
                 o[(size_t)y * W + x] = (uint16_t)(2048 + 3 * (x % 7) + 5 * gauss() + ((x & 1) ? 2 : 0));
         for (int cfa = 0; cfa < 4; cfa++) {
             double v[4];
-            CHECK(sharp_raw_ob_variance(o.data(), W, H, W, cfa, v) == 0, "ob call");
+            CHECK(t_raw_ob_variance(o.data(), W, H, W, cfa, v) == 0, "ob call");
             const int rr = cfa >> 1, rc = cfa & 1;
             const int pr[4] = {rr, rr, 1 - rr, 1 - rr}, pc[4] = {rc, 1 - rc, rc, 1 - rc};
             for (int p = 0; p < 4; p++) {
@@ -281,36 +276,28 @@ int main()
         auto m = mosaic(64, 48, 0, 6.0);
         sharp_rawfeat f;
         const double nanb[4] = {NAN, 0, 0, 0};
-        CHECK(sharp_raw_lum_features(nullptr, 64, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG,
-              "NULL win");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, 1, nullptr) == SHARP_E_ARG,
-              "NULL out");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 63, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG,
-              "short stride");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 4, black, ob, 800, nullptr, 1, &f) == SHARP_E_ARG, "cfa 4");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, nanb, ob, 800, nullptr, 1, &f) == SHARP_E_ARG,
-              "NaN black");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, nullptr, 800, nullptr, 1, &f) == SHARP_E_ARG,
-              "NULL ob");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 0, nullptr, 1, &f) == SHARP_E_ARG, "iso 0");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, NAN, nullptr, 1, &f) == SHARP_E_ARG,
-              "iso NaN");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, -1, &f) == SHARP_E_ARG,
-              "threads -1");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, &tbad, 1, &f) == SHARP_E_ARG,
-              "bad table");
-        CHECK(sharp_raw_lum_features(m.data(), 64, 7, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_E_SMALL &&
+        CHECK(t_raw_lum_features(nullptr, 64, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == IC_E_ARG, "NULL win");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, 1, nullptr) == IC_E_ARG, "NULL out");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 63, 0, black, ob, 800, nullptr, 1, &f) == IC_E_ARG, "short stride");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 4, black, ob, 800, nullptr, 1, &f) == IC_E_ARG, "cfa 4");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, nanb, ob, 800, nullptr, 1, &f) == IC_E_ARG, "NaN black");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, nullptr, 800, nullptr, 1, &f) == IC_E_ARG, "NULL ob");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 0, nullptr, 1, &f) == IC_E_ARG, "iso 0");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, NAN, nullptr, 1, &f) == IC_E_ARG, "iso NaN");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, nullptr, -1, &f) == IC_OK,
+              "threads -1 means all cores");
+        CHECK(t_raw_lum_features(m.data(), 64, 48, 64, 0, black, ob, 800, &tbad, 1, &f) == IC_E_ARG, "bad table");
+        CHECK(t_raw_lum_features(m.data(), 64, 7, 64, 0, black, ob, 800, nullptr, 1, &f) == IC_E_SMALL &&
                   f.width == 64 && f.height == 6 && std::isnan(f.lum_r2post) && std::isnan(f.lum_z2_log10),
               "small window");
-        CHECK(sharp_raw_lum_features(m.data(), 9, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == SHARP_OK &&
-                  f.width == 8 && f.height == 48 && std::isfinite(f.lum_z2_log10),
+        CHECK(t_raw_lum_features(m.data(), 9, 48, 64, 0, black, ob, 800, nullptr, 1, &f) == IC_OK && f.width == 8 &&
+                  f.height == 48 && std::isfinite(f.lum_z2_log10),
               "9 px wide window uses 8");
         double v[4];
-        CHECK(sharp_raw_ob_variance(m.data(), 1, 48, 64, 0, v) == SHARP_E_SMALL, "ob too narrow");
-        CHECK(sharp_raw_ob_variance(m.data(), 64, 48, 64, -1, v) == SHARP_E_ARG, "ob cfa");
-        CHECK(sharp_raw_ob_variance(m.data(), 64, 48, 64, 0, nullptr) == SHARP_E_ARG, "ob NULL out");
-        CHECK(sharp_raw_noise_table(-1, ti, ta) == SHARP_E_ARG && sharp_raw_noise_table(2, nullptr, ta) == SHARP_E_ARG,
-              "table args");
+        CHECK(t_raw_ob_variance(m.data(), 1, 48, 64, 0, v) == IC_E_SMALL, "ob too narrow");
+        CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, -1, v) == IC_E_ARG, "ob cfa");
+        CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, 0, nullptr) == IC_E_ARG, "ob NULL out");
+        CHECK(t_raw_noise_table(-1, ti, ta) == IC_E_ARG && t_raw_noise_table(2, nullptr, ta) == IC_E_ARG, "table args");
     }
 
     if (fails) {

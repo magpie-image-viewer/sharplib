@@ -61,9 +61,9 @@ static void print_row(FILE *f, const std::string &path, const sharp_features &r,
 {
     fprintf(
         f, "%s,%d,%d,%d,%d,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%d,%d,%d,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%.5g,%d,%d,%.5g,%s,%.3f",
-        path.c_str(), rc, r.crop_w, r.crop_h, r.box[0], r.box[1], r.box[2], r.box[3], r.noise_sigma, r.es_q50, r.es_q75,
+        path.c_str(), rc, r.crop_w, r.crop_h, r.box.x0, r.box.y0, r.box.x1, r.box.y1, r.noise_sigma, r.es_q50, r.es_q75,
         r.es_max, r.tiles, r.tiles_total, r.edge_px, r.hf_snr, r.hp_snr, r.band_energy, r.hp_energy, r.ob_med, r.ob_q25,
-        r.ob_q75, r.ob_n, r.ob_cand, r.p_sharp, sharp_band_name(r.band), r.ms);
+        r.ob_q75, r.ob_n, r.ob_cand, r.p_sharp, sharp_level_name(r.level), r.ms);
     fprintf(f, ",%.5g,%.5g,%.5g,%d,%.5g,%.5g,%.5g,%.5g,%d,%.5g,%d,%.5g,%.5g\n", r.noise_ref, r.es_n50, r.es_n75,
             r.tiles_n, r.hf_n, r.hp_n, r.es_c50, r.es_c75, r.tiles_c, r.tx, r.tx_ok, r.tx_s, r.p_tex);
 }
@@ -88,7 +88,7 @@ int main(int argc, char **argv)
                       : v == "avx512" ? SHARP_ISA_AVX512
                       : v == "neon"   ? SHARP_ISA_NEON
                                       : -1;
-            if (isa < 0 || sharp_set_isa(isa) < 0) {
+            if (isa < 0 || sharp_set_isa(isa, nullptr) != IC_OK) {
                 fprintf(stderr, "ISA %s not available on this CPU\n", v.c_str());
                 return 2;
             }
@@ -100,9 +100,13 @@ int main(int argc, char **argv)
         else pos.push_back(a);
     }
     int best = SHARP_ISA_SCALAR;
-    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_NEON; i++)
-        if (sharp_isa_available(i)) best = i;
-    fprintf(stderr, "sharp %d, isa %s (best %s)\n", sharp_version(), sharp_isa_name(sharp_get_isa()),
+    for (int i = SHARP_ISA_SCALAR; i <= SHARP_ISA_NEON; i++) {
+        int32_t av = 0;
+        if (sharp_isa_available(i, &av) == IC_OK && av) best = i;
+    }
+    int32_t cur = 0;
+    sharp_get_isa(&cur);
+    fprintf(stderr, "sharp ABI %d, isa %s (best %s)\n", (int)sharp_abi_version(), sharp_isa_name(cur),
             sharp_isa_name(best));
     if (one) {
         if (pos.size() < 5) {
@@ -112,7 +116,9 @@ int main(int argc, char **argv)
         int b[4] = {atoi(pos[1].c_str()), atoi(pos[2].c_str()), atoi(pos[3].c_str()), atoi(pos[4].c_str())};
         float iso = pos.size() > 5 ? (float)atof(pos[5].c_str()) : 0.0f;
         sharp_features f;
-        int rc = sharp_measure_cr3(pos[0].c_str(), b, iso, &f);
+        const ic_box ib = {b[0], b[1], b[2], b[3]};
+        int rc = sharp_measure_cr3(pos[0].c_str(), &ib, iso, &f);
+        if (rc != IC_OK) fprintf(stderr, "%s: %s\n", pos[0].c_str(), sharp_last_error());
         fputs(HEADER, stdout);
         print_row(stdout, pos[0], f, rc);
         return rc == 0 ? 0 : 1;
@@ -152,19 +158,20 @@ int main(int argc, char **argv)
     }
     int n = (int)rows.size();
     std::vector<const char *> paths(n);
-    std::vector<int> boxes((size_t)n * 4);
+    std::vector<ic_box> boxes((size_t)n);
     std::vector<float> isos(n);
     for (int i = 0; i < n; i++) {
         paths[i] = rows[i].path.c_str();
-        memcpy(&boxes[(size_t)i * 4], rows[i].box, sizeof(int) * 4);
+        boxes[i] = {rows[i].box[0], rows[i].box[1], rows[i].box[2], rows[i].box[3]};
         isos[i] = rows[i].iso;
     }
     std::vector<sharp_features> feats(n);
-    std::vector<int> rc(n);
+    std::vector<ic_status> rc(n);
     double best_total = 1e30, best_meas = 1e30;
     for (int k = 0; k < repeat; k++) {
         auto t0 = std::chrono::steady_clock::now();
-        int ok = sharp_measure_cr3_batch(n, paths.data(), boxes.data(), isos.data(), threads, feats.data(), rc.data());
+        int32_t ok = 0;
+        sharp_measure_cr3_batch(n, paths.data(), boxes.data(), isos.data(), threads, feats.data(), rc.data(), &ok);
         double total = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         double meas = 0;
         for (int i = 0; i < n; i++) meas += feats[i].ms;

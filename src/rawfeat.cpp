@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* RAW luminance features (sharp_raw_*): argument checks, the noise model, the optical-black variance and the
  * features from the band sums of the per-ISA spectrum kernel (rawfeat_impl.inl). */
+#include "api_util.h"
 #include "internal.h"
 #include "rawfeat.h"
 #include <algorithm>
@@ -8,7 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
-#include <thread>
+#include <imgcore/pool.hpp>
 #include <vector>
 
 namespace sharp {
@@ -75,7 +76,8 @@ bool finite4(const double *v)
 raw_spectrum_fn spectrum_for_isa()
 {
 #if defined(SHARP_HAVE_X86)
-    const int isa = sharp_get_isa();
+    int32_t isa = 0;
+    sharp_get_isa(&isa);
     if (isa == SHARP_ISA_AVX512) return &isa_avx512::raw_spectrum;
     if (isa == SHARP_ISA_AVX2) return &isa_avx2::raw_spectrum;
 #endif
@@ -122,62 +124,77 @@ void set_nan(sharp_rawfeat *o)
 
 using namespace sharp;
 
-SHARP_API int sharp_rawfeat_version(void) { return SHARP_RAWFEAT_VERSION; }
-
-SHARP_API int sharp_raw_noise_table(int cap, double *iso, double *a)
+extern "C" SHARP_API ic_status sharp_raw_noise_table(int32_t cap, double *iso, double *a, int32_t *n_out)
 {
-    if (cap < 0 || (cap > 0 && (!iso || !a))) return SHARP_E_ARG;
-    for (int i = 0; i < cap && i < kNoiseN; i++) {
-        iso[i] = kIso[i];
-        a[i] = kA[i];
-    }
-    return kNoiseN;
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(cap >= 0 && (cap == 0 || (iso && a)) && n_out, "invalid argument");
+        for (int i = 0; i < cap && i < kNoiseN; i++) {
+            iso[i] = kIso[i];
+            a[i] = kA[i];
+        }
+        *n_out = kNoiseN;
+        return IC_OK;
+    });
 }
 
-SHARP_API double sharp_raw_noise_a(double iso, const sharp_raw_noise *table)
+extern "C" SHARP_API ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, double *out)
 {
-    if (table && !table_ok(table)) return std::numeric_limits<double>::quiet_NaN();
-    return noise_a(iso, table);
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(out, "null argument");
+        *out = std::numeric_limits<double>::quiet_NaN();
+        ic::require(!table || table_ok(table), "invalid noise table");
+        *out = noise_a(iso, table);
+        return IC_OK;
+    });
 }
 
-SHARP_API int sharp_raw_ob_variance(const uint16_t *ob, int width, int height, ptrdiff_t stride, int cfa, double var[4])
+extern "C" SHARP_API ic_status sharp_raw_ob_variance(const ic_image *ob, int32_t cfa, double var[4])
 {
-    if (!image_ok(ob, width, height, stride, 1) || cfa < 0 || cfa > 3 || !var) return SHARP_E_ARG;
-    if (width < 2 || height < 2) return SHARP_E_SMALL;
-    return api_guard([&] {
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(ob && var && cfa >= 0 && cfa <= 3, "invalid argument");
+        auto v = view_of<const uint16_t>(ob, IC_CFA_RGGB);
+        if (v.width < 2 || v.height < 2) return to_status(SHARP_E_SMALL);
+        const uint16_t *p = v.data;
+        const int width = v.width, height = v.height;
+        const ptrdiff_t stride = v.stride;
         int pr[4], pc[4];
         plane_offsets(cfa, pr, pc);
         std::vector<double> colsum;
-        for (int p = 0; p < 4; p++) {
-            const int nr = (height - pr[p] + 1) / 2, nc = (width - pc[p] + 1) / 2;
+        for (int p4 = 0; p4 < 4; p4++) {
+            const int nr = (height - pr[p4] + 1) / 2, nc = (width - pc[p4] + 1) / 2;
             colsum.assign((size_t)nc, 0.0);
             for (int i = 0; i < nr; i++) {
-                const uint16_t *row = ob + (ptrdiff_t)(2 * i + pr[p]) * stride + pc[p];
+                const uint16_t *row = p + (ptrdiff_t)(2 * i + pr[p4]) * stride + pc[p4];
                 for (int x = 0; x < nc; x++) colsum[(size_t)x] += row[2 * x];
             }
             for (double &s : colsum) s /= (double)nr;
             double ss = 0;
             for (int i = 0; i < nr; i++) {
-                const uint16_t *row = ob + (ptrdiff_t)(2 * i + pr[p]) * stride + pc[p];
+                const uint16_t *row = p + (ptrdiff_t)(2 * i + pr[p4]) * stride + pc[p4];
                 for (int x = 0; x < nc; x++) {
                     const double d = (double)row[2 * x] - colsum[(size_t)x];
                     ss += d * d;
                 }
             }
-            var[p] = ss / ((double)nr * (double)nc);
+            var[p4] = ss / ((double)nr * (double)nc);
         }
-        return SHARP_OK;
+        return IC_OK;
     });
 }
 
-SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
-                                     const double black[4], const double ob_var[4], double iso,
-                                     const sharp_raw_noise *noise, int threads, sharp_rawfeat *out)
+extern "C" SHARP_API ic_status sharp_raw_lum_features(const ic_image *win_img, int32_t cfa, const double black[4],
+                                                      const double ob_var[4], double iso, const sharp_raw_noise *noise,
+                                                      int32_t threads, sharp_rawfeat *out)
 {
-    if (!out || !image_ok(win, width, height, stride, 1) || cfa < 0 || cfa > 3 || !finite4(black) || !finite4(ob_var) ||
-        !std::isfinite(iso) || !(iso > 0) || threads < 0 || (noise && !table_ok(noise)))
-        return SHARP_E_ARG;
-    return api_guard([&] {
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(out && win_img && cfa >= 0 && cfa <= 3 && finite4(black) && finite4(ob_var) && std::isfinite(iso) &&
+                        iso > 0 && (!noise || table_ok(noise)),
+                    "invalid argument");
+        auto wv = view_of<const uint16_t>(win_img, IC_CFA_RGGB);
+        const uint16_t *win = wv.data;
+        const int width = wv.width, height = wv.height;
+        const ptrdiff_t stride = wv.stride;
+
         const auto t0 = std::chrono::steady_clock::now();
         sharp_rawfeat o;
         std::memset(&o, 0, sizeof(o));
@@ -187,7 +204,7 @@ SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height,
         set_nan(&o);
         if (o.width < 8 || o.height < 8) {
             *out = o;
-            return SHARP_E_SMALL;
+            return to_status(SHARP_E_SMALL);
         }
 
         RawJob job;
@@ -198,8 +215,7 @@ SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height,
         job.red_row = (cfa >> 1) & 1;
         job.red_col = cfa & 1;
         for (int i = 0; i < 4; i++) job.black[i] = black[i];
-        int nt =
-            threads == 0 ? (int)std::min(4u, std::max(1u, std::thread::hardware_concurrency())) : std::min(threads, 4);
+        int nt = ic::resolve_threads(threads, 4);
         if ((size_t)(job.H / 2) * (size_t)(job.W / 2) < kThreadMinPlane) nt = 1;
         job.threads = nt;
         job.buf = t_raw.get(raw_buf_doubles(job.H, job.W));
@@ -239,6 +255,6 @@ SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height,
         o.fft_ms = s.fft_ms;
         o.total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         *out = o;
-        return SHARP_OK;
+        return IC_OK;
     });
 }

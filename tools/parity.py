@@ -39,8 +39,12 @@ def store():
 def load(path):
     """-> (CDLL, ABI number): sharp_abi_version when the library has it, else sharp_version"""
     lib = C.CDLL(os.path.abspath(path))
-    lib.sharp_version.restype = C.c_int
-    abi = lib.sharp_abi_version() if hasattr(lib, 'sharp_abi_version') else lib.sharp_version()
+    if hasattr(lib, 'sharp_abi_version'):
+        lib.sharp_abi_version.restype = C.c_int32
+        abi = lib.sharp_abi_version()
+    else:
+        lib.sharp_version.restype = C.c_int
+        abi = lib.sharp_version()
     return lib, abi
 
 
@@ -76,13 +80,7 @@ def compare(ref, new):
                     d = np.abs(x - y)
                     rel = d / np.maximum(np.abs(x), 1e-12)
                 nd = (
-                    int(
-                        np.count_nonzero(
-                            a.view(np.uint8).reshape(a.shape + (-1,)) != b.view(np.uint8).reshape(b.shape + (-1,))
-                        )
-                    )
-                    if a.size
-                    else 0
+                    int(np.count_nonzero(a.reshape(-1).view(np.uint8) != b.reshape(-1).view(np.uint8))) if a.size else 0
                 )
                 # nd counts differing bytes when the values compare equal (NaN payloads, -0.0), else differing values
                 nv = int(np.count_nonzero(~((x == y) | (np.isnan(x) & np.isnan(y)))))

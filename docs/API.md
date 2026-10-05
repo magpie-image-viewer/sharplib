@@ -12,9 +12,9 @@ the best available path. Override:
 - environment variable `SHARP_ISA=scalar|avx2|avx512|neon` (or `0|1|2|3`), read on first use; a
   value the CPU cannot run is ignored. `SHARP_SIMD` takes the same values and is read only when
   `SHARP_ISA` is unset. `neon` exists on AArch64 builds only, `avx2` and `avx512` on x86-64 only;
-- `sharp_set_isa(SHARP_ISA_*)` at run time (`-1` returns to automatic); returns `< 0` when the
-  path is not available;
-- `sharp_get_isa()`, `sharp_isa_available(isa)`, `sharp_isa_name(isa)` to inspect.
+- `sharp_set_isa(SHARP_ISA_*, &active)` at run time (`-1` returns to automatic); returns `IC_E_ARG` when
+  the path is not available, otherwise the path now in use in `*active`;
+- `sharp_get_isa(&isa)`, `sharp_isa_available(isa, &ok)`, `sharp_isa_name(isa)` to inspect.
 
 JPEG decoder switches (for comparisons and debugging): `SHARP_JPEG=turbo` forces the turbojpeg
 decode, `SHARP_JPEG_SERIAL=1` uses the plain serial Huffman skip, `SHARP_JPEG_CHAINS=1..4` sets
@@ -22,56 +22,66 @@ the number of interleaved skip chains (default 3). All give the same pixels.
 
 ## API
 
-Everything is in `include/sharp.h`; all functions are thread-safe and each thread uses its own
+Everything is in `include/sharp.h` (it includes one header per domain from `include/sharp/`); all functions are thread-safe and each thread uses its own
 scratch memory (thread-local), so the library can be called from a thread pool without locks.
 
 ```c
-int   sharp_version(void);                          /* SHARP_VERSION (3) */
-int   sharp_get_isa(void);  int sharp_set_isa(int isa);   int sharp_isa_available(int isa);
-const char *sharp_isa_name(int isa);
+int32_t sharp_abi_version(void);                    /* SHARP_ABI_VERSION (4) */
+int32_t sharp_struct_size(int32_t id);              /* sizeof of a public struct (enum sharp_struct); 0 = unknown id */
+const char *sharp_last_error(void);                 /* text of the last failure on this thread */
+ic_status sharp_get_isa(int32_t *out);  ic_status sharp_set_isa(int32_t isa, int32_t *active);
+ic_status sharp_isa_available(int32_t isa, int32_t *out);  const char *sharp_isa_name(int32_t isa);
 
-/* measure the box (x0, y0, x1, y1) of a grey image; box may exceed the image, it is clipped */
-int sharp_measure_u8(const uint8_t *img, int w, int h, ptrdiff_t stride, const int box[4], float iso, sharp_features *out);
-int sharp_measure_f32(const float *img, int w, int h, ptrdiff_t stride, const int box[4], float iso, sharp_features *out);
+/* measure the half-open box [x0, x1) x [y0, y1) of a grey image (IC_U8 or IC_F32); the box may exceed the
+ * image, it is clipped */
+ic_status sharp_measure(const ic_image *img, const ic_box *box, float iso, sharp_features *out);
 /* same, from an in-memory JPEG (only the MCU rows covering the box are decoded) */
-int sharp_measure_jpeg(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out);
-int sharp_jpeg_size(const void *jpeg, size_t size, int *w, int *h);
-/* grey (Y) plane of [x0, x1) x [y0, y1) as 8-bit rows of `stride` bytes, pixels identical to turbojpeg's
- * TJPF_GRAY; only the entropy data above the crop is parsed, which beats turbojpeg on small crops */
-int sharp_jpeg_luma_u8(const void *jpeg, size_t size, int x0, int y0, int x1, int y1, uint8_t *out, ptrdiff_t stride);
+ic_status sharp_measure_jpeg(const void *jpeg, size_t size, const ic_box *box, float iso, sharp_features *out);
+ic_status sharp_jpeg_size(const void *jpeg, size_t size, int32_t *width, int32_t *height);
+/* grey (Y) plane of the half-open region as an IC_U8 image of exactly the region's size, pixels identical to
+ * turbojpeg's TJPF_GRAY; only the entropy data above the crop is parsed, which beats turbojpeg on small crops */
+ic_status sharp_jpeg_luma(const void *jpeg, size_t size, const ic_box *region, const ic_image *out);
 /* same, from a Canon CR3 file: the embedded full-size JPEG is located and read, nothing else */
-int sharp_measure_cr3(const char *path, const int box[4], float iso, sharp_features *out);
-int sharp_cr3_jpeg(const char *path, uint64_t *offset, uint64_t *size, void **buf);   /* buf: sharp_free() */
-void sharp_free(void *p);
-/* many CR3 files with an internal thread pool (threads = 0: all cores); rc[i] per file */
-int sharp_measure_cr3_batch(int n, const char *const *paths, const int *boxes, const float *isos,
-                            int threads, sharp_features *out, int *rc);
+ic_status sharp_measure_cr3(const char *path, const ic_box *box, float iso, sharp_features *out);
+ic_status sharp_cr3_jpeg(const char *path, sharp_blob **out);   /* blob: data, size, offset; sharp_free_blob() */
+void      sharp_free_blob(sharp_blob *blob);
+/* many CR3 files with an internal thread pool (threads <= 0: all cores); rc[i] per file, *n_ok = successes */
+ic_status sharp_measure_cr3_batch(int32_t n, const char *const *paths, const ic_box *boxes, const float *isos,
+                                  int32_t threads, sharp_features *out, ic_status *rc, int32_t *n_ok);
 
 /* decision model */
-void sharp_model_default(sharp_model *m);   /* contrast model (below) */
-void sharp_model_legacy(sharp_model *m);    /* version-1 model: fa4 box logistic in library features */
-void sharp_model_get(sharp_model *m);  void sharp_model_set(const sharp_model *m);
-void sharp_classify(sharp_features *f, float iso);  const char *sharp_band_name(int band);
-void sharp_profile_ms(double ms[16], int reset);    /* per-stage timings of the calling thread */
+ic_status sharp_model_default(sharp_model *m);   /* contrast model (below) */
+ic_status sharp_model_legacy(sharp_model *m);    /* version-1 model: fa4 box logistic in library features */
+ic_status sharp_model_get(sharp_model *m);  ic_status sharp_model_set(const sharp_model *m);
+ic_status sharp_classify(sharp_features *f, float iso);  const char *sharp_level_name(int32_t level);
+ic_status sharp_profile_ms(double *out16, int32_t reset);   /* per-stage timings of the calling thread */
 
-/* Subject mode (see "Subject mode" in docs/RESEARCH-NOTES.md) */
-int sharp_measure_mask_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask, float iso,
-                          sharp_subject_features *out);
-int sharp_measure_mask_debug_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask, float iso,
-                                sharp_subject_features *out, sharp_debug *dbg);
-int sharp_measure_mask_ex_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride, const uint8_t *mask,
-                             const uint8_t *exclude, float iso, int flags, sharp_subject_features *out,
-                             sharp_subject_features_ex *ex, sharp_mask_tile *tiles, int tiles_cap, sharp_debug *dbg);
-int sharp_subject_rgb(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], sharp_subject *out, uint8_t *mask);
-int sharp_subject_rgb_seeded(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
-                             sharp_subject *out, uint8_t *mask);
-int sharp_subject_rgb_hybrid(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4], const uint8_t *seed,
-                             const uint8_t *cam, sharp_subject *out, uint8_t *mask, int *how);
+/* Subject mode (see "Subject mode" in docs/RESEARCH-NOTES.md); gray is IC_U8 / IC_GREY, rgb is IC_U8 / IC_RGB8 */
+ic_status sharp_measure_mask(const ic_image *gray, const uint8_t *mask, float iso, sharp_subject_features *out);
+ic_status sharp_mask_debug(const ic_image *gray, const uint8_t *mask, float iso, sharp_subject_features *out,
+                           sharp_debug *dbg);
+ic_status sharp_mask_ex(const ic_image *gray, const uint8_t *mask, const uint8_t *exclude, float iso, int32_t flags,
+                        sharp_subject_features *out, sharp_subject_features_ex *ex, sharp_mask_tile *tiles,
+                        int32_t tiles_cap, sharp_debug *dbg);
+ic_status sharp_subject_rgb(const ic_image *rgb, const ic_box *box, sharp_subject *out, uint8_t *mask);
+ic_status sharp_subject_rgb_seeded(const ic_image *rgb, const ic_box *box, const uint8_t *seed, sharp_subject *out,
+                                   uint8_t *mask);
+ic_status sharp_subject_rgb_hybrid(const ic_image *rgb, const ic_box *box, const uint8_t *seed, const uint8_t *cam,
+                                   sharp_subject *out, uint8_t *mask, int32_t *how);
 ```
 
-Return codes: `0` ok, `SHARP_E_ARG -1`, `SHARP_E_NOMEM -2`, `SHARP_E_SMALL -3` (box under 32 px a
-side after clipping), `SHARP_E_JPEG -4`, `SHARP_E_IO -5`, `SHARP_E_FORMAT -6` (not a CR3 with an
-embedded JPEG: unknown or damaged layout), `SHARP_E_HEVC -7` (an HDR PQ CR3).
+ABI 4 conventions. Every call returns an `ic_status` (`IC_OK` 0 or a negative `IC_E_*`), takes images as
+`ic_image` (data, `width`, `height`, `stride` in elements, `pixel`, `layout`; from imgcore) and boxes as the
+half-open `ic_box`, and returns counts through `int32_t *` out-parameters. The `_u8` and `_f32` pairs are
+merged: the pixel type is in the image. The only calls that do not return a status are the frees
+(`sharp_free_*`, `*_close`) and the name or text getters. `threads <= 0` always means all cores. There are
+no per-module version functions: `sharp_abi_version()` is the one version, and `sharp_struct_size(id)` lets a
+caller check that its struct layouts match the library. Pixel boxes stay half-open integers; the crawl, pdiff
+and KLT calls and `sharp_defocus_cue.rect` keep float boxes.
+
+Return codes: `IC_OK` 0, `IC_E_ARG -1`, `IC_E_NOMEM -2`, `IC_E_SMALL -3` (box under 32 px a side after
+clipping), `IC_E_IO -4`, `IC_E_FORMAT -5` (not a CR3 with an embedded JPEG: unknown or damaged layout),
+`IC_E_DECODE -6` (a JPEG that does not decode, or an HDR PQ CR3), `IC_E_INTERNAL -7`.
 
 CR3 bodies: the front end reads the first track's sample (the full-size JPEG) of CR3s from every
 Canon body that writes one. It was checked on 66 JPEG-bearing CR3s from 28 bodies (EOS R-series,
@@ -80,8 +90,8 @@ crop; the list is in the Magpie repository's docs/CR3-COMPATIBILITY.md): the JPE
 equal `field/cr3.read_cr3` and `sharp_measure_cr3` equals `sharp_measure_jpeg` on those bytes and the
 turbojpeg path (`SHARP_JPEG=turbo`) bit for bit. In HDR PQ mode (seen on EOS R5 Mark II and R8
 samples) the first track, the preview and the thumbnail are HEVC and there is no JPEG: the CRAW
-sample entry is checked before any read and the functions return `SHARP_E_HEVC`. A box walk that
-runs past 64 MB before `mdat`, or a sample over 256 MB, returns `SHARP_E_FORMAT` instead of
+sample entry is checked before any read and the functions return `IC_E_DECODE`. A box walk that
+runs past 64 MB before `mdat`, or a sample over 256 MB, returns `IC_E_FORMAT` instead of
 allocating.
 
 The region analysed is the box plus a 32 px margin, clipped to the image; boxes larger than
@@ -90,21 +100,18 @@ The region analysed is the box plus a 32 px margin, clipped to the image; boxes 
 ## What the library sees (debug API)
 
 ```c
-int  sharp_debug_version(void);             /* SHARP_DEBUG_VERSION (3); absent in older libraries */
-int  sharp_measure_debug_u8(const uint8_t *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
-                            sharp_features *out, sharp_debug *dbg);
-int  sharp_measure_debug_f32(const float *img, int w, int h, ptrdiff_t stride, const int box[4], float iso,
-                             sharp_features *out, sharp_debug *dbg);
-void sharp_debug_free(sharp_debug *dbg);    /* releases every buffer in *dbg and zeroes it */
+ic_status sharp_measure_debug(const ic_image *img, const ic_box *box, float iso, sharp_features *out,
+                              sharp_debug *dbg);          /* img: IC_U8 or IC_F32 grey */
+void      sharp_free_debug(sharp_debug *dbg);             /* releases every buffer in *dbg and zeroes it */
 ```
 
-The debug calls run the same measurement as `sharp_measure_u8` / `_f32`: the same region and the same
+The debug calls run the same measurement as `sharp_measure`: the same region and the same
 arithmetic on the same ISA path. `*out` is bit-identical to the normal call except for `ms`. This holds
 on the AVX-512, AVX2 and scalar paths. The kernels are compiled twice from one template
 (`measure_crop_t<DBG>`), so the normal path has no debug branches. The debug instantiation only copies
-values out, into separate buffers. On an error return `*dbg` holds no buffers. Callers detect the API
-with `sharp_debug_version()` and must check that it equals the `SHARP_DEBUG_VERSION` they were built
-with, since `sharp_debug` embeds `sharp_features` and grows between versions. Version 2 of `sharp_debug`
+values out, into separate buffers. On an error return `*dbg` holds no buffers. Callers check
+`sharp_struct_size(SHARP_STRUCT_DEBUG)` against `sizeof(sharp_debug)` (and `SHARP_DEBUG_VERSION` for the
+field set), since `sharp_debug` embeds `sharp_features` and grows between versions. Version 2 of `sharp_debug`
 (library version 3) adds `grain_measured[5]`
 and `grain_limit[5]` after `grain_energy[5]`, and `tex_energy[3]`, `tex_grain[3]` and `tex_fallback`
 after `ob_rstep`; its embedded `features` is the larger version-3 `sharp_features`. Every value the
@@ -114,7 +121,7 @@ version 2 in its place and appends the grid fields (`n_grid`, `grid_*`) at the e
 now the grid index, and the per-offset arrays (`offsets`, `es_c50_off`, ...) describe the diagonal grids
 (x offset = y offset).
 
-`sharp_debug` (all buffers owned by the library, freed by `sharp_debug_free`):
+`sharp_debug` (all buffers owned by the library, freed by `sharp_free_debug`):
 
 | field | content |
 |---|---|
@@ -151,13 +158,11 @@ read-noise variance per plane and the ISO. They reproduce Magpie's `field/rawfea
 float32) to about 1e-6; the library computes in double precision.
 
 ```c
-int    sharp_rawfeat_version(void);                 /* SHARP_RAWFEAT_VERSION (1); absent in older libraries */
-int    sharp_raw_noise_table(int cap, double *iso, double *a);          /* built-in a(ISO); returns its length */
-double sharp_raw_noise_a(double iso, const sharp_raw_noise *table);     /* NULL table: the built-in one */
-int    sharp_raw_ob_variance(const uint16_t *ob, int w, int h, ptrdiff_t stride, int cfa, double var[4]);
-int    sharp_raw_lum_features(const uint16_t *win, int w, int h, ptrdiff_t stride, int cfa,
-                              const double black[4], const double ob_var[4], double iso,
-                              const sharp_raw_noise *table, int threads, sharp_rawfeat *out);
+ic_status sharp_raw_noise_table(int32_t cap, double *iso, double *a, int32_t *n_out);   /* built-in a(ISO) */
+ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, double *out);  /* NULL table: built-in */
+ic_status sharp_raw_ob_variance(const ic_image *ob, int32_t cfa, double var[4]);       /* ob: IC_U16 grey */
+ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, const double black[4], const double ob_var[4],
+                                 double iso, const sharp_raw_noise *table, int32_t threads, sharp_rawfeat *out);
 ```
 
 - Planes are always in the order R, G1, G2, B, where G1 is the green on the red row. `cfa` gives the
@@ -178,9 +183,9 @@ int    sharp_raw_lum_features(const uint16_t *win, int w, int h, ptrdiff_t strid
   frequency inside the bands lies in the half-resolution fundamental band, so nothing aliases. `threads`
   1 uses the calling thread, 0 up to 4 threads (one per plane; only for planes of 32768 px or more), n up
   to min(n, 4). The result does not depend on the thread count or the ISA path.
-- Odd last rows and columns are ignored. A window under 8 x 8 px returns `SHARP_E_SMALL` with every
+- Odd last rows and columns are ignored. A window under 8 x 8 px returns `IC_E_SMALL` with every
   feature NaN; invalid arguments (NULL pointers, a non-finite black, ob_var or ISO, ISO <= 0, a bad table)
-  return `SHARP_E_ARG`. Each thread keeps up to 16 MB of scratch between calls.
+  return `IC_E_ARG`. Each thread keeps up to 16 MB of scratch between calls.
 - `sharp_raw_ob_variance` takes an optical-black strip: per plane, the column means are removed and the
   population variance of the rest is returned (Magpie uses sensor columns 8 to 247 of the window rows plus
   16 rows above and below).
@@ -191,21 +196,20 @@ int    sharp_raw_lum_features(const uint16_t *win, int w, int h, ptrdiff_t strid
 
 A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image
 at full sensor resolution. Magpie uses it only to show a denoised view next to the RAW grey crop; it feeds no
-score. The API has its own version, so `sharp_version()` stays 3.
+score. 
 
 ```c
-int  sharp_denoise_version(void);                   /* SHARP_DENOISE_VERSION (1); absent in older libraries */
-void sharp_dn_params_default(sharp_dn_params *p);
-int  sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_t stride, int cfa,
-                            const double black[4], const double gain[4], const double ob_var[4], double iso,
-                            const sharp_raw_noise *noise, const sharp_dn_params *par, int threads,
-                            float *out, ptrdiff_t out_stride, sharp_dn_info *info);
+ic_status sharp_dn_params_default(sharp_dn_params *p);
+ic_status sharp_raw_denoise_grey(const ic_image *win, int32_t cfa, const double black[4], const double gain[4],
+                                 const double ob_var[4], double iso, const sharp_raw_noise *noise,
+                                 const sharp_dn_params *par, int32_t threads, const ic_image *out,
+                                 sharp_dn_info *info);   /* win: IC_U16; out: IC_F32 / IC_GREY of the window's size */
 ```
 
 - Inputs are as for `sharp_raw_lum_features` (planes R, G1, G2, B; `cfa` = `(red_row << 1) | red_col` of
   the window's top-left 2 x 2; strides in elements), plus `gain`, one factor per plane (finite, > 0),
   usually the white balance divided by its green value. The window must be at least 64 x 64 px after
-  rounding down to even sizes, else `SHARP_E_SMALL`.
+  rounding down to even sizes, else `IC_E_SMALL`.
 - Method: the window is black-subtracted (clipped at 0) and multiplied by `gain`, which gives the grey
   mosaic. The mosaic is cut into 64 x 64 tiles at a hop of 32 px with a square-root periodic Hann window
   (perfect reconstruction). Per tile, the signal power comes from the real part of the cross-spectrum of
@@ -234,21 +238,21 @@ int  sharp_raw_denoise_grey(const uint16_t *win, int width, int height, ptrdiff_
   directional "worm" streaks, and strong outlines can carry faint low-frequency halos at tile scale. Use
   the output for display, not for measurements.
 - Invalid arguments (NULL pointers, a bad `cfa`, a non-finite or non-positive gain, parameters out of
-  range such as `sectors` 0) return `SHARP_E_ARG`.
+  range such as `sectors` 0) return `IC_E_ARG`.
 
 ## Pan Diff Blobs (`sharp_pdiff_*`, prototype)
 
 Pan-compensated frame differencing for a burst, a port of Magpie's numpy spike "idea F" (mode 2, each frame
-against the one before it). It does not touch `sharp_version()`; a caller probes the symbol `sharp_pdiff_open`.
+against the one before it). 
 Deterministic (`-ffp-contract=off`) and bit-identical for every thread count; handles are independent, one handle
 is not thread safe. The per-frame stages run in bands of rows on a small worker pool (see `sharp_pdiff_threads`). All lengths are in input pixels; feed it the grey frames at the scale you want to work at (Magpie
 uses the 1/4-scale decode, 2048 x 1366).
 
 Call order: `sharp_pdiff_params_default`, `sharp_pdiff_open(w, h, &params, &d)`, optionally
-`sharp_pdiff_threads(d, n)` (before the first push: `n` = 0 auto, the smaller of 8 and the hardware threads, which
-is also what a handle that never calls it gets; 1 = the calling thread only; at most 64; `SHARP_E_ARG` outside that
-or after a push; callers probe the symbol, `sharp_version()` stays 3), `sharp_pdiff_push` for every
-frame (uint8 grey, `ptrdiff_t` stride in bytes; optional `cb` / `cr` chroma planes of any size for the blob
+`sharp_pdiff_threads(d, n)` (before the first push: `n` <= 0 auto, the smaller of 8 and the hardware threads, which
+is also what a handle that never calls it gets; 1 = the calling thread only; at most 64; `IC_E_ARG` outside that
+or after a push; a negative count means auto), `sharp_pdiff_push` for every
+frame (`ic_image`: IC_U8 grey; optional `cb` / `cr` chroma planes of any size for the blob
 appearance feature), optionally `sharp_pdiff_seed(d, frame, box)` once per target (up to
 `SHARP_PDIFF_MAX_SEEDS`) or `sharp_pdiff_seed_auto(d, box_out)` (the largest blob of frame 0 that persists over
 frames 1 and 2, needs 3 frames), `sharp_pdiff_finish(d, &info)`, then `sharp_pdiff_get(d, frames, blobs,
@@ -264,7 +268,7 @@ Stages:
   hypotheses changed no metric).
 - Residual: `|blur(cur) - warp(blur(prev))| / (5 x 5 max of the larger gradient + eps)`, about the apparent shift
   in px. Frame 0 gets a residual against frame 1 warped back by the pan of frame 1. Border strips the warp
-  invented are zeroed. With `min3` = 1 (the default, `SHARP_PDIFF_VERSION` 2) the residual of frame i is the
+  invented are zeroed. With `min3` = 1 (the default) the residual of frame i is the
   per-pixel minimum of the residual against the warped frame i-1 and against frame i+1 warped by the pan of frame
   i+1 backwards, which removes the ghost a moving object leaves in the previous frame; where only one warp is
   geometrically valid (a border strip) or at the ends of the burst the valid one is used. The cost is one frame of
@@ -295,10 +299,10 @@ blob count), `sharp_pdiff_blob`, `sharp_pdiff_target` (track, frame, state, id, 
 Parameters added in version 2 (appended to the end of `sharp_pdiff_params`, defaults are the new behaviour; the
 old behaviour is `min3` 0, `nmin` 0, `size_cap` 0, `exit_x` 0, `exit_reacq` 0): `min3`, `nmin` (0.25), `size_cap` (3),
 `exit_x` (0.65), `exit_tol` (0.0183 of the frame width, about 150 px of an 8192 px frame), `exit_reacq` (1).
-`sharp_pdiff_version()` returns 2; a caller that only knows version 1 must not pass the longer struct.
+Check `sharp_struct_size(SHARP_STRUCT_PDIFF_PARAMS)` before passing the struct.
 `sharp_pdiff_info` carries the per-stage times of the whole burst in ms (`ms_pan`, `ms_resid`, `ms_blobs`,
-`ms_assoc`). Invalid arguments, a push after `finish`, or a seed after `finish` return `SHARP_E_ARG`; a frame
-under 64 px on a side returns `SHARP_E_SMALL`.
+`ms_assoc`). Invalid arguments, a push after `finish`, or a seed after `finish` return `IC_E_ARG`; a frame
+under 64 px on a side returns `IC_E_SMALL`.
 
 `tools/pdiff_parity.py` compares the export with the numpy reference through ctypes (see the script header).
 
@@ -352,7 +356,6 @@ res = sharplib.measure_cr3_batch(paths, boxes, isos, threads=0)   # [(rc, Featur
 sharplib.set_isa('avx2'); sharplib.get_isa(); sharplib.available_isas()
 m = sharplib.get_model(); sharplib.set_model(sharplib.legacy_model())
 f, d = sharplib.measure_debug_u8(gray_uint8_array, box, iso)   # debug API: d['crop'], d['edge_c'], d['tiles'], ...
-sharplib.debug_version()                          # 0 when the library has no debug API
 sf = sharplib.measure_mask_u8(gray_uint8_array, mask, iso)       # SubjectFeatures (mask: same shape, > 0 = subject)
 sf, d = sharplib.measure_mask_debug_u8(gray_uint8_array, mask, iso)
 sf, fx, tiles = sharplib.measure_mask_ex_u8(gray_uint8_array, mask, iso, exclude=None, flags=sharplib.MASK_REJECT)
@@ -366,7 +369,7 @@ grey, info = sharplib.raw_denoise_grey(bayer_uint16, 'RGGB', black4, gain4, ob_v
 ```
 
 `python -m sharplib FILE.CR3 x0 y0 x1 y1 [iso]` prints one measurement. The wrapper requires
-library version 3 and has no dependency beyond the standard library, except the debug functions,
+ABI version 4 (`sharp_abi_version()`) and has no dependency beyond the standard library, except the debug functions,
 which return numpy arrays (the library buffers are copied and freed before they return).
 
 ## CLI

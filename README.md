@@ -26,7 +26,7 @@ to one kind of photograph.
 - RAW luminance features: two noise-free fine-detail features (`lum_r2post`, `lum_z2_log10`) of a Bayer
   window from any RAW decoder, from the cross-spectrum of the green and red/blue planes (pocketfft).
 - RAW denoiser (display aid): a cross-channel Wiener filter from a Bayer window to a noise-reduced
-  grey image at full resolution (`sharp_raw_denoise_grey`, own version `sharp_denoise_version()`).
+  grey image at full resolution (`sharp_raw_denoise_grey`).
 - One binary with three code paths chosen at load time: AVX-512, AVX2 + FMA, and portable scalar
   (on AArch64: NEON and scalar).
 - A ctypes Python binding with no required dependencies, a command-line tool for manifests, and tests.
@@ -72,8 +72,8 @@ Requirements:
 - a C++17 compiler;
 - libjpeg-turbo 3 (the `turbojpeg` library with the `tj3*` API) for the JPEG and CR3 entry points.
 
-Without turbojpeg the library still builds, but only `sharp_measure_u8`, `sharp_measure_f32` and the
-mask and subject calls work; every JPEG and CR3 entry point returns `SHARP_E_JPEG`.
+Without turbojpeg the library still builds, but only `sharp_measure` and the
+mask and subject calls work; every JPEG and CR3 entry point returns `IC_E_DECODE`.
 
 ### Linux
 
@@ -170,23 +170,24 @@ The main calls are:
 ```c
 #include "sharp.h"
 
-int box[4] = {x0, y0, x1, y1};          /* the region to measure, in image pixels */
+ic_box box = {x0, y0, x1, y1};          /* the region to measure, half-open, in image pixels */
 sharp_features f;
-int rc = sharp_measure_cr3("IMG_0001.CR3", box, iso, &f);   /* or _jpeg, _u8, _f32 */
-if (rc == 0)
-    printf("p_sharp %.3f band %s\n", f.p_sharp, sharp_band_name(f.band));
+ic_status rc = sharp_measure_cr3("IMG_0001.CR3", &box, iso, &f);   /* or _jpeg, sharp_measure */
+if (rc == IC_OK)
+    printf("p_sharp %.3f level %s\n", f.p_sharp, sharp_level_name(f.level));
 ```
 
-- `sharp_measure_u8` / `_f32` measure a grey image in memory; `sharp_measure_jpeg` an in-memory JPEG;
+- `sharp_measure` measures a grey `ic_image` (8-bit or float) in memory; `sharp_measure_jpeg` an in-memory JPEG;
   `sharp_measure_cr3` a Canon CR3 file; `sharp_measure_cr3_batch` many CR3 files on a thread pool.
 - `sharp_model_default`, `sharp_model_set`, `sharp_classify` control the decision model.
 - `sharp_subject_rgb`, `sharp_subject_rgb_seeded`, `sharp_subject_rgb_hybrid` find the subject;
-  `sharp_measure_mask_u8` and `sharp_measure_mask_ex_u8` measure inside a mask.
-- `sharp_measure_debug_u8` and friends return every intermediate value.
-- `sharp_version()` returns `SHARP_VERSION` (currently 3). Check it at load time: `sharp_features`
-  grows between versions.
+  `sharp_measure_mask` and `sharp_mask_ex` measure inside a mask.
+- `sharp_measure_debug` and `sharp_mask_debug` return every intermediate value.
+- `sharp_abi_version()` returns `SHARP_ABI_VERSION` (currently 4). Check it at load time, and compare
+  `sharp_struct_size(id)` with `sizeof` of the structs you use: they grow between versions.
 
-Return codes are `0` for success and negative `SHARP_E_*` values for errors. The full reference,
+Every call returns an `ic_status`: `IC_OK` (0) or a negative `IC_E_*` value (imgcore). Images are `ic_image`, boxes
+the half-open `ic_box`. The full reference,
 including every feature field, the debug structure and the CR3 bodies checked, is in
 [docs/API.md](docs/API.md).
 
@@ -259,7 +260,7 @@ Magpie loads the library through ctypes:
 - `field/cppmodel.py` mirrors the library's default model and its texture fallback, and tags every
   result it caches with the library model, so results from an older library are recomputed;
 - `field/subject_cpu.py` binds the subject-mode calls (`sharp_subject_rgb_seeded`,
-  `sharp_measure_mask_u8`, `sharp_measure_mask_debug_u8`). Without them, the viewer's Camera subject
+  `sharp_measure_mask`, `sharp_mask_debug`). Without them, the viewer's Camera subject
   source is off and everything else works.
 
 Magpie finds the library through its `MAGPIE_SHARPLIB` environment variable (a library file or a folder), or

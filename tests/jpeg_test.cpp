@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The luma crop decoder (src/jpeg_luma.cpp, float and 8-bit outputs) against turbojpeg: identical pixels for crops anywhere in
+/* The luma crop decoder (src/jpeg_luma_core.cpp, float and 8-bit outputs) against turbojpeg: identical pixels for crops anywhere in
  * synthetic JPEGs of several subsamplings, qualities and restart settings, including images large
  * enough for the multi-chain parse of the rows above the crop, and for 1 to 4 chains. Also checks
  * that truncated or corrupted streams return an error or decode without crashing. */

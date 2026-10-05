@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tests of Point Trails and Motion Blobs (src/klt.cpp: sharp_klt_*): a synthetic burst panned by a large shift per
+/* Tests of Point Trails and Motion Blobs (src/klt_core.cpp: sharp_klt_*): a synthetic burst panned by a large shift per
  * frame gives the shift as the background step and no blob; the same burst with a patch held still by the pan gives a
  * blob on the patch in every frame with one id (held = 1); a still background with a patch that moves gives a blob
  * moving with the patch and a zero background; the default parameters are the documented ones; hostile arguments
  * return an error and never read out of bounds. Prints the time per frame at 2048 x 1366 (no assertion).
  * Run it under -fsanitize=address,undefined as well. */
-#include "sharp.h"
+#include "abi_compat.h"
 
 #include <algorithm>
 #include <chrono>
@@ -98,7 +98,7 @@ static Out run(const std::vector<std::vector<uint8_t>> &fr, int w, int h, const 
     if (o.rc) return o;
     const auto t0 = std::chrono::steady_clock::now();
     for (const auto &f : fr) {
-        o.rc = sharp_klt_push(k, f.data(), w);
+        o.rc = t_klt_push(k, f.data(), w, h, w);
         if (o.rc) break;
     }
     if (!o.rc) o.rc = sharp_klt_finish(k, &o.info);
@@ -118,7 +118,6 @@ int main()
 {
     sharp_klt_params dp;
     sharp_klt_params_default(&dp);
-    CHECK(sharp_klt_version() == SHARP_KLT_VERSION, "version");
     CHECK(dp.reduce == 2 && dp.cell == 32 && dp.win == 15 && dp.levels == 4 && dp.seeds == 3 && dp.hwin == 2 &&
               dp.min_pts == 3,
           "defaults");
@@ -201,29 +200,28 @@ int main()
     // 4. hostile arguments
     {
         sharp_klt *k = nullptr;
-        CHECK(sharp_klt_open(0, 100, nullptr, &k) == SHARP_E_ARG, "open w 0");
-        CHECK(sharp_klt_open(100, 100, nullptr, nullptr) == SHARP_E_ARG, "open null out");
-        CHECK(sharp_klt_open(100, 100, nullptr, &k) == SHARP_E_SMALL && !k, "open small");
+        CHECK(sharp_klt_open(0, 100, nullptr, &k) == IC_E_ARG, "open w 0");
+        CHECK(sharp_klt_open(100, 100, nullptr, nullptr) == IC_E_ARG, "open null out");
+        CHECK(sharp_klt_open(100, 100, nullptr, &k) == IC_E_SMALL && !k, "open small");
         sharp_klt_params bad = dp;
         bad.win = 14;
-        CHECK(sharp_klt_open(w, h, &bad, &k) == SHARP_E_ARG, "even window");
+        CHECK(sharp_klt_open(w, h, &bad, &k) == IC_E_ARG, "even window");
         bad = dp;
         bad.reduce = 3;
-        CHECK(sharp_klt_open(w, h, &bad, &k) == SHARP_E_ARG, "reduce 3");
+        CHECK(sharp_klt_open(w, h, &bad, &k) == IC_E_ARG, "reduce 3");
         bad = dp;
         bad.fb_max = NAN;
-        CHECK(sharp_klt_open(w, h, &bad, &k) == SHARP_E_ARG, "nan");
+        CHECK(sharp_klt_open(w, h, &bad, &k) == IC_E_ARG, "nan");
         CHECK(sharp_klt_open(w, h, &dp, &k) == 0 && k, "open");
         std::vector<uint8_t> fr((size_t)w * h, 100);
-        CHECK(sharp_klt_push(k, nullptr, w) == SHARP_E_ARG, "push null");
-        CHECK(sharp_klt_push(k, fr.data(), w - 1) == SHARP_E_ARG, "push short stride");
+        CHECK(t_klt_push(k, nullptr, w, h, w) == IC_E_ARG, "push null");
+        CHECK(t_klt_push(k, fr.data(), w, h, w - 1) == IC_E_ARG, "push short stride");
         sharp_klt_info in;
-        CHECK(sharp_klt_finish(k, &in) == SHARP_E_ARG, "finish with no frame");
-        CHECK(sharp_klt_get(k, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == SHARP_E_ARG,
-              "get before finish");
-        CHECK(sharp_klt_push(k, fr.data(), w) == 0 && sharp_klt_push(k, fr.data(), w) == 0, "flat frames");
+        CHECK(sharp_klt_finish(k, &in) == IC_E_ARG, "finish with no frame");
+        CHECK(sharp_klt_get(k, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) == IC_E_ARG, "get before finish");
+        CHECK(t_klt_push(k, fr.data(), w, h, w) == 0 && t_klt_push(k, fr.data(), w, h, w) == 0, "flat frames");
         CHECK(sharp_klt_finish(k, &in) == 0 && in.frames == 2 && in.blobs == 0, "flat finish");
-        CHECK(sharp_klt_push(k, fr.data(), w) == SHARP_E_ARG, "push after finish");
+        CHECK(t_klt_push(k, fr.data(), w, h, w) == IC_E_ARG, "push after finish");
         sharp_klt_close(k);
         sharp_klt_close(nullptr);
     }

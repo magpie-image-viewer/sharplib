@@ -44,7 +44,7 @@ import _paths
 
 # ---------------------------------------------------------------------------------------------- structures
 _NP = {C.c_int: np.int32, C.c_float: np.float32, C.c_double: np.float64, C.c_uint8: np.uint8, C.c_int32: np.int32}
-_T = {'i': C.c_int, 'f': C.c_float, 'd': C.c_double, 'u8': C.c_uint8, 'p': C.c_void_p}
+_T = {'i': C.c_int, 'f': C.c_float, 'd': C.c_double, 'u8': C.c_uint8, 'p': C.c_void_p, 'z': C.c_size_t, 'q': C.c_int64}
 _STRUCTS = {}
 
 
@@ -67,10 +67,11 @@ def _struct(name, spec):
 Features = _struct(
     'Features',
     'i:version i:crop_w i:crop_h i[4]:box f:noise_sigma f:es_q50 f:es_q75 f:es_max i:tiles i:tiles_total i:edge_px '
-    'f:hf_snr f:hp_snr f:band_energy f:hp_energy f:ob_med f:ob_q25 f:ob_q75 i:ob_n i:ob_cand f:p_sharp i:band f:ms '
+    'f:hf_snr f:hp_snr f:band_energy f:hp_energy f:ob_med f:ob_q25 f:ob_q75 i:ob_n i:ob_cand f:p_sharp i:level f:ms '
     'f:noise_ref f:es_n50 f:es_n75 i:tiles_n f:hf_n f:hp_n f:es_c50 f:es_c75 i:tiles_c '
     'f:tx i:tx_ok f:tx_s f:p_tex',
 )
+Features._keys = {'level': 'band'}  # the C field is `level` since ABI 4; the references keep the ABI 3 key `band`
 Model = _struct(
     'Model',
     'f:b0 f:b_es f:b_hf f:b_hp f:b_ob f:b_iso f:ob_missing f:t_sharp f:t_likely f:t_unsure f:ob_soft i:ob_min_n '
@@ -100,6 +101,7 @@ SubjectFeaturesEx = _struct(
     'f:reject_ms i[8]:reserved',
 )
 MaskTile = _struct('MaskTile', 'i:grid i[4]:box f:es_c f:es_n f:cover f:occ_frac i:rejected')
+Blob = _struct('Blob', 'p:data z:size q:offset')  # the header of sharp_cr3_jpeg's result; layout check only
 RawNoise = _struct('RawNoise', 'i:n p:iso p:a')
 RawFeat = _struct(
     'RawFeat',
@@ -159,27 +161,33 @@ DefocusCue = _struct('DefocusCue', 'p:map i:dw i:dh f[4]:rect f:w f:a f:pw f:lo 
 def sdict(s, prefix=''):
     """structure -> {name: numpy array of the field's C type}; timing fields, reserved fields and pointers are left out"""
     out = {}
+    keys = getattr(s, '_keys', {})
     for name, typ in s._fields_:
         if name.startswith(('reserved', 'ms_')) or name == 'ms' or name.endswith('_ms'):
             continue
         if typ is C.c_void_p:
             continue
         v = getattr(s, name)
+        if name == 'version' and type(s) is Features:
+            v = 3  # ABI 4 stores SHARP_ABI_VERSION here; the references keep the ABI 3 value
+        key = prefix + keys.get(name, name)
         if issubclass(typ, C.Structure):
             out.update(sdict(v, prefix + name + '.'))
         elif issubclass(typ, C.Array):
-            out[prefix + name] = np.array(v[:], dtype=_NP[typ._type_])
+            out[key] = np.array(v[:], dtype=_NP[typ._type_])
         else:
-            out[prefix + name] = np.array(v, dtype=_NP[typ])
+            out[key] = np.array(v, dtype=_NP[typ])
     return out
 
 
 def sfill(s, d):
     """set the fields of structure s that are keys of d (numbers, or sequences for array fields)"""
+    keys = getattr(s, '_keys', {})
     for name, typ in s._fields_:
-        if name not in d or typ is C.c_void_p:
+        key = keys.get(name, name)
+        if key not in d or typ is C.c_void_p:
             continue
-        v = d[name]
+        v = d[key]
         if issubclass(typ, C.Array):
             v = np.asarray(v).reshape(-1)
             for i in range(len(typ())):
@@ -390,8 +398,11 @@ class Abi3:
         rc = fn(_p(a), a.shape[1], a.shape[0], _rowstride(a), C.addressof(b), iso, _sref(f), _sref(d))
         out = dict(rc=np.int32(rc), **sdict(f))
         out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
-        self.lib.sharp_debug_free(_sref(d))
+        self._dfree(d)
         return out
+
+    def _dfree(self, d):
+        self.lib.sharp_debug_free(_sref(d))
 
     def _debug_dict(self, d):
         out = sdict(d)
@@ -587,7 +598,7 @@ class Abi3:
         )
         out = dict(rc=np.int32(rc), **sdict(o))
         out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
-        self.lib.sharp_debug_free(_sref(d))
+        self._dfree(d)
         return out
 
     def measure_mask_ex_u8(self, gray, mask, exclude, iso, flags, tiles_cap=4096, with_debug=False):
@@ -616,7 +627,7 @@ class Abi3:
         out.update(struct_columns(MaskTile, C.addressof(tiles) if tiles is not None else 0, n, 'tile.'))
         if with_debug:
             out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
-            self.lib.sharp_debug_free(_sref(d))
+            self._dfree(d)
         return out
 
     # ---- RAW features and denoiser
@@ -904,7 +915,802 @@ class Abi3:
         return dict(rc=np.int32(rc), sigma=sigma, conf=conf, sparse=sparse, **sdict(info))
 
 
-ADAPTERS = {3: Abi3}
+# ---------------------------------------------------------------------------------------------- ABI 4 adapter
+class ICImage(C.Structure):
+    """imgcore's ic_image: a view of caller memory (strides in elements, negative for bottom-up rows)"""
+
+    _fields_ = [
+        ('data', C.c_void_p), ('width', C.c_int32), ('height', C.c_int32), ('stride', C.c_ssize_t),
+        ('pixel', C.c_int32), ('layout', C.c_int32),
+    ]  # fmt: skip
+
+
+class ICBlob(C.Structure):
+    _fields_ = [('data', C.c_void_p), ('size', C.c_size_t), ('offset', C.c_int64)]
+
+
+class ICBox(C.Structure):
+    """imgcore's ic_box: half-open (x0, y0, x1, y1)"""
+
+    _fields_ = [('x0', C.c_int32), ('y0', C.c_int32), ('x1', C.c_int32), ('y1', C.c_int32)]
+
+
+IC_U8, IC_U16, IC_F32 = 1, 2, 3
+IC_GREY, IC_RGB8, IC_CFA_RGGB = 1, 2, 3
+_PIXEL = {np.dtype(np.uint8): IC_U8, np.dtype(np.uint16): IC_U16, np.dtype(np.float32): IC_F32}
+# ic_status -> the ABI 3 return code the references hold (IC_E_DECODE is the ABI 3 JPEG error; the HEVC code -7 has no
+# separate ABI 4 value, so no case may depend on it)
+_LEGACY = {0: 0, -1: -1, -2: -2, -3: -3, -4: -5, -5: -6, -6: -4, -7: -8}
+# the domains converted so far, as the bits of the temporary export sharp_abi4_wip()
+DOMAINS = ('measure', 'jpeg', 'cr3', 'debug', 'subject', 'mask', 'rawfeat', 'denoise', 'track', 'motion', 'klt',
+           'pdiff', 'crawl', 'defocus')  # fmt: skip
+# ABI 4 signatures per domain (the codes of SIGS); a name in both tables has the ABI 4 form once its domain is
+# converted
+SIGS4 = {
+    'measure': {
+        'sharp_last_error': ('c', ''),
+        'sharp_profile_ms': ('i', 'p i'),
+        'sharp_isa_available': ('i', 'i p'),
+        'sharp_get_isa': ('i', 'p'),
+        'sharp_set_isa': ('i', 'i p'),
+        'sharp_model_default': ('i', 'p'),
+        'sharp_model_legacy': ('i', 'p'),
+        'sharp_model_get': ('i', 'p'),
+        'sharp_model_set': ('i', 'p'),
+        'sharp_classify': ('i', 'p f'),
+        'sharp_level_name': ('c', 'i'),
+        'sharp_measure': ('i', 'p p f p'),
+    },
+    'cr3': {
+        'sharp_measure_cr3': ('i', 'c p f p'),
+        'sharp_cr3_jpeg': ('i', 'c p'),
+        'sharp_free_blob': ('v', 'p'),
+        'sharp_measure_cr3_batch': ('i', 'i p p p i p p p'),
+    },
+    'debug': {
+        'sharp_measure_debug': ('i', 'p p f p p'),
+        'sharp_free_debug': ('v', 'p'),
+    },
+    'subject': {
+        'sharp_subject_rgb': ('i', 'p p p p'),
+        'sharp_subject_rgb_seeded': ('i', 'p p p p p'),
+        'sharp_subject_rgb_hybrid': ('i', 'p p p p p p p'),
+    },
+    'mask': {
+        'sharp_measure_mask': ('i', 'p p f p'),
+        'sharp_mask_debug': ('i', 'p p f p p'),
+        'sharp_mask_ex': ('i', 'p p p f i p p p i p'),
+    },
+    'rawfeat': {
+        'sharp_raw_noise_table': ('i', 'i p p p'),
+        'sharp_raw_noise_a': ('i', 'd p p'),
+        'sharp_raw_ob_variance': ('i', 'p i p'),
+        'sharp_raw_lum_features': ('i', 'p i p p d p i p'),
+    },
+    'denoise': {
+        'sharp_dn_params_default': ('i', 'p'),
+        'sharp_raw_denoise_grey': ('i', 'p i p p p d p p i p p'),
+    },
+    'motion': {
+        'sharp_mh_params_default': ('i', 'p'),
+        'sharp_motion_mh': ('i', 'p p p p p p p p'),
+    },
+    'crawl': {
+        'sharp_crawl_at': ('i', 'p p p f f i p p'),
+    },
+    'defocus': {
+        'sharp_crawl_at_dfx': ('i', 'p p p f f i p p p'),
+        'sharp_defocus_params_default': ('i', 'p'),
+        'sharp_defocus_map': ('i', 'p p p p p p'),
+        'sharp_defocus_cue_default': ('i', 'p'),
+        'sharp_subject_dfx_rgb': ('i', 'p p p p p p p'),
+    },
+    'pdiff': {
+        'sharp_pdiff_params_default': ('i', 'p'),
+        'sharp_pdiff_open': ('i', 'i i p p'),
+        'sharp_pdiff_threads': ('i', 'p i'),
+        'sharp_pdiff_push': ('i', 'p p p p'),
+        'sharp_pdiff_seed': ('i', 'p i p'),
+        'sharp_pdiff_seed_auto': ('i', 'p p'),
+        'sharp_pdiff_finish': ('i', 'p p'),
+        'sharp_pdiff_get': ('i', 'p p p p'),
+        'sharp_pdiff_map': ('i', 'p i p'),
+        'sharp_pdiff_residual': ('i', 'p i p'),
+    },
+    'klt': {
+        'sharp_klt_params_default': ('i', 'p'),
+        'sharp_klt_open': ('i', 'i i p p'),
+        'sharp_klt_push': ('i', 'p p'),
+        'sharp_klt_finish': ('i', 'p p'),
+        'sharp_klt_get': ('i', 'p p p p p p p'),
+    },
+    'track': {
+        'sharp_track_match': ('i', 'p p p f f f f p i p'),
+        'sharp_track_peaks': ('i', 'p p p f f f f p i i p p'),
+    },
+    'jpeg': {
+        'sharp_measure_jpeg': ('i', 'p z p f p'),
+        'sharp_jpeg_size': ('i', 'p z p p'),
+        'sharp_jpeg_luma': ('i', 'p z p p'),
+    },
+}
+# the per-module version functions ABI 4 removed: their last values, which the `versions` case still records
+_OLD_VERSIONS = {'sharp_': 3, 'debug_': 3, 'motion_': 1, 'klt_': 1, 'pdiff_': 2, 'defocus_': 2, 'denoise_': 1,
+                 'rawfeat_': 1}  # fmt: skip
+
+
+def _img(a, layout=IC_GREY):
+    """ic_image view of a numpy array: 2-D grey (u8, u16 or f32) or 3-D RGB (u8, strides in elements)"""
+    a = np.asarray(a)
+    h, w = a.shape[:2]
+    return ICImage(a.ctypes.data, w, h, a.strides[0] // a.itemsize, _PIXEL[a.dtype], layout)
+
+
+def _ibox(b):
+    return ICBox(*[int(v) for v in b])
+
+
+class Abi4(Abi3):
+    """ABI 4 adapter, also for a mixed library (the ABI 4 conversion is one domain per commit): per domain it calls
+    the ABI 4 export when the library has converted that domain, else the ABI 3 one; the methods keep the ABI 3
+    adapter's signatures and return the ABI 3 return codes and dictionary keys, so one set of references serves both"""
+
+    def __init__(self, lib):
+        super().__init__(lib)
+        self._wip = (1 << len(DOMAINS)) - 1 if hasattr(lib, 'sharp_abi_version') else 0
+        for domain, sigs in SIGS4.items():
+            if self.converted(domain):
+                for name, (res, args) in sigs.items():
+                    fn = getattr(lib, name)
+                    fn.restype = None if res == 'v' else _CODE[res]
+                    fn.argtypes = [_CODE[c] for c in args.split()]
+
+    def converted(self, domain):
+        """True when the library has the ABI 4 form of this domain's exports"""
+        return bool(self._wip >> DOMAINS.index(domain) & 1)
+
+    @staticmethod
+    def legacy(rc):
+        """ABI 4 ic_status -> the ABI 3 return code"""
+        return _LEGACY.get(int(rc), int(rc))
+
+    # ---- measure domain: isa, model, levels, box measurement
+    def set_isa(self, isa):
+        if not self.converted('measure'):
+            return super().set_isa(isa)
+        ok, act = C.c_int32(), C.c_int32()
+        self.lib.sharp_isa_available(isa, C.byref(ok))
+        if not ok.value:
+            return False
+        rc = self.lib.sharp_set_isa(isa, C.byref(act))
+        if rc or act.value != isa:
+            sys.exit(f'sharp_set_isa({isa}) returned {rc}, active {act.value}')
+        return True
+
+    def versions(self):
+        L = self.lib
+        out = {}
+        for n, v in _OLD_VERSIONS.items():
+            fn = getattr(L, f'sharp_{n}version', None)
+            out[n + 'version'] = np.int32(fn() if fn else v)
+        if self.converted('measure'):
+            isa = C.c_int32()
+            L.sharp_get_isa(C.byref(isa))
+            out['get_isa'] = np.int32(isa.value)
+        else:
+            out['get_isa'] = np.int32(L.sharp_get_isa())
+        for i in range(4):
+            out[f'isa_name_{i}'] = L.sharp_isa_name(i) or b'<null>'
+        return out
+
+    def model(self, which):
+        if not self.converted('measure'):
+            return super().model(which)
+        m = Model()
+        getattr(self.lib, f'sharp_model_{which}')(_sref(m))
+        return sdict(m)
+
+    def model_set(self, d):
+        if not self.converted('measure'):
+            return super().model_set(d)
+        m = sfill(Model(), d)
+        self.lib.sharp_model_set(_sref(m))
+
+    def classify(self, feat, iso):
+        if not self.converted('measure'):
+            return super().classify(feat, iso)
+        f = sfill(Features(), feat)
+        self.lib.sharp_classify(_sref(f), iso)
+        return sdict(f)
+
+    def band_name(self, band):
+        if not self.converted('measure'):
+            return super().band_name(band)
+        return self.lib.sharp_level_name(band) or b'<null>'
+
+    def _measure4(self, img, box, iso):
+        f = Features()
+        im, b = _img(img), _ibox(box)
+        rc = self.lib.sharp_measure(C.addressof(im), C.addressof(b), iso, _sref(f))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+
+    def measure_u8(self, img, box, iso):
+        if not self.converted('measure'):
+            return super().measure_u8(img, box, iso)
+        return self._measure4(img, box, iso)
+
+    def measure_f32(self, img, box, iso):
+        if not self.converted('measure'):
+            return super().measure_f32(img, box, iso)
+        return self._measure4(img, box, iso)
+
+    # ---- debug domain
+    def _dfree(self, d):
+        if not self.converted('debug'):
+            return super()._dfree(d)
+        self.lib.sharp_free_debug(_sref(d))
+
+    def _debug4(self, img, box, iso):
+        f, d = Features(), Debug()
+        im, b = _img(img), _ibox(box)
+        rc = self.lib.sharp_measure_debug(C.addressof(im), C.addressof(b), iso, _sref(f), _sref(d))
+        out = dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+        out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
+        self._dfree(d)
+        return out
+
+    def measure_debug_u8(self, img, box, iso):
+        if not self.converted('debug'):
+            return super().measure_debug_u8(img, box, iso)
+        return self._debug4(img, box, iso)
+
+    def measure_debug_f32(self, img, box, iso):
+        if not self.converted('debug'):
+            return super().measure_debug_f32(img, box, iso)
+        return self._debug4(img, box, iso)
+
+    # ---- JPEG
+    def measure_jpeg(self, jpeg, box, iso):
+        if not self.converted('jpeg'):
+            return super().measure_jpeg(jpeg, box, iso)
+        buf = np.frombuffer(jpeg, np.uint8)
+        f = Features()
+        b = _ibox(box)
+        rc = self.lib.sharp_measure_jpeg(_p(buf), buf.size, C.addressof(b), iso, _sref(f))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+
+    def jpeg_size(self, jpeg):
+        if not self.converted('jpeg'):
+            return super().jpeg_size(jpeg)
+        buf = np.frombuffer(jpeg, np.uint8)
+        w, h = C.c_int32(), C.c_int32()
+        rc = self.lib.sharp_jpeg_size(_p(buf), buf.size, C.addressof(w), C.addressof(h))
+        return {'rc': np.int32(self.legacy(rc)), 'width': np.int32(w.value), 'height': np.int32(h.value)}
+
+    def jpeg_luma(self, jpeg, region, pad=0):
+        if not self.converted('jpeg'):
+            return super().jpeg_luma(jpeg, region, pad)
+        x0, y0, x1, y1 = region
+        buf = np.frombuffer(jpeg, np.uint8)
+        w, h = max(x1 - x0, 1), max(y1 - y0, 1)
+        out = np.zeros((h, w + pad), np.uint8)
+        im = ICImage(out.ctypes.data, w, h, w + pad, IC_U8, IC_GREY)  # the row stride includes the padding
+        b = _ibox(region)
+        rc = self.lib.sharp_jpeg_luma(_p(buf), buf.size, C.addressof(b), C.addressof(im))
+        return {'rc': np.int32(self.legacy(rc)), 'luma': out}
+
+    # ---- CR3
+    def measure_cr3(self, path, box, iso):
+        if not self.converted('cr3'):
+            return super().measure_cr3(path, box, iso)
+        f = Features()
+        b = _ibox(box)
+        rc = self.lib.sharp_measure_cr3(os.fsencode(path), C.addressof(b), iso, _sref(f))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+
+    def _blob(self, path):
+        """-> (rc, offset, size, bytes or None) of sharp_cr3_jpeg, the blob freed"""
+        blob = C.c_void_p()
+        rc = self.lib.sharp_cr3_jpeg(os.fsencode(path), C.addressof(blob))
+        if rc != 0 or not blob.value:
+            return self.legacy(rc), 0, 0, None
+        hdr = ICBlob.from_address(blob.value)
+        data = C.string_at(hdr.data, hdr.size)
+        off, size = hdr.offset, hdr.size
+        self.lib.sharp_free_blob(blob.value)
+        return 0, off, size, data
+
+    def cr3_jpeg_bytes(self, path):
+        if not self.converted('cr3'):
+            return super().cr3_jpeg_bytes(path)
+        return self._blob(path)[3]
+
+    def cr3_jpeg(self, path):
+        """the ABI 4 export has no offset-and-size-only call: the `_nobuf` fields repeat the blob's offset and size"""
+        if not self.converted('cr3'):
+            return super().cr3_jpeg(path)
+        rc, off, size, data = self._blob(path)
+        out = {'rc': np.int32(rc), 'offset': np.uint64(off), 'size': np.uint64(size)}
+        if data is not None:
+            out['sha256'] = np.frombuffer(hashlib.sha256(data).digest(), np.uint8)
+        out['rc_nobuf'] = np.int32(rc)
+        out['offset_nobuf'], out['size_nobuf'] = np.uint64(off), np.uint64(size)
+        return out
+
+    def measure_cr3_batch(self, paths, boxes, isos, threads):
+        if not self.converted('cr3'):
+            return super().measure_cr3_batch(paths, boxes, isos, threads)
+        n = len(paths)
+        arr = (C.c_char_p * n)(*[os.fsencode(p) for p in paths])
+        bx = _contig(boxes, np.int32).reshape(n, 4)
+        iso = _contig(isos, np.float32)
+        out = (Features * n)()
+        rc = np.zeros(n, np.int32)
+        ok = C.c_int32()
+        r = self.lib.sharp_measure_cr3_batch(
+            n, C.addressof(arr), _p(bx), _p(iso), threads, C.addressof(out), _p(rc), C.addressof(ok)
+        )
+        assert r == 0
+        rc = np.array([self.legacy(int(x)) for x in rc], np.int32)
+        res = {'ok': np.int32(ok.value), 'rc': rc}
+        rows = [sdict(out[i]) for i in range(n)]
+        res.update({k: np.stack([r[k] for r in rows]) for k in rows[0]})
+        return res
+
+    # ---- subject finders
+    @staticmethod
+    def _rgb_img(a, w, h, stride):
+        return ICImage(a.ctypes.data, w, h, stride, IC_U8, IC_RGB8)
+
+    def subject_rgb(self, rgb, box, stride_pad=0):
+        if not self.converted('subject'):
+            return super().subject_rgb(rgb, box, stride_pad)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        b = _ibox(box)
+        stride = 3 * w + stride_pad
+        if stride_pad:  # a padded copy, to exercise the row stride
+            buf = np.zeros((h, stride), np.uint8)
+            buf[:, : 3 * w] = a.reshape(h, 3 * w)
+            a = buf
+        im = self._rgb_img(a, w, h, stride)
+        rc = self.lib.sharp_subject_rgb(C.addressof(im), C.addressof(b), _sref(s), _p(mask))
+        return dict(rc=np.int32(self.legacy(rc)), mask=mask, **sdict(s))
+
+    def subject_rgb_neg_stride(self, rgb, box):
+        if not self.converted('subject'):
+            return super().subject_rgb_neg_stride(rgb, box)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        b = _ibox(box)
+        im = ICImage(a.ctypes.data + (h - 1) * 3 * w, w, h, -3 * w, IC_U8, IC_RGB8)
+        return {
+            'rc': np.int32(self.legacy(self.lib.sharp_subject_rgb(C.addressof(im), C.addressof(b), _sref(s), None)))
+        }
+
+    def subject_rgb_seeded(self, rgb, box, seed):
+        if not self.converted('subject'):
+            return super().subject_rgb_seeded(rgb, box, seed)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        sd = None if seed is None else _contig(seed, np.uint8)
+        im, b = self._rgb_img(a, w, h, 3 * w), _ibox(box)
+        rc = self.lib.sharp_subject_rgb_seeded(C.addressof(im), C.addressof(b), _p(sd), _sref(s), _p(mask))
+        return dict(rc=np.int32(self.legacy(rc)), mask=mask, **sdict(s))
+
+    def subject_rgb_hybrid(self, rgb, box, seed, cam):
+        if not self.converted('subject'):
+            return super().subject_rgb_hybrid(rgb, box, seed, cam)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        sd = None if seed is None else _contig(seed, np.uint8)
+        cm = None if cam is None else _contig(cam, np.uint8)
+        how = C.c_int32(-7)
+        im, b = self._rgb_img(a, w, h, 3 * w), _ibox(box)
+        rc = self.lib.sharp_subject_rgb_hybrid(
+            C.addressof(im), C.addressof(b), _p(sd), _p(cm), _sref(s), _p(mask), C.addressof(how)
+        )
+        return dict(rc=np.int32(self.legacy(rc)), how=np.int32(how.value), mask=mask, **sdict(s))
+
+    # ---- mask-aware features
+    def measure_mask_u8(self, gray, mask, iso):
+        if not self.converted('mask'):
+            return super().measure_mask_u8(gray, mask, iso)
+        g, m = _contig(gray, np.uint8), _contig(mask, np.uint8)
+        o = SubjectFeatures()
+        im = _img(g)
+        rc = self.lib.sharp_measure_mask(C.addressof(im), _p(m), iso, _sref(o))
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+
+    def measure_mask_debug_u8(self, gray, mask, iso):
+        if not self.converted('mask'):
+            return super().measure_mask_debug_u8(gray, mask, iso)
+        g, m = _contig(gray, np.uint8), _contig(mask, np.uint8)
+        o, d = SubjectFeatures(), Debug()
+        im = _img(g)
+        rc = self.lib.sharp_mask_debug(C.addressof(im), _p(m), iso, _sref(o), _sref(d))
+        out = dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+        out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
+        self._dfree(d)
+        return out
+
+    def measure_mask_ex_u8(self, gray, mask, exclude, iso, flags, tiles_cap=4096, with_debug=False):
+        if not self.converted('mask'):
+            return super().measure_mask_ex_u8(gray, mask, exclude, iso, flags, tiles_cap, with_debug)
+        g, m = _contig(gray, np.uint8), _contig(mask, np.uint8)
+        ex = None if exclude is None else _contig(exclude, np.uint8)
+        o, e, d = SubjectFeatures(), SubjectFeaturesEx(), Debug()
+        tiles = (MaskTile * tiles_cap)() if tiles_cap else None
+        im = _img(g)
+        rc = self.lib.sharp_mask_ex(
+            C.addressof(im),
+            _p(m),
+            _p(ex),
+            iso,
+            flags,
+            _sref(o),
+            _sref(e),
+            None if tiles is None else C.addressof(tiles),
+            tiles_cap,
+            _sref(d) if with_debug else None,
+        )
+        out = dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+        out.update({'ex.' + k: v for k, v in sdict(e).items()})
+        n = min(e.n_tiles, tiles_cap)
+        out.update(struct_columns(MaskTile, C.addressof(tiles) if tiles is not None else 0, n, 'tile.'))
+        if with_debug:
+            out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
+            self._dfree(d)
+        return out
+
+    # ---- RAW features
+    def raw_noise_table(self):
+        if not self.converted('rawfeat'):
+            return super().raw_noise_table()
+        n, n2 = C.c_int32(0), C.c_int32(0)
+        self.lib.sharp_raw_noise_table(0, None, None, C.byref(n))
+        iso, a = np.zeros(n.value, np.float64), np.zeros(n.value, np.float64)
+        self.lib.sharp_raw_noise_table(n.value, _p(iso), _p(a), C.byref(n2))
+        return {'n': np.int32(n.value), 'n2': np.int32(n2.value), 'iso': iso, 'a': a}
+
+    def raw_noise_a(self, iso, table=None):
+        if not self.converted('rawfeat'):
+            return super().raw_noise_a(iso, table)
+        v = C.c_double(0)
+        if table is None:
+            self.lib.sharp_raw_noise_a(iso, None, C.byref(v))
+            return np.float64(v.value)
+        ti, ta = _contig(table[0], np.float64), _contig(table[1], np.float64)
+        t = RawNoise(n=len(ti), iso=ti.ctypes.data, a=ta.ctypes.data)
+        self.lib.sharp_raw_noise_a(iso, _sref(t), C.byref(v))
+        return np.float64(v.value)
+
+    def raw_ob_variance(self, ob, cfa):
+        if not self.converted('rawfeat'):
+            return super().raw_ob_variance(ob, cfa)
+        a = _contig(ob, np.uint16)
+        var = np.zeros(4, np.float64)
+        im = _img(a, IC_CFA_RGGB)
+        rc = self.lib.sharp_raw_ob_variance(C.addressof(im), cfa, _p(var))
+        return {'rc': np.int32(self.legacy(rc)), 'var': var}
+
+    def raw_lum_features(self, win, cfa, black, ob_var, iso, table=None, threads=1):
+        if not self.converted('rawfeat'):
+            return super().raw_lum_features(win, cfa, black, ob_var, iso, table, threads)
+        a = _contig(win, np.uint16)
+        bl, ov = _contig(black, np.float64), _contig(ob_var, np.float64)
+        nz, keep = self._noise(table)
+        o = RawFeat()
+        im = _img(a, IC_CFA_RGGB)
+        rc = self.lib.sharp_raw_lum_features(
+            C.addressof(im), cfa, _p(bl), _p(ov), iso, None if nz is None else _sref(nz), threads, _sref(o)
+        )
+        del keep
+        return dict(rc=np.int32(self.legacy(rc)), **sdict(o))
+
+    # ---- RAW denoiser
+    def dn_params_default(self):
+        if not self.converted('denoise'):
+            return super().dn_params_default()
+        p = DnParams()
+        self.lib.sharp_dn_params_default(_sref(p))
+        return sdict(p)
+
+    def raw_denoise_grey(self, win, cfa, black, gain, ob_var, iso, table=None, params=None, threads=1):
+        if not self.converted('denoise'):
+            return super().raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table, params, threads)
+        a = _contig(win, np.uint16)
+        bl, gn, ov = _contig(black, np.float64), _contig(gain, np.float64), _contig(ob_var, np.float64)
+        nz, keep = self._noise(table)
+        par = None
+        if params is not None:
+            par = DnParams()
+            self.lib.sharp_dn_params_default(_sref(par))
+            sfill(par, params)
+        h, w = a.shape[0] & ~1, a.shape[1] & ~1
+        out = np.zeros((h, w), np.float32)
+        info = DnInfo()
+        wi, oi = _img(a, IC_CFA_RGGB), _img(out)
+        rc = self.lib.sharp_raw_denoise_grey(
+            C.addressof(wi), cfa, _p(bl), _p(gn), _p(ov), iso,
+            None if nz is None else _sref(nz), None if par is None else _sref(par), threads,
+            C.addressof(oi), _sref(info),
+        )  # fmt: skip
+        del keep
+        return dict(rc=np.int32(self.legacy(rc)), out=out, **{'info.' + k: v for k, v in sdict(info).items()})
+
+    # ---- tracking
+    def track_match(self, img, tmpl, weight, cx, cy, rx, ry, scales):
+        if not self.converted('track'):
+            return super().track_match(img, tmpl, weight, cx, cy, rx, ry, scales)
+        im, t = _contig(img, np.uint8), _contig(tmpl, np.uint8)
+        wt = None if weight is None else _contig(weight, np.uint8)
+        sc = _contig(scales, np.float32)
+        out = np.zeros(8, np.float32)
+        ii, ti = _img(im), _img(t)
+        wi = None if wt is None else _img(wt)
+        rc = self.lib.sharp_track_match(
+            C.addressof(ii), C.addressof(ti), None if wi is None else C.addressof(wi),
+            cx, cy, rx, ry, _p(sc), len(sc), _p(out),
+        )  # fmt: skip
+        return {'rc': np.int32(self.legacy(rc)), 'out8': out}
+
+    def track_peaks(self, img, tmpl, weight, cx, cy, rx, ry, scales, k):
+        if not self.converted('track'):
+            return super().track_peaks(img, tmpl, weight, cx, cy, rx, ry, scales, k)
+        im, t = _contig(img, np.uint8), _contig(tmpl, np.uint8)
+        wt = None if weight is None else _contig(weight, np.uint8)
+        sc = _contig(scales, np.float32)
+        peaks = np.zeros(k * 4, np.float32)
+        ii, ti = _img(im), _img(t)
+        wi = None if wt is None else _img(wt)
+        n = C.c_int32(0)
+        rc = self.lib.sharp_track_peaks(
+            C.addressof(ii), C.addressof(ti), None if wi is None else C.addressof(wi),
+            cx, cy, rx, ry, _p(sc), len(sc), k, _p(peaks), C.byref(n),
+        )  # fmt: skip
+        return {'rc': np.int32(n.value if rc == 0 else self.legacy(rc)), 'peaks': peaks.reshape(k, 4)}
+
+    # ---- block vectors
+    def mh_params_default(self):
+        if not self.converted('motion'):
+            return super().mh_params_default()
+        p = MhParams()
+        self.lib.sharp_mh_params_default(_sref(p))
+        return sdict(p)
+
+    def motion_mh(self, a, b, params=None):
+        if not self.converted('motion'):
+            return super().motion_mh(a, b, params)
+        A, B = _contig(a, np.uint8), _contig(b, np.uint8)
+        par = None
+        if params is not None:
+            par = MhParams()
+            self.lib.sharp_mh_params_default(_sref(par))
+            sfill(par, params)
+        pp = None if par is None else _sref(par)
+        ia, ib = _img(A), _img(B)
+        info = MhInfo()
+        rc0 = self.lib.sharp_motion_mh(C.addressof(ia), C.addressof(ib), pp, None, None, None, None, _sref(info))
+        res = dict(rc_grid=np.int32(self.legacy(rc0)), **{'grid.' + k: v for k, v in sdict(info).items()})
+        n = max(info.nx * info.ny, 0)
+        vx, vy, ncc = np.zeros(n, np.float32), np.zeros(n, np.float32), np.zeros(n, np.float32)
+        hyp = np.zeros(n, np.int8)
+        info2 = MhInfo()
+        rc = self.lib.sharp_motion_mh(
+            C.addressof(ia), C.addressof(ib), pp, _p(vx), _p(vy), _p(ncc), _p(hyp), _sref(info2)
+        )  # fmt: skip
+        res.update(rc=np.int32(self.legacy(rc)), vx=vx, vy=vy, ncc=ncc, hyp=hyp, **sdict(info2))
+        return res
+
+    def klt_params_default(self):
+        if not self.converted('klt'):
+            return super().klt_params_default()
+        p = KltParams()
+        self.lib.sharp_klt_params_default(_sref(p))
+        return sdict(p)
+
+    def klt_run(self, frames, params=None):
+        if not self.converted('klt'):
+            return super().klt_run(frames, params)
+        h, w = frames[0].shape
+        par = None
+        if params is not None:
+            par = KltParams()
+            self.lib.sharp_klt_params_default(_sref(par))
+            sfill(par, params)
+        k = C.c_void_p()
+        res = {}
+        rc = self.lib.sharp_klt_open(w, h, None if par is None else _sref(par), C.addressof(k))
+        res['rc_open'] = np.int32(self.legacy(rc))
+        if rc != 0:
+            return res
+        try:
+            pushes = []
+            for f in frames:
+                fa = _contig(f, np.uint8)
+                fi = _img(fa)
+                pushes.append(self.legacy(self.lib.sharp_klt_push(k, C.addressof(fi))))
+            res['rc_push'] = np.array(pushes, np.int32)
+            info = KltInfo()
+            res['rc_finish'] = np.int32(self.legacy(self.lib.sharp_klt_finish(k, _sref(info))))
+            res.update({'info.' + n: v for n, v in sdict(info).items()})
+            nt, nf = info.tracks, info.frames
+            x, y, r = (np.zeros(nt * nf, np.float32) for _ in range(3))
+            blob = np.zeros(nt * nf, np.int32)
+            steps, blobs = (KltStep * max(nf - 1, 1))(), (KltBlob * max(info.blobs, 1))()
+            rg = self.lib.sharp_klt_get(k, _p(x), _p(y), _p(r), _p(blob), C.addressof(steps), C.addressof(blobs))
+            res['rc_get'] = np.int32(self.legacy(rg))
+            res.update(x=x.reshape(nt, nf), y=y.reshape(nt, nf), res=r.reshape(nt, nf), blob=blob.reshape(nt, nf))
+            res.update(struct_columns(KltStep, C.addressof(steps), nf - 1, 'step.'))
+            res.update(struct_columns(KltBlob, C.addressof(blobs), info.blobs, 'blob.'))
+        finally:
+            self.lib.sharp_klt_close(k)
+        return res
+
+    def pdiff_params_default(self):
+        if not self.converted('pdiff'):
+            return super().pdiff_params_default()
+        p = PdiffParams()
+        self.lib.sharp_pdiff_params_default(_sref(p))
+        return sdict(p)
+
+    def pdiff_run(self, frames, params=None, threads=None, seeds=(), auto_seed=False, chroma=None, residual=False):
+        if not self.converted('pdiff'):
+            return super().pdiff_run(frames, params, threads, seeds, auto_seed, chroma, residual)
+        h, w = frames[0].shape
+        par = None
+        if params is not None:
+            par = PdiffParams()
+            self.lib.sharp_pdiff_params_default(_sref(par))
+            sfill(par, params)
+        d = C.c_void_p()
+        res = {}
+        rc = self.lib.sharp_pdiff_open(w, h, None if par is None else _sref(par), C.addressof(d))
+        res['rc_open'] = np.int32(self.legacy(rc))
+        if rc != 0:
+            return res
+        L = self.legacy
+        try:
+            if threads is not None:
+                res['rc_threads'] = np.int32(L(self.lib.sharp_pdiff_threads(d, threads)))
+            rcs = []
+            for i, f in enumerate(frames):
+                g = _contig(f, np.uint8)
+                gi = _img(g)
+                if chroma is None:
+                    rcs.append(L(self.lib.sharp_pdiff_push(d, C.addressof(gi), None, None)))
+                else:
+                    cb, cr = _contig(chroma[i][0], np.uint8), _contig(chroma[i][1], np.uint8)
+                    bi, ri = _img(cb), _img(cr)
+                    rcs.append(L(self.lib.sharp_pdiff_push(d, C.addressof(gi), C.addressof(bi), C.addressof(ri))))
+            res['rc_push'] = np.array(rcs, np.int32)
+            if auto_seed:
+                bx = np.zeros(4, np.float32)
+                res['rc_seed_auto'] = np.int32(L(self.lib.sharp_pdiff_seed_auto(d, _p(bx))))
+                res['seed_auto_box'] = bx
+            res['rc_seed'] = np.array(
+                [L(self.lib.sharp_pdiff_seed(d, fr, C.addressof(_fbox(b)))) for fr, b in seeds], np.int32
+            )
+            info = PdiffInfo()
+            res['rc_finish'] = np.int32(L(self.lib.sharp_pdiff_finish(d, _sref(info))))
+            res.update({'info.' + n: v for n, v in sdict(info).items()})
+            nf, nb, nt = info.frames, info.blobs, info.targets
+            fr, bl, tg = (PdiffFrame * max(nf, 1))(), (PdiffBlob * max(nb, 1))(), (PdiffTarget * max(nt * nf, 1))()
+            res['rc_get'] = np.int32(L(self.lib.sharp_pdiff_get(d, C.addressof(fr), C.addressof(bl), C.addressof(tg))))
+            res.update(struct_columns(PdiffFrame, C.addressof(fr), nf, 'frame.'))
+            res.update(struct_columns(PdiffBlob, C.addressof(bl), nb, 'blob.'))
+            res.update(struct_columns(PdiffTarget, C.addressof(tg), nt * nf, 'target.'))
+            if info.map_w:
+                maps = np.zeros((nf, info.map_h, info.map_w), np.uint8)
+                mrc = []
+                for i in range(nf):
+                    mi = _img(maps[i])
+                    mrc.append(L(self.lib.sharp_pdiff_map(d, i, C.addressof(mi))))
+                res['rc_map'] = np.array(mrc, np.int32)
+                res['map'] = maps
+            if residual:
+                rr, hashes, sums, maxs = [], [], [], []
+                for i in range(nf):
+                    r = np.zeros((h, w), np.float32)
+                    ri = _img(r)
+                    rr.append(L(self.lib.sharp_pdiff_residual(d, i, C.addressof(ri))))
+                    hashes.append(np.frombuffer(hashlib.sha256(r.tobytes()).digest(), np.uint8))
+                    sums.append(r.astype(np.float64).sum())
+                    maxs.append(r.max())
+                res.update(
+                    rc_residual=np.array(rr, np.int32), residual_sha256=np.stack(hashes),
+                    residual_sum=np.array(sums, np.float64), residual_max=np.array(maxs, np.float32),
+                )  # fmt: skip
+        finally:
+            self.lib.sharp_pdiff_close(d)
+        return res
+
+    def crawl_at(self, rgb, prior, box, grow, dilate, max_side, mw, mh, cue=None):
+        if not self.converted('crawl' if cue is None else 'defocus'):
+            return super().crawl_at(rgb, prior, box, grow, dilate, max_side, mw, mh, cue)
+        a = _contig(rgb, np.uint8)
+        ai = _img(a, IC_RGB8)
+        pr = None if prior is None else _contig(prior, np.uint8)
+        pi = None if pr is None else _img(pr)
+        r = CrawlRes()
+        mask = np.zeros((mh, mw), np.uint8)
+        mi = _img(mask)
+        b = _fbox(box)
+        pa = None if pi is None else C.addressof(pi)
+        if cue is None:
+            rc = self.lib.sharp_crawl_at(
+                C.addressof(ai), pa, C.addressof(b), grow, dilate, max_side, _sref(r), C.addressof(mi)
+            )  # fmt: skip
+        else:
+            c, keep = self._cue(cue)
+            rc = self.lib.sharp_crawl_at_dfx(
+                C.addressof(ai), pa, C.addressof(b), grow, dilate, max_side, _sref(c), _sref(r), C.addressof(mi)
+            )  # fmt: skip
+            del keep
+        return dict(rc=np.int32(self.legacy(rc)), mask=mask, **sdict(r))
+
+    # ---- defocus
+    def defocus_params_default(self):
+        if not self.converted('defocus'):
+            return super().defocus_params_default()
+        p = DefocusParams()
+        self.lib.sharp_defocus_params_default(_sref(p))
+        return sdict(p)
+
+    def defocus_cue_default(self):
+        if not self.converted('defocus'):
+            return super().defocus_cue_default()
+        c = DefocusCue()
+        self.lib.sharp_defocus_cue_default(_sref(c))
+        return sdict(c)
+
+    def defocus_map_u8(self, gray, params=None):
+        if not self.converted('defocus'):
+            return super().defocus_map_u8(gray, params)
+        g = _contig(gray, np.uint8)
+        par = None
+        if params is not None:
+            par = DefocusParams()
+            self.lib.sharp_defocus_params_default(_sref(par))
+            sfill(par, params)
+        step = par.step if par is not None else self.defocus_params_default()['step'].item()
+        gw, gh = g.shape[1] // step, g.shape[0] // step
+        sigma, conf, sparse = (np.zeros((gh, gw), np.float32) for _ in range(3))
+        info = DefocusInfo()
+        gi = _img(g)
+        rc = self.lib.sharp_defocus_map(
+            C.addressof(gi), None if par is None else _sref(par), _p(sigma), _p(conf), _p(sparse), _sref(info)
+        )  # fmt: skip
+        return dict(rc=np.int32(self.legacy(rc)), sigma=sigma, conf=conf, sparse=sparse, **sdict(info))
+
+    def subject_dfx_rgb(self, rgb, box, seed, cue):
+        if not self.converted('defocus'):
+            return super().subject_dfx_rgb(rgb, box, seed, cue)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        sd = None if seed is None else _contig(seed, np.uint8)
+        c, keep = self._cue(cue)
+        how = C.c_int32(-7)
+        im, b = self._rgb_img(a, w, h, 3 * w), _ibox(box)
+        rc = self.lib.sharp_subject_dfx_rgb(
+            C.addressof(im), C.addressof(b), _p(sd), None if c is None else _sref(c), _sref(s), _p(mask),
+            C.addressof(how),
+        )  # fmt: skip
+        del keep
+        return dict(rc=np.int32(self.legacy(rc)), how=np.int32(how.value), mask=mask, **sdict(s))
+
+
+ADAPTERS = {3: Abi4, 4: Abi4}
 
 
 def adapter(abi, lib):
@@ -1674,14 +2480,47 @@ def header_structs(text):
     return out
 
 
+def _header_text(include_dir, name, seen=None):
+    """Text of <include_dir>/<name> with every `#include "..."` of the public headers replaced by the text of that
+    header (once each), so the umbrella sharp.h and the per-domain headers under sharp/ read as one."""
+    import re
+
+    seen = set() if seen is None else seen
+    path = os.path.normpath(os.path.join(include_dir, name))
+    if path in seen:
+        return ''
+    seen.add(path)
+    with open(path) as f:
+        text = f.read()
+    base = os.path.dirname(name)
+
+    def sub(m):
+        inc = os.path.normpath(os.path.join(base, m.group(1)))
+        return _header_text(include_dir, inc, seen) if os.path.exists(os.path.join(include_dir, inc)) else ''
+
+    return re.sub(r'^[ \t]*#include\s+"([^"]+)"[^\n]*$', sub, text, flags=re.MULTILINE)
+
+
+def _imgcore_includes(include_dir):
+    """-I flags for the imgcore headers sharp.h includes: $IMGCORE_DIR/include, else the imgcore checkout beside the sharplib checkout"""
+    cands = []
+    if os.environ.get('IMGCORE_DIR'):
+        cands.append(os.path.join(os.environ['IMGCORE_DIR'], 'include'))
+    root = os.path.dirname(os.path.abspath(include_dir))
+    cands += [
+        os.path.join(os.path.dirname(root), 'imgcore', 'include'),
+        os.path.join(root, '..', '..', '..', '..', 'imgcore', 'include'),
+    ]
+    return ['-I' + c for c in cands if os.path.isdir(os.path.join(c, 'imgcore'))][:1]
+
+
 def layout_check(include_dir):
-    """Compile a C probe against <include_dir>/sharp.h that prints sizeof and offsetof of every field of every
+    """Compile a C probe against <include_dir>/sharp.h (and the sharp/*.h it includes) that prints sizeof and offsetof of every field of every
     structure of the header, and compare with the ctypes structures of the DSL. Prints `OK <struct> <size>` or
     `BAD <struct> <field> ...` per structure; returns the number of bad structures (0 = the DSL matches the header)."""
     import subprocess
 
-    with open(os.path.join(include_dir, 'sharp.h')) as f:
-        hs = header_structs(f.read())
+    hs = header_structs(_header_text(include_dir, 'sharp.h'))
     dsl = {_c_name(k): v for k, v in _STRUCTS.items()}
     lines = ['#include <stdio.h>', '#include <stddef.h>', '#include "sharp.h"', 'int main(void) {']
     for s, names in hs.items():
@@ -1695,7 +2534,10 @@ def layout_check(include_dir):
     with open(src, 'w') as f:
         f.write('\n'.join(lines) + '\n')
     r = subprocess.run(
-        [os.environ.get('CC', 'cc'), '-I' + include_dir, '-o', exe, src], capture_output=True, text=True, check=False
+        [os.environ.get('CC', 'cc'), '-I' + include_dir, *_imgcore_includes(include_dir), '-o', exe, src],
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if r.returncode:
         sys.exit('layout probe does not compile:\n' + r.stderr)

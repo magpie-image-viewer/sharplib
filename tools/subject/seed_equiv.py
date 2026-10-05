@@ -3,7 +3,7 @@
 """Check that sharp_subject_rgb_seeded with seed NULL reproduces sharp_subject_rgb bit for bit, on every
 frame of the subject test set, against a reference build of the library (the build before the change).
 
-    python3 tools/subject/seed_equiv.py --ref /path/to/old/libsharp.so [--lib build/libsharp.so] [-j 8]
+    python3 tools/subject/seed_equiv.py --ref /path/to/old/libsharp.so   (an ABI 3 or an ABI 4 build) [--lib build/libsharp.so] [-j 8]
 
 Compares the result struct (box, conf, area) and the mask of: the reference sharp_subject_rgb, the new
 sharp_subject_rgb and the new sharp_subject_rgb_seeded(seed = NULL). Exit status 1 on any difference.
@@ -17,41 +17,40 @@ from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))  # tools/: _paths
 import _paths  # noqa: E402
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'python'))
+import sharplib  # noqa: E402
+
 SSD = _paths.data()
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-class Subject(ctypes.Structure):
-    _fields_ = [('box', ctypes.c_int * 4), ('conf', ctypes.c_float), ('area', ctypes.c_int), ('ms', ctypes.c_float)]
-
-
 def bind(path, seeded):
+    """-> fn(rgb, box, mask) -> (rc, Subject): the plain finder or the seeded one with seed NULL, of an ABI 4 library
+    (sharp_abi_version, ic_image / ic_box) or of an ABI 3 reference build (sharp_version, flat arguments)"""
     lib = ctypes.CDLL(os.path.abspath(path))
-    if seeded:
-        f = lib.sharp_subject_rgb_seeded
-        f.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_ssize_t,
-            ctypes.POINTER(ctypes.c_int),
-            ctypes.c_void_p,
-            ctypes.POINTER(Subject),
-            ctypes.c_void_p,
-        ]
-    else:
-        f = lib.sharp_subject_rgb
-        f.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_ssize_t,
-            ctypes.POINTER(ctypes.c_int),
-            ctypes.POINTER(Subject),
-            ctypes.c_void_p,
-        ]
+    f = lib.sharp_subject_rgb_seeded if seeded else lib.sharp_subject_rgb
     f.restype = ctypes.c_int
-    return f
+    pv, pi, S = ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(sharplib.Subject)
+    if hasattr(lib, 'sharp_abi_version'):
+        im, bx = ctypes.POINTER(sharplib.ICImage), ctypes.POINTER(sharplib.ICBox)
+        f.argtypes = [im, bx, pv, S, pv] if seeded else [im, bx, S, pv]
+
+        def call(rgb, box, mask):
+            h, w = rgb.shape[:2]
+            s, i, b = sharplib.Subject(), sharplib.ICImage(rgb.ctypes.data, w, h, w * 3, 1, 2), sharplib.ICBox(*box)
+            args = [ctypes.byref(i), ctypes.byref(b)] + ([None] if seeded else [])
+            return f(*args, ctypes.byref(s), mask.ctypes.data), s
+
+        return call
+    f.argtypes = [pv, ctypes.c_int, ctypes.c_int, ctypes.c_ssize_t, pi] + ([pv] if seeded else []) + [S, pv]
+
+    def call3(rgb, box, mask):
+        h, w = rgb.shape[:2]
+        s, b = sharplib.Subject(), (ctypes.c_int * 4)(*box)
+        args = [rgb.ctypes.data, w, h, w * 3, b] + ([None] if seeded else [])
+        return f(*args, ctypes.byref(s), mask.ctypes.data), s
+
+    return call3
 
 
 def main():
@@ -70,15 +69,11 @@ def main():
         rgb = np.ascontiguousarray(np.asarray(Image.open(f"{a.set}/{m['id']}.png").convert('RGB')))
         h, w = rgb.shape[:2]
         R, sc, b = m['R'], m['sc'], m['box']
-        box = (ctypes.c_int * 4)(*[int(round((b[i] - R[i % 2]) / sc)) for i in range(4)])
+        box = [int(round((b[i] - R[i % 2]) / sc)) for i in range(4)]
         out = []
-        for k, fn in enumerate((ref, new, sd)):
-            s = Subject()
+        for fn in (ref, new, sd):
             mask = np.zeros((h, w), np.uint8)
-            if k < 2:
-                rc = fn(rgb.ctypes.data, w, h, w * 3, box, ctypes.byref(s), mask.ctypes.data)
-            else:
-                rc = fn(rgb.ctypes.data, w, h, w * 3, box, None, ctypes.byref(s), mask.ctypes.data)
+            rc, s = fn(rgb, box, mask)
             out.append((rc, tuple(s.box), np.float32(s.conf).tobytes(), s.area, mask.tobytes()))
         return m['id'], out[0] == out[1], out[0] == out[2], out[0][2] != np.float32(0).tobytes()
 
