@@ -151,12 +151,13 @@ test fails if the built library contains an FMA instruction.
 | `motion_test` | Block Vectors: a known background shift and a held subject are recovered, flipped and wide row strides agree, odd sizes, argument errors, time per 2048 x 1366 pair |
 | `klt_test` | Point Trails and Motion Blobs: a large pan gives the pan as background step and no blob, a patch held still by the pan and a patch moving over a still background each come out as one blob with one id, argument errors, time per 2048 x 1366 frame |
 | `pdiff_test` | Pan Diff Blobs: a pan of a synthetic burst is recovered, a held patch is one blob id, the target track follows it, holds, is lost and re-acquires under a new id, two seeds and the automatic seed give two tracks, the min3 residual (on and off), the neighbour gate, the size cap and the edge exit, the residual map and chroma feature, argument errors, time per 2048 x 1366 frame |
+| `jpeg_decode_test`, `jpeg_decode_test_turbo` | `sharp_jpeg_decode` against turbojpeg used directly (grey and RGB, scales 1 to 8, regions, strides, bad arguments); the second forces turbojpeg for the grey crops (needs turbojpeg) |
 | `jpeg_test_chains1` to `jpeg_test_chains4` | the crop decoder against turbojpeg, with 1 to 4 interleaved Huffman skip chains (needs turbojpeg) |
 | `isa_test` | the image-map kernels on every ISA path against the scalar code, bit for bit |
 | `isa_symbols` | the linked library (GCC and Clang on x86-64, needs Python 3, `nm` and `objdump`): every function that units of several ISA levels define (inline functions, `std::` template instantiations) holds only instructions of the lowest of those levels, so a baseline caller never runs the AVX copy the linker might have kept; and no function holds an FMA instruction |
 | `debug_test_real` | only with `SHARP_TEST_MANIFEST`: the debug API on real CR3 frames |
 
-With turbojpeg and no manifest, that is 25 tests on x86-64 with GCC or Clang (`ctest -N` lists them). [CONTRIBUTING.md](CONTRIBUTING.md) shows how to run
+With turbojpeg and no manifest, that is 27 tests on x86-64 with GCC or Clang (`ctest -N` lists them). [CONTRIBUTING.md](CONTRIBUTING.md) shows how to run
 them under AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Using the library

@@ -102,5 +102,71 @@ int jpeg_measure(const void *jpeg, size_t size, const int box[4], float iso, sha
     const uint8_t *src = t.buf.data() + (crop ? 0 : (size_t)R[1] * cr.w) + (R[0] - ax);
     return measure_crop_u8(src, cr.w, R[2] - R[0], R[3] - R[1], bx, iso, out);
 }
+
+/* The cropped, DCT-scaled decode of sharp_jpeg_decode. The scaled region is the cover of the box in the scaled image,
+ * [x0 / scale, ceil(x1 / scale)). turbojpeg crops in scaled pixels with the left edge on a scaled iMCU boundary, so
+ * the decode starts at the boundary at or left of x0 and the extra columns are cut off afterwards. */
+int jpeg_decode(const void *jpeg, size_t size, const int *box, int scale, int channels, uint8_t *out, ptrdiff_t stride,
+                int ow, int oh)
+{
+    TJ &t = tj();
+    if (!t.h || tj3DecompressHeader(t.h, (const unsigned char *)jpeg, size) < 0) return SHARP_E_JPEG;
+    const int W = tj3Get(t.h, TJPARAM_JPEGWIDTH), H = tj3Get(t.h, TJPARAM_JPEGHEIGHT);
+    const int ss = tj3Get(t.h, TJPARAM_SUBSAMP);
+    const int sw = (W + scale - 1) / scale, sh = (H + scale - 1) / scale;
+    int x0 = 0, y0 = 0, x1 = sw, y1 = sh;
+    if (box) {
+        if (box[0] < 0 || box[1] < 0 || box[2] <= box[0] || box[3] <= box[1] || box[2] > W || box[3] > H)
+            return SHARP_E_ARG;
+        x0 = box[0] / scale;
+        y0 = box[1] / scale;
+        x1 = (box[2] + scale - 1) / scale;
+        y1 = (box[3] + scale - 1) / scale;
+    }
+    ic::require(ow == x1 - x0 && oh == y1 - y0, "the output image must be as large as the scaled region");
+    ic::require(stride <= INT_MAX, "the output stride is too large");
+    const bool whole = x0 == 0 && y0 == 0 && x1 == sw && y1 == sh;
+    /* a small grey crop at full size: the luma crop decoder, the same pixels, which parses the rows above the crop
+     * faster; a stream it does not support falls through to turbojpeg */
+    if (box && channels == 1 && scale == 1 && use_fast_jpeg() && 4 * (int64_t)(x1 - x0) * (y1 - y0) <= (int64_t)W * H &&
+        jpeg_luma_crop_u8((const uint8_t *)jpeg, size, x0, y0, x1, y1, out, stride) == 0)
+        return SHARP_OK;
+    const tjscalingfactor sf = {1, scale};
+    if (tj3SetScalingFactor(t.h, sf) < 0) return SHARP_E_JPEG;
+    /* a stream of unknown subsampling cannot be cropped: decode the whole image, take the region out of it */
+    const bool crop = !whole && ss >= 0 && ss < TJ_NUMSAMP;
+    const bool full = !whole && !crop;
+    int ax = 0;
+    tjregion cr = {0, 0, 0, 0};
+    if (crop) {
+        const int mw = std::max(1, tjMCUWidth[ss] / scale);
+        ax = x0 - x0 % mw;
+        cr = {ax, y0, x1 - ax, y1 - y0};
+        if (tj3SetCroppingRegion(t.h, cr) < 0) return SHARP_E_JPEG;
+    }
+    const int dw = full ? sw : x1 - ax, dh = full ? sh : y1 - y0; /* the size turbojpeg writes */
+    const bool direct = !full && ax == x0;
+    uint8_t *dst = out;
+    size_t pitch = (size_t)stride;
+    if (!direct) {
+        pitch = (size_t)dw * channels;
+        if (t.buf.size() < pitch * dh) t.buf.resize(pitch * dh);
+        dst = t.buf.data();
+    }
+    const int rc =
+        tj3Decompress8(t.h, (const unsigned char *)jpeg, size, dst, (int)pitch, channels == 1 ? TJPF_GRAY : TJPF_RGB);
+    const tjregion none = {0, 0, 0, 0};
+    tj3SetCroppingRegion(t.h, none);
+    const tjscalingfactor one = {1, 1};
+    tj3SetScalingFactor(t.h, one);
+    /* warnings (extraneous bytes, premature end) still give a usable image */
+    if (rc < 0 && tj3GetErrorCode(t.h) == TJERR_FATAL) return SHARP_E_JPEG;
+    if (!direct) {
+        const uint8_t *src = dst + (size_t)((full ? y0 : 0) * (ptrdiff_t)pitch) + (size_t)(x0 - ax) * channels;
+        for (int y = 0; y < oh; y++)
+            memcpy(out + (ptrdiff_t)y * stride, src + (size_t)y * pitch, (size_t)ow * channels);
+    }
+    return SHARP_OK;
+}
 } // namespace sharp
 #endif

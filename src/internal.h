@@ -457,6 +457,11 @@ struct TJ {
 TJ &tj();
 bool use_fast_jpeg();
 int jpeg_measure(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out);
+/* sharp_jpeg_decode's core: box = full-resolution region (nullptr = whole image), scale 1, 2, 4 or 8, channels 1
+ * (grey) or 3 (RGB), out = ow x oh pixels at row stride `stride` bytes (> 0). Throws ic::error(IC_E_ARG) for a region
+ * outside the image or an output of the wrong size; a core code otherwise. */
+int jpeg_decode(const void *jpeg, size_t size, const int *box, int scale, int channels, uint8_t *out, ptrdiff_t stride,
+                int ow, int oh);
 #endif
 
 } // namespace sharp

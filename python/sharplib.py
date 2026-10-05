@@ -505,6 +505,8 @@ def load():
     _bind(lib, 'sharp_measure_jpeg', [ctypes.c_char_p, ctypes.c_size_t, box, f32, P(Features)])
     _bind(lib, 'sharp_jpeg_size', [ctypes.c_char_p, ctypes.c_size_t, P(i32), P(i32)])
     _bind(lib, 'sharp_jpeg_luma', [ctypes.c_char_p, ctypes.c_size_t, box, img])
+    if hasattr(lib, 'sharp_jpeg_decode'):  # added within ABI 4
+        _bind(lib, 'sharp_jpeg_decode', [ctypes.c_char_p, ctypes.c_size_t, P(ICBox), i32, img])
     _bind(lib, 'sharp_measure_cr3', [ctypes.c_char_p, box, f32, P(Features)])
     _bind(lib, 'sharp_cr3_jpeg', [ctypes.c_char_p, P(P(Blob))])
     _bind(lib, 'sharp_free_blob', [P(Blob)], None)
@@ -908,6 +910,27 @@ def jpeg_luma(jpg, region):
     out = np.empty((max(0, y1 - y0), max(0, x1 - x0)), np.uint8)
     oi = ICImage(out.ctypes.data, out.shape[1], out.shape[0], out.shape[1], IC_U8, IC_GREY)
     _check(load().sharp_jpeg_luma(jpg, len(jpg), ctypes.byref(ICBox(x0, y0, x1, y1)), ctypes.byref(oi)))
+    return out
+
+
+def jpeg_decode(jpg, region=None, scale=1, gray=False):
+    """uint8 array of the JPEG bytes jpg, whole (region None) or cropped to region (x0, y0, x1, y1) in full-resolution
+    pixels, at 1/scale size (scale 1, 2, 4 or 8): H x W x 3 RGB, or H x W grey (the luma plane) when gray. The decoded
+    region is the cover of region in the scaled image, [x0 // scale, ceil(x1 / scale)); the pixels are
+    libjpeg-turbo's cropped, scaled decode"""
+    import numpy as np
+
+    w, h = jpeg_size(jpg)
+    if region is None:
+        x0, y0, x1, y1 = 0, 0, w, h
+    else:
+        x0, y0, x1, y1 = (int(v) for v in region)
+    ow, oh = -(-x1 // scale) - x0 // scale, -(-y1 // scale) - y0 // scale
+    out = np.empty((max(1, oh), max(1, ow)) if gray else (max(1, oh), max(1, ow), 3), np.uint8)
+    stride = out.strides[0]
+    oi = ICImage(out.ctypes.data, out.shape[1], out.shape[0], stride, IC_U8, IC_GREY if gray else IC_RGB8)
+    rb = None if region is None else ctypes.byref(ICBox(x0, y0, x1, y1))
+    _check(load().sharp_jpeg_decode(jpg, len(jpg), rb, scale, ctypes.byref(oi)))
     return out
 
 

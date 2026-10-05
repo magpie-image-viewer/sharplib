@@ -41,6 +41,11 @@ ic_status sharp_jpeg_size(const void *jpeg, size_t size, int32_t *width, int32_t
 /* grey (Y) plane of the half-open region as an IC_U8 image of exactly the region's size, pixels identical to
  * turbojpeg's TJPF_GRAY; only the entropy data above the crop is parsed, which beats turbojpeg on small crops */
 ic_status sharp_jpeg_luma(const void *jpeg, size_t size, const ic_box *region, const ic_image *out);
+/* decode a JPEG whole (region NULL) or cropped to a full-resolution region, at 1/scale_denom (1, 2, 4, 8), into the
+ * caller's IC_GREY (luma) or IC_RGB8 image of exactly the scaled region's size [x0 / s, ceil(x1 / s)); pixels identical
+ * to libjpeg-turbo's cropped, scaled decode (TJPF_GRAY / TJPF_RGB); no allocation crosses the ABI.
+ * An addition within ABI 4: probe it with dlsym / hasattr */
+ic_status sharp_jpeg_decode(const void *jpeg, size_t size, const ic_box *region, int32_t scale_denom, const ic_image *out);
 /* same, from a Canon CR3 file: the embedded full-size JPEG is located and read, nothing else */
 ic_status sharp_measure_cr3(const char *path, const ic_box *box, float iso, sharp_features *out);
 ic_status sharp_cr3_jpeg(const char *path, sharp_blob **out);   /* blob: data, size, offset; sharp_free_blob() */
