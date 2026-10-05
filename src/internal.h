@@ -9,7 +9,12 @@
 #include <cmath>
 #include <vector>
 #include <chrono>
+#include <cstdio>
+#include <mutex>
 #include "sharp.h"
+#if defined(SHARP_WITH_TURBOJPEG)
+#include <turbojpeg.h>
+#endif
 
 namespace sharp {
 
@@ -380,5 +385,77 @@ SHARP_DECLARE_ISA(isa_avx512)
 /* the subject finder with the Defocus Cue (src/subject.cpp; sharp_subject_dfx_rgb without the exception guard) */
 int subject_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4], const uint8_t *seed,
                 const sharp_defocus_cue *cue, sharp_subject *out, uint8_t *mask, int *how);
+
+/* ------------------------------------------------------------------ shared by the measure modules
+ * (formerly file-local in sharp.cpp: api_measure.cpp, model.cpp, measure.cpp, measure_mask.cpp, cr3.cpp, jpeg.cpp) */
+
+/* the crop margin and the box limits of the measure (measure.cpp, measure_mask.cpp) */
+const int MARGIN = 32, MAX_BOX = 1200, MIN_BOX = 32;
+
+/* the ISA in use and its kernel table (api_measure.cpp) */
+int current_isa();
+const KernelTable *table_for(int isa);
+
+/* the decision model and the parameters (model.cpp) */
+const Params &params();
+extern sharp_model g_model;
+extern bool g_model_init;
+extern std::mutex g_model_mutex;
+void model_legacy(sharp_model *m);
+void model_default(sharp_model *m);
+sharp_model model();
+
+/* texture measure, region and debug variants (measure.cpp) */
+void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_features *f, double *G_out = nullptr);
+void classify(sharp_features *f, float iso, const sharp_model &m);
+bool region(int width, int height, const int box[4], int b[4], int R[4]);
+bool region_finite(const float *img, ptrdiff_t stride, const int R[4]);
+struct TLS {
+    Workspace ws;
+    std::vector<float> Y;
+};
+TLS &tls();
+int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const int bx[4], float iso,
+                    sharp_features *out);
+int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_features *out);
+void init_features(sharp_features *f);
+int measure_crop_debug(int W, int H, const int R[4], const int bx[4], float iso, sharp_features *out, sharp_debug *d,
+                       const uint8_t *band = nullptr, MaskCapture *mc = nullptr);
+void debug_release(sharp_debug *d);
+
+/* mask-aware features (measure_mask.cpp) */
+int measure_mask(const uint8_t *img, int width, int height, ptrdiff_t stride, const uint8_t *mask, float iso,
+                 sharp_subject_features *out, sharp_debug *dbg, const uint8_t *exclude = nullptr, int flags = 0,
+                 sharp_subject_features_ex *ex = nullptr, sharp_mask_tile *tiles = nullptr, int tiles_cap = 0);
+
+/* CR3 (cr3.cpp) */
+/* closes a FILE when the scope ends, also when a std::bad_alloc unwinds through it */
+struct FileCloser {
+    FILE *f;
+    explicit FileCloser(FILE *fp) : f(fp) {}
+    ~FileCloser()
+    {
+        if (f) fclose(f);
+    }
+    FileCloser(const FileCloser &) = delete;
+    FileCloser &operator=(const FileCloser &) = delete;
+};
+int cr3_locate(FILE *fp, uint64_t *off, uint64_t *sz);
+int cr3_read_jpeg(const char *path, std::vector<uint8_t> &jpg, uint64_t *off_out, uint64_t *sz_out);
+
+#if defined(SHARP_WITH_TURBOJPEG)
+/* JPEG (jpeg.cpp) */
+struct TJ {
+    tjhandle h = nullptr;
+    std::vector<uint8_t> buf;
+    ~TJ()
+    {
+        if (h) tj3Destroy(h);
+    }
+};
+TJ &tj();
+bool use_fast_jpeg();
+int jpeg_measure(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out);
+#endif
 
 } // namespace sharp
