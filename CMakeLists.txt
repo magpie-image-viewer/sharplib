@@ -43,10 +43,10 @@ endif()
 
 # kernels_<isa>_dbg.cpp: the debug kernel (sharp_measure_debug_*), kernels_<isa>_mask.cpp and _mask_dbg.cpp: the
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
-set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/measure_mask.cpp src/api_measure.cpp src/grain.cpp src/jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
+set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/measure_mask.cpp src/api_measure.cpp src/grain.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject_finder.cpp src/subject_hybrid.cpp src/subject_run.cpp src/subject_dfx.cpp src/api_subject.cpp
     src/occluder.cpp src/rawfeat.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
-    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt.cpp src/pdiff.cpp src/pdiff_assoc.cpp
+    src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
     src/vecops_scalar.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
 # vecops_<isa>.cpp: the image-map kernels (Defocus Map), bit-identical on every path (src/vecops.h)
@@ -120,7 +120,7 @@ endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_property(SOURCE src/rawfeat_scalar.cpp src/rawfeat_avx2.cpp src/rawfeat_avx512.cpp
                src/denoise_scalar.cpp src/denoise_avx2.cpp src/denoise_avx512.cpp src/motion.cpp
-               src/klt.cpp src/pdiff.cpp src/pdiff_assoc.cpp
+               src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
                APPEND PROPERTY COMPILE_OPTIONS -Wno-maybe-uninitialized)
 endif()
 
@@ -292,7 +292,7 @@ if(SHARP_BUILD_TESTS)
   endif()
   if(TURBOJPEG_INCLUDE_DIR AND TURBOJPEG_LIBRARY)
     # the luma crop decoder against turbojpeg (built from source: its functions are internal)
-    add_executable(jpeg_test tests/jpeg_test.cpp src/jpeg_luma.cpp)
+    add_executable(jpeg_test tests/jpeg_test.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp)
     target_include_directories(jpeg_test PRIVATE include src ${TURBOJPEG_INCLUDE_DIR})
     target_link_libraries(jpeg_test PRIVATE ${TURBOJPEG_LIBRARY})
     if(NOT MSVC)

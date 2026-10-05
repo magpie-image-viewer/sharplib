@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* The association half of Pan Diff Blobs (src/pdiff.cpp): gating, constant-velocity prediction, ids for all blobs
+/* The association half of Pan Diff Blobs (src/pdiff_core.cpp): gating, constant-velocity prediction, ids for all blobs
  * and the target track. Kept apart from the pixel stages so the gate can change without touching them. Every
  * tunable is a field of sharp_pdiff_params (include/sharp.h); nothing here reads a pixel. */
 #pragma once

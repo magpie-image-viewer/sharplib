@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tests of Pan Diff Blobs (src/pdiff.cpp: sharp_pdiff_*): a synthetic burst whose background is panned by a whole
+/* Tests of Pan Diff Blobs (src/pdiff_core.cpp: sharp_pdiff_*): a synthetic burst whose background is panned by a whole
  * number of pixels per frame and which carries a square patch held at one place in the image (the subject the
  * photographer follows). Checks: the pan is recovered; the held patch is the one blob of every frame, with one id;
  * a seed on it gives a target track that stays on it (state ok); a patch that disappears gives held then lost

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tests of Point Trails and Motion Blobs (src/klt.cpp: sharp_klt_*): a synthetic burst panned by a large shift per
+/* Tests of Point Trails and Motion Blobs (src/klt_core.cpp: sharp_klt_*): a synthetic burst panned by a large shift per
  * frame gives the shift as the background step and no blob; the same burst with a patch held still by the pan gives a
  * blob on the patch in every frame with one id (held = 1); a still background with a patch that moves gives a blob
  * moving with the patch and a zero background; the default parameters are the documented ones; hostile arguments

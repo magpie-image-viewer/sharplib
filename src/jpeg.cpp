@@ -27,7 +27,7 @@ TJ &tj()
 }
 
 /* SHARP_JPEG=turbo forces the turbojpeg decode (for comparisons); default: the luma crop decoder
- * (jpeg_luma.cpp) with turbojpeg as the fallback for streams it does not support */
+ * (jpeg_luma_core.cpp) with turbojpeg as the fallback for streams it does not support */
 bool use_fast_jpeg()
 {
     static const bool v = [] {

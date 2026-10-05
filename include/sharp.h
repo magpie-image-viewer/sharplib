@@ -689,7 +689,7 @@ SHARP_API int sharp_motion_mh(const uint8_t *a, const uint8_t *b, int width, int
                               sharp_mh_info *info);
 
 /* Point Trails and Motion Blobs (prototype): a multi-frame pyramidal Lucas-Kanade (KLT) point tracker with a
- * background fit per frame step and a grouping of the points that move against the background (src/klt.cpp).
+ * background fit per frame step and a grouping of the points that move against the background (src/klt_core.cpp).
  * Does not touch SHARP_VERSION; absent in older libraries: a caller probes the symbol (sharp_klt_open).
  *   The caller opens a tracker for frames of one size and pushes the grey frames of a burst in order. The
  *   tracker reduces each frame by `reduce`, tracks Shi-Tomasi corners (one per `cell` bucket, so the points
@@ -790,7 +790,7 @@ SHARP_API int sharp_klt_get(const sharp_klt *k, float *x, float *y, float *res, 
                             sharp_klt_blob *blobs);
 SHARP_API void sharp_klt_close(sharp_klt *k);
 
-/* Pan Diff Blobs (prototype): pan-compensated differencing of a burst (src/pdiff.cpp, src/pdiff_assoc.cpp), a
+/* Pan Diff Blobs (prototype): pan-compensated differencing of a burst (src/pdiff_core.cpp, src/pdiff_assoc.cpp), a
  * port of the numpy spike "idea F" of Magpie (mode 2: each frame against the one before it). Does not touch
  * SHARP_VERSION; absent in older libraries: a caller probes the symbol (sharp_pdiff_open).
  *   Per frame step the camera pan is found by phase correlation of the reduced frames (Hann window, sub-pixel

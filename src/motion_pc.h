@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Phase-correlation helpers shared by Block Vectors (motion.cpp) and Point Trails (klt.cpp). */
+/* Phase-correlation helpers shared by Block Vectors (motion.cpp) and Point Trails (klt_core.cpp). */
 #pragma once
 #include <cstddef>
 #include <complex>
