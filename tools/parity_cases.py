@@ -1674,14 +1674,34 @@ def header_structs(text):
     return out
 
 
+def _header_text(include_dir, name, seen=None):
+    """Text of <include_dir>/<name> with every `#include "..."` of the public headers replaced by the text of that
+    header (once each), so the umbrella sharp.h and the per-domain headers under sharp/ read as one."""
+    import re
+
+    seen = set() if seen is None else seen
+    path = os.path.normpath(os.path.join(include_dir, name))
+    if path in seen:
+        return ''
+    seen.add(path)
+    with open(path) as f:
+        text = f.read()
+    base = os.path.dirname(name)
+
+    def sub(m):
+        inc = os.path.normpath(os.path.join(base, m.group(1)))
+        return _header_text(include_dir, inc, seen) if os.path.exists(os.path.join(include_dir, inc)) else ''
+
+    return re.sub(r'^[ \t]*#include\s+"([^"]+)"[^\n]*$', sub, text, flags=re.MULTILINE)
+
+
 def layout_check(include_dir):
-    """Compile a C probe against <include_dir>/sharp.h that prints sizeof and offsetof of every field of every
+    """Compile a C probe against <include_dir>/sharp.h (and the sharp/*.h it includes) that prints sizeof and offsetof of every field of every
     structure of the header, and compare with the ctypes structures of the DSL. Prints `OK <struct> <size>` or
     `BAD <struct> <field> ...` per structure; returns the number of bad structures (0 = the DSL matches the header)."""
     import subprocess
 
-    with open(os.path.join(include_dir, 'sharp.h')) as f:
-        hs = header_structs(f.read())
+    hs = header_structs(_header_text(include_dir, 'sharp.h'))
     dsl = {_c_name(k): v for k, v in _STRUCTS.items()}
     lines = ['#include <stdio.h>', '#include <stddef.h>', '#include "sharp.h"', 'int main(void) {']
     for s, names in hs.items():
