@@ -517,7 +517,7 @@ static void test_mask_isa_and_debug()
         }
         CHECK(bad == 0, "isa %d: %d debug tiles under half band", isa, bad);
         CHECK(d.n_tiles > 0 && d.n_points > 0, "isa %d: empty debug capture", isa);
-        sharp_debug_free(&d);
+        sharp_free_debug(&d);
         if (!have_ref) {
             ref = f;
             have_ref = true;

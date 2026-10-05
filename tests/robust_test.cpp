@@ -448,11 +448,11 @@ static void test_nan()
                 CHECK(rc == SHARP_E_ARG, "%s: %s at (%d, %d): rc %d", in, bad_name[b], p[0], p[1], rc);
                 sharp_debug d;
                 memset(&d, 0x5a, sizeof d);
-                rc = sharp_measure_debug_f32(img.data(), W, H, W, box, 1600.0f, &f, &d);
+                rc = t_debug_f32(img.data(), W, H, W, box, 1600.0f, &f, &d);
                 CHECK(rc == SHARP_E_ARG, "%s: debug, %s at (%d, %d): rc %d", in, bad_name[b], p[0], p[1], rc);
                 const sharp_debug z{};
                 CHECK(!memcmp(&d, &z, sizeof d), "%s: debug struct not zeroed on rejection", in);
-                sharp_debug_free(&d);
+                sharp_free_debug(&d);
             }
         /* non-finite pixels outside the analysed region: never read, the result equals the clean one */
         {
@@ -484,9 +484,9 @@ static void test_nan()
             rc = t_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
             CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: huge %g: rc %d", in, hv, rc);
             sharp_debug d;
-            rc = sharp_measure_debug_f32(img.data(), W, H, W, box, 1600.0f, &f, &d);
+            rc = t_debug_f32(img.data(), W, H, W, box, 1600.0f, &f, &d);
             CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: debug, huge %g: rc %d", in, hv, rc);
-            sharp_debug_free(&d);
+            sharp_free_debug(&d);
             for (auto &v : img) v *= hv / 255.0f; /* the whole image scaled up */
             rc = t_measure_f32(img.data(), W, H, W, box, 1600.0f, &f);
             CHECK(rc == SHARP_OK || rc == SHARP_E_ARG, "%s: scaled %g: rc %d", in, hv, rc);
@@ -573,12 +573,12 @@ static void test_api()
                [&](const void *p, int w, int h, ptrdiff_t s) {
                    return t_measure_f32((const float *)p, w, h, s, box, iso, &f);
                });
-    bad_images("sharp_measure_debug_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
-        return sharp_measure_debug_u8((const uint8_t *)p, w, h, s, box, iso, &f, &dbg);
+    bad_images("sharp_measure_debug (u8)", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
+        return t_debug_u8((const uint8_t *)p, w, h, s, box, iso, &f, &dbg);
     });
-    bad_images("sharp_measure_debug_f32", imgf.data(), W, H, W, sizeof(float), true,
+    bad_images("sharp_measure_debug (f32)", imgf.data(), W, H, W, sizeof(float), true,
                [&](const void *p, int w, int h, ptrdiff_t s) {
-                   return sharp_measure_debug_f32((const float *)p, w, h, s, box, iso, &f, &dbg);
+                   return t_debug_f32((const float *)p, w, h, s, box, iso, &f, &dbg);
                });
     bad_images("sharp_measure_mask_u8", img.data(), W, H, W, 1, true, [&](const void *p, int w, int h, ptrdiff_t s) {
         return sharp_measure_mask_u8((const uint8_t *)p, w, h, s, mask.data(), iso, &sf);
@@ -609,10 +609,10 @@ static void test_api()
     EXPECT_ARG(t_measure_u8(img.data(), W, H, W, box, iso, nullptr));
     EXPECT_ARG(t_measure_f32(imgf.data(), W, H, W, nullptr, iso, &f));
     EXPECT_ARG(t_measure_f32(imgf.data(), W, H, W, box, iso, nullptr));
-    EXPECT_ARG(sharp_measure_debug_u8(img.data(), W, H, W, nullptr, iso, &f, &dbg));
-    EXPECT_ARG(sharp_measure_debug_u8(img.data(), W, H, W, box, iso, nullptr, &dbg));
-    EXPECT_ARG(sharp_measure_debug_u8(img.data(), W, H, W, box, iso, &f, nullptr));
-    EXPECT_ARG(sharp_measure_debug_f32(imgf.data(), W, H, W, box, iso, &f, nullptr));
+    EXPECT_ARG(t_debug_u8(img.data(), W, H, W, nullptr, iso, &f, &dbg));
+    EXPECT_ARG(t_debug_u8(img.data(), W, H, W, box, iso, nullptr, &dbg));
+    EXPECT_ARG(t_debug_u8(img.data(), W, H, W, box, iso, &f, nullptr));
+    EXPECT_ARG(t_debug_f32(imgf.data(), W, H, W, box, iso, &f, nullptr));
     EXPECT_ARG(sharp_measure_mask_u8(img.data(), W, H, W, nullptr, iso, &sf));
     EXPECT_ARG(sharp_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, nullptr));
     EXPECT_ARG(sharp_measure_mask_debug_u8(img.data(), W, H, W, mask.data(), iso, &sf, nullptr));
@@ -697,16 +697,16 @@ static void test_api()
         ra = t_measure_f32(upf.data(), W, H, S, box, iso, &a);
         rb = t_measure_f32(topf, W, H, -S, box, iso, &b);
         CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "f32 pad %d, stride -%d: rc %d %d", pad, S, ra, rb);
-        ra = sharp_measure_debug_u8(up.data(), W, H, S, box, iso, &a, &dbg);
-        sharp_debug_free(&dbg);
-        rb = sharp_measure_debug_u8(top, W, H, -S, box, iso, &b, &dbg);
-        sharp_debug_free(&dbg);
+        ra = t_debug_u8(up.data(), W, H, S, box, iso, &a, &dbg);
+        sharp_free_debug(&dbg);
+        rb = t_debug_u8(top, W, H, -S, box, iso, &b, &dbg);
+        sharp_free_debug(&dbg);
         CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "debug u8 pad %d, stride -%d: rc %d %d", pad, S, ra,
               rb);
-        ra = sharp_measure_debug_f32(upf.data(), W, H, S, box, iso, &a, &dbg);
-        sharp_debug_free(&dbg);
-        rb = sharp_measure_debug_f32(topf, W, H, -S, box, iso, &b, &dbg);
-        sharp_debug_free(&dbg);
+        ra = t_debug_f32(upf.data(), W, H, S, box, iso, &a, &dbg);
+        sharp_free_debug(&dbg);
+        rb = t_debug_f32(topf, W, H, -S, box, iso, &b, &dbg);
+        sharp_free_debug(&dbg);
         CHECK(ra == SHARP_OK && rb == SHARP_OK && same_bits(a, b), "debug f32 pad %d, stride -%d: rc %d %d", pad, S, ra,
               rb);
         sharp_subject_features ma, mb;
@@ -847,9 +847,9 @@ static void test_nomem()
         rc = t_measure_f32(imgf.data(), W, H, W, box, iso, &f);
         CHECK(rc == SHARP_E_NOMEM, "nomem f32: rc %d", rc);
         sharp_debug dbg;
-        rc = sharp_measure_debug_u8(img.data(), W, H, W, box, iso, &f, &dbg);
+        rc = t_debug_u8(img.data(), W, H, W, box, iso, &f, &dbg);
         CHECK(rc == SHARP_E_NOMEM && zero_debug(dbg), "nomem debug u8: rc %d (debug buffers must be released)", rc);
-        rc = sharp_measure_debug_f32(imgf.data(), W, H, W, box, iso, &f, &dbg);
+        rc = t_debug_f32(imgf.data(), W, H, W, box, iso, &f, &dbg);
         CHECK(rc == SHARP_E_NOMEM && zero_debug(dbg), "nomem debug f32: rc %d (debug buffers must be released)", rc);
         sharp_subject_features sf;
         rc = sharp_measure_mask_u8(img.data(), W, H, W, mask.data(), iso, &sf);
@@ -874,9 +874,9 @@ static void test_nomem()
         setrlimit(RLIMIT_AS, &old_lim);
         rc = t_measure_u8(img.data(), W, H, W, box, iso, &f);
         CHECK(rc == SHARP_OK, "u8 after the limit: rc %d", rc);
-        rc = sharp_measure_debug_f32(imgf.data(), W, H, W, box, iso, &f, &dbg);
+        rc = t_debug_f32(imgf.data(), W, H, W, box, iso, &f, &dbg);
         CHECK(rc == SHARP_OK, "debug f32 after the limit: rc %d", rc);
-        if (rc == SHARP_OK) sharp_debug_free(&dbg);
+        if (rc == SHARP_OK) sharp_free_debug(&dbg);
         rc = sharp_cr3_jpeg(path, &buf);
         CHECK(rc == SHARP_OK && buf, "cr3_jpeg after the limit: rc %d", rc);
         sharp_free_blob(buf);

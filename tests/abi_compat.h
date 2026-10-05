@@ -69,6 +69,21 @@ static inline ic_status t_measure_f32(const float *p, int w, int h, ptrdiff_t st
     ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
     return sharp_measure(&im, box ? &b : nullptr, iso, out);
 }
+/* sharp_measure_debug over the old argument list */
+static inline ic_status t_debug_u8(const uint8_t *p, int w, int h, ptrdiff_t stride, const int box[4], float iso,
+                                   sharp_features *out, sharp_debug *dbg)
+{
+    ic_image im = t_grey_u8(p, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_measure_debug(&im, box ? &b : nullptr, iso, out, dbg);
+}
+static inline ic_status t_debug_f32(const float *p, int w, int h, ptrdiff_t stride, const int box[4], float iso,
+                                    sharp_features *out, sharp_debug *dbg)
+{
+    ic_image im = t_grey_f32(p, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_measure_debug(&im, box ? &b : nullptr, iso, out, dbg);
+}
 /* sharp_measure_jpeg over the old argument list */
 static inline ic_status t_measure_jpeg(const void *jpeg, size_t size, const int box[4], float iso, sharp_features *out)
 {

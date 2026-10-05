@@ -83,7 +83,7 @@ SHARP_API const char *sharp_last_error(void) { return ic::last_error(); }
 
 /* TEMPORARY, removed with the last ABI 4 commit: bit n is set when domain n of tools/parity_cases.py DOMAINS has
  * its ABI 4 form, so the parity adapter can drive a library that is part way through the conversion. */
-SHARP_API int32_t sharp_abi4_wip(void) { return 7; }
+SHARP_API int32_t sharp_abi4_wip(void) { return 15; }
 
 SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset)
 {
@@ -242,55 +242,46 @@ SHARP_API ic_status sharp_measure(const ic_image *img, const ic_box *box, float 
     });
 }
 
-SHARP_API int sharp_debug_version(void) { return SHARP_DEBUG_VERSION; }
-
-SHARP_API void sharp_debug_free(sharp_debug *dbg)
+SHARP_API void sharp_free_debug(sharp_debug *dbg)
 {
     if (dbg) debug_release(dbg);
 }
 
-/* sharp_measure_u8 / _f32 with the debug kernel: the same region, conversion and measurement */
-SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4],
-                                     float iso, sharp_features *out, sharp_debug *dbg)
+/* sharp_measure with the debug kernel: the same region, conversion and measurement */
+SHARP_API ic_status sharp_measure_debug(const ic_image *img, const ic_box *box, float iso, sharp_features *out,
+                                        sharp_debug *dbg)
 {
     if (dbg) memset(dbg, 0, sizeof *dbg);
-    if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
-    const int rc = api_guard([&] {
+    const ic_status rc = ic::api_guard([&]() -> ic_status {
+        ic::require(img && box && out && dbg, "null argument");
+        const IBox ib(box);
         init_features(out);
         int b[4], R[4];
-        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
+        if (img->pixel == IC_U8) {
+            auto v = view_of<const uint8_t>(img, IC_GREY);
+            if (!region(v.width, v.height, ib.v, b, R)) return to_status(SHARP_E_SMALL);
+            int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
+            out->box = ic_box{b[0], b[1], b[2], b[3]};
+            const int W = R[2] - R[0], H = R[3] - R[1];
+            TLS &t = tls();
+            if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
+            table_for(current_isa())->to_f32(v.data + (ptrdiff_t)R[1] * v.stride + R[0], v.stride, W, H, t.Y.data());
+            return to_status(measure_crop_debug(W, H, R, bx, iso, out, dbg));
+        }
+        auto v = view_of<const float>(img, IC_GREY);
+        if (!region(v.width, v.height, ib.v, b, R)) return to_status(SHARP_E_SMALL);
+        if (!region_finite(v.data, v.stride, R)) return to_status(SHARP_E_ARG);
         int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-        memcpy(&out->box, b, sizeof(int) * 4);
-        const int W = R[2] - R[0], H = R[3] - R[1];
-        TLS &t = tls();
-        if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
-        table_for(current_isa())->to_f32(img + (ptrdiff_t)R[1] * stride + R[0], stride, W, H, t.Y.data());
-        return measure_crop_debug(W, H, R, bx, iso, out, dbg);
-    });
-    if (rc != SHARP_OK) debug_release(dbg);
-    return rc;
-}
-
-SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride, const int box[4],
-                                      float iso, sharp_features *out, sharp_debug *dbg)
-{
-    if (dbg) memset(dbg, 0, sizeof *dbg);
-    if (!image_ok(img, width, height, stride, 1) || !box || !out || !dbg) return SHARP_E_ARG;
-    const int rc = api_guard([&] {
-        init_features(out);
-        int b[4], R[4];
-        if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
-        if (!region_finite(img, stride, R)) return SHARP_E_ARG;
-        int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
-        memcpy(&out->box, b, sizeof(int) * 4);
+        out->box = ic_box{b[0], b[1], b[2], b[3]};
         const int W = R[2] - R[0], H = R[3] - R[1];
         TLS &t = tls();
         if (t.Y.size() < (size_t)W * H) t.Y.resize((size_t)W * H);
         for (int y = 0; y < H; y++)
-            memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
-        return measure_crop_debug(W, H, R, bx, iso, out, dbg);
+            memcpy(t.Y.data() + (size_t)y * W, v.data + (ptrdiff_t)(R[1] + y) * v.stride + R[0],
+                   sizeof(float) * (size_t)W);
+        return to_status(measure_crop_debug(W, H, R, bx, iso, out, dbg));
     });
-    if (rc != SHARP_OK) debug_release(dbg);
+    if (rc != IC_OK && dbg) debug_release(dbg);
     return rc;
 }
 

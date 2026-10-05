@@ -395,8 +395,11 @@ class Abi3:
         rc = fn(_p(a), a.shape[1], a.shape[0], _rowstride(a), C.addressof(b), iso, _sref(f), _sref(d))
         out = dict(rc=np.int32(rc), **sdict(f))
         out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
-        self.lib.sharp_debug_free(_sref(d))
+        self._dfree(d)
         return out
+
+    def _dfree(self, d):
+        self.lib.sharp_debug_free(_sref(d))
 
     def _debug_dict(self, d):
         out = sdict(d)
@@ -592,7 +595,7 @@ class Abi3:
         )
         out = dict(rc=np.int32(rc), **sdict(o))
         out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
-        self.lib.sharp_debug_free(_sref(d))
+        self._dfree(d)
         return out
 
     def measure_mask_ex_u8(self, gray, mask, exclude, iso, flags, tiles_cap=4096, with_debug=False):
@@ -621,7 +624,7 @@ class Abi3:
         out.update(struct_columns(MaskTile, C.addressof(tiles) if tiles is not None else 0, n, 'tile.'))
         if with_debug:
             out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
-            self.lib.sharp_debug_free(_sref(d))
+            self._dfree(d)
         return out
 
     # ---- RAW features and denoiser
@@ -961,6 +964,10 @@ SIGS4 = {
         'sharp_free_blob': ('v', 'p'),
         'sharp_measure_cr3_batch': ('i', 'i p p p i p p p'),
     },
+    'debug': {
+        'sharp_measure_debug': ('i', 'p p f p p'),
+        'sharp_free_debug': ('v', 'p'),
+    },
     'jpeg': {
         'sharp_measure_jpeg': ('i', 'p z p f p'),
         'sharp_jpeg_size': ('i', 'p z p p'),
@@ -1078,6 +1085,31 @@ class Abi4(Abi3):
         if not self.converted('measure'):
             return super().measure_f32(img, box, iso)
         return self._measure4(img, box, iso)
+
+    # ---- debug domain
+    def _dfree(self, d):
+        if not self.converted('debug'):
+            return super()._dfree(d)
+        self.lib.sharp_free_debug(_sref(d))
+
+    def _debug4(self, img, box, iso):
+        f, d = Features(), Debug()
+        im, b = _img(img), _ibox(box)
+        rc = self.lib.sharp_measure_debug(C.addressof(im), C.addressof(b), iso, _sref(f), _sref(d))
+        out = dict(rc=np.int32(self.legacy(rc)), **sdict(f))
+        out.update({'dbg.' + k: v for k, v in self._debug_dict(d).items()})
+        self._dfree(d)
+        return out
+
+    def measure_debug_u8(self, img, box, iso):
+        if not self.converted('debug'):
+            return super().measure_debug_u8(img, box, iso)
+        return self._debug4(img, box, iso)
+
+    def measure_debug_f32(self, img, box, iso):
+        if not self.converted('debug'):
+            return super().measure_debug_f32(img, box, iso)
+        return self._debug4(img, box, iso)
 
     # ---- JPEG
     def measure_jpeg(self, jpeg, box, iso):

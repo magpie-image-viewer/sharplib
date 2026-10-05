@@ -41,9 +41,9 @@ SHARP_API int sharp_measure_mask_u8(const uint8_t *gray, int width, int height, 
                                     float iso, sharp_subject_features *out);
 
 /* sharp_measure_mask_u8 with the debug kernel: the same features (bit for bit), and *dbg filled as by
- * sharp_measure_debug_u8 for the mask call's region: box = the band's bounding box (crop pixels), tiles =
+ * sharp_measure_debug for the mask call's region: box = the band's bounding box (crop pixels), tiles =
  * only the tiles that met the coverage, points = the outline candidates of the band, features = the
- * kernel's box features on the band. Free with sharp_debug_free. */
+ * kernel's box features on the band. Free with sharp_free_debug. */
 SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
                                           const uint8_t *mask, float iso, sharp_subject_features *out,
                                           sharp_debug *dbg);
@@ -70,7 +70,7 @@ SHARP_API int sharp_measure_mask_debug_u8(const uint8_t *gray, int width, int he
  *            pixels; es_c NaN where the tile did not qualify; occ_frac NaN without rejection or
  *            without candidates); ex->n_tiles gives how many exist (entries beyond tiles_cap are not
  *            written).
- *   dbg:     optional, filled as by sharp_measure_mask_debug_u8; free with sharp_debug_free.
+ *   dbg:     optional, filled as by sharp_measure_mask_debug_u8; free with sharp_free_debug.
  * flags 0 and exclude NULL give exactly sharp_measure_mask_u8's features (bit for bit). */
 #define SHARP_MASK_REJECT 1
 #define SHARP_MASK_KEEP_ALL 2

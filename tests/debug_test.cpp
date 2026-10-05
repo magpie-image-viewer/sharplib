@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Tests of the debug API (sharp_measure_debug_u8 / _f32, "what the library sees"):
+/* Tests of the debug API (sharp_measure_debug, "what the library sees"):
  *   - on every available ISA path, the debug call's features equal the normal call's bit for bit
  *     (all fields except the wall time `ms`), for u8 and f32 input, on synthetic scenes (several noise
  *     levels, landscape and portrait, boxes clipped at the image edge and capped at 1200 px) and, when
@@ -9,7 +9,7 @@
  *     medians are those of the listed tiles, the selected-pixel counts in the edge maps equal the top-10 %
  *     counts of the qualifying tiles, noise_sigma is the median sigma of the used blocks / 0.62, ob_n /
  *     ob_cand / ob_q25 / ob_med come from the listed points, and p = 1 / (1 + exp(-z));
- *   - error returns leave no buffers, and sharp_debug_free releases everything (run under ASan to check).
+ *   - error returns leave no buffers, and sharp_free_debug releases everything (run under ASan to check).
  */
 #include "abi_compat.h"
 #include <algorithm>
@@ -126,8 +126,8 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
     CHECK(d.w == f.crop_w && d.h == f.crop_h && d.x0 >= 0 && d.y0 >= 0 && d.x0 % 2 == 0 && d.y0 % 2 == 0 &&
               d.x0 + d.w <= width && d.y0 + d.h <= height,
           "%s: region %d,%d %dx%d", what, d.x0, d.y0, d.w, d.h);
-    CHECK(d.box[0] + d.x0 == f.box.x0 && d.box[1] + d.y0 == f.box.y0 && d.box[2] + d.x0 == f.box.x1 &&
-              d.box[3] + d.y0 == f.box.y1,
+    CHECK(d.box.x0 + d.x0 == f.box.x0 && d.box.y0 + d.y0 == f.box.y0 && d.box.x1 + d.x0 == f.box.x1 &&
+              d.box.y1 + d.y0 == f.box.y1,
           "%s: crop box vs image box", what);
     CHECK(d.crop != nullptr && d.edge_c != nullptr && d.edge_n != nullptr, "%s: buffers missing", what);
     CHECK(same(d.noise_ref, f.noise_ref) && same(d.noise_sigma, f.noise_sigma), "%s: noise copy", what);
@@ -173,7 +173,7 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
             for (int i = 0; i < d.n_tiles; i++) {
                 const sharp_debug_tile &t = d.tiles[i];
                 if (t.offset != o) continue;
-                CHECK(t.x0 >= d.box[0] && t.x1 <= d.box[2] && t.y0 >= d.box[1] && t.y1 <= d.box[3] && t.x1 > t.x0 &&
+                CHECK(t.x0 >= d.box.x0 && t.x1 <= d.box.x1 && t.y0 >= d.box.y0 && t.y1 <= d.box.y1 && t.x1 > t.x0 &&
                           t.y1 > t.y0,
                       "%s: tile outside the box", what);
                 if (std::isfinite(t.es_c)) {
@@ -231,7 +231,7 @@ static void check_debug(const char *what, const sharp_features &f, const sharp_d
         std::vector<std::pair<float, float>> sw;
         for (int i = 0; i < d.n_points; i++) {
             const sharp_debug_point &p = d.points[i];
-            CHECK(p.x >= d.box[0] - 1 && p.x <= d.box[2] + 2 && p.y >= d.box[1] - 1 && p.y <= d.box[3] + 2,
+            CHECK(p.x >= d.box.x0 - 1 && p.x <= d.box.x1 + 2 && p.y >= d.box.y0 - 1 && p.y <= d.box.y1 + 2,
                   "%s: point outside the box", what);
             if (p.pass) sw.emplace_back(p.sigma, p.weight);
         }
@@ -280,7 +280,7 @@ static void compare(const char *what, const uint8_t *img, int W, int H, const in
     sharp_features a, b;
     sharp_debug d;
     const int ra = t_measure_u8(img, W, H, W, box, iso, &a);
-    const int rb = sharp_measure_debug_u8(img, W, H, W, box, iso, &b, &d);
+    const int rb = t_debug_u8(img, W, H, W, box, iso, &b, &d);
     CHECK(ra == rb, "%s: rc %d vs %d", name, ra, rb);
     if (ra == SHARP_OK && rb == SHARP_OK) {
         CHECK(same_bits(a, b),
@@ -297,18 +297,18 @@ static void compare(const char *what, const uint8_t *img, int W, int H, const in
                 }
         CHECK(crop_ok, "%s: crop is not the input region", name);
     }
-    sharp_debug_free(&d);
+    sharp_free_debug(&d);
     CHECK(d.crop == nullptr && d.tiles == nullptr && d.points == nullptr, "%s: free left pointers", name);
     std::vector<float> fl((size_t)W * H);
     for (size_t i = 0; i < fl.size(); i++) fl[i] = img[i];
     const int fa = t_measure_f32(fl.data(), W, H, W, box, iso, &a);
-    const int fb = sharp_measure_debug_f32(fl.data(), W, H, W, box, iso, &b, &d);
+    const int fb = t_debug_f32(fl.data(), W, H, W, box, iso, &b, &d);
     CHECK(fa == fb, "%s: f32 rc %d vs %d", name, fa, fb);
     if (fa == SHARP_OK && fb == SHARP_OK) {
         CHECK(same_bits(a, b), "%s: f32 features differ", name);
         check_debug(name, b, d, W, H);
     }
-    sharp_debug_free(&d);
+    sharp_free_debug(&d);
 }
 
 static std::vector<std::string> csv_split(const std::string &line)
@@ -329,7 +329,7 @@ static std::vector<std::string> csv_split(const std::string &line)
 
 int main()
 {
-    printf("sharp %d, debug API %d, best isa %s\n", sharp_version(), sharp_debug_version(),
+    printf("sharp %d, debug struct %d, best isa %s\n", sharp_version(), SHARP_DEBUG_VERSION,
            sharp_isa_name(t_get_isa()));
     struct Case {
         const char *name;
@@ -400,16 +400,16 @@ int main()
         sharp_debug d;
         memset(&d, 0x5a, sizeof d);
         int small[4] = {10, 10, 30, 30};
-        CHECK(sharp_measure_debug_u8(img.data(), 300, 200, 300, small, 0, &f, &d) == SHARP_E_SMALL, "small box rc");
+        CHECK(t_debug_u8(img.data(), 300, 200, 300, small, 0, &f, &d) == SHARP_E_SMALL, "small box rc");
         CHECK(d.crop == nullptr && d.tiles == nullptr && d.edge_c == nullptr && d.n_tiles == 0, "small box: buffers");
-        sharp_debug_free(&d);
-        CHECK(sharp_measure_debug_u8(nullptr, 300, 200, 300, small, 0, &f, &d) == SHARP_E_ARG, "null image rc");
+        sharp_free_debug(&d);
+        CHECK(t_debug_u8(nullptr, 300, 200, 300, small, 0, &f, &d) == SHARP_E_ARG, "null image rc");
         int box[4] = {20, 20, 280, 180};
-        CHECK(sharp_measure_debug_u8(img.data(), 300, 200, 300, box, 0, &f, nullptr) == SHARP_E_ARG, "null dbg rc");
-        sharp_debug_free(nullptr);
+        CHECK(t_debug_u8(img.data(), 300, 200, 300, box, 0, &f, nullptr) == SHARP_E_ARG, "null dbg rc");
+        sharp_free_debug(nullptr);
         for (int i = 0; i < 20; i++) { /* repeated use: every call's buffers released (ASan / leak check) */
-            CHECK(sharp_measure_debug_u8(img.data(), 300, 200, 300, box, 800, &f, &d) == SHARP_OK, "repeat %d", i);
-            sharp_debug_free(&d);
+            CHECK(t_debug_u8(img.data(), 300, 200, 300, box, 800, &f, &d) == SHARP_OK, "repeat %d", i);
+            sharp_free_debug(&d);
         }
     }
 

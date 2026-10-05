@@ -363,7 +363,7 @@ int measure_crop_debug(int W, int H, const int R[4], const int bx[4], float iso,
     d->y0 = R[1];
     d->w = W;
     d->h = H;
-    memcpy(d->box, bx, sizeof(int) * 4);
+    d->box = ic_box{bx[0], bx[1], bx[2], bx[3]};
     d->crop = (float *)malloc(sizeof(float) * (size_t)W * H);
     if (d->crop) memcpy(d->crop, t.Y.data(), sizeof(float) * (size_t)W * H);
     else ok = false;

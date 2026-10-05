@@ -12,17 +12,16 @@ extern "C" {
 
 /* ---------------------------------------------------------------- "what the library sees" (debug API)
  *
- * sharp_measure_debug_u8 / _f32 run exactly the measurement of sharp_measure_u8 / _f32 (same region, same
+ * sharp_measure_debug runs exactly the measurement of sharp_measure (same region, same
  * arithmetic on the same ISA path: *out is bit-identical except for `ms`) and additionally return what the
- * measurement looked at, in buffers owned by the library. Release them with sharp_debug_free. The call
+ * measurement looked at, in buffers owned by the library. Release them with sharp_free_debug. The call
  * overwrites *dbg without freeing what it held; on an error return *dbg holds no buffers (all zero).
  *
  * Coordinates: "crop pixels" are pixels of the analysed region (x0, y0, w, h); crop pixel (i, j) is image
  * pixel (x0 + i, y0 + j). Continuous positions (the outline points) use pixel-edge coordinates, in which
  * pixel i covers [i, i + 1).
  *
- * The debug API is additive: a caller detects it with sharp_debug_version() (absent in libraries built
- * before it) and must check it equals SHARP_DEBUG_VERSION, since sharp_debug embeds sharp_features.
+ * A caller checks sharp_debug.version against SHARP_DEBUG_VERSION, since sharp_debug embeds sharp_features.
  * Version 2 (SHARP_VERSION 3): sharp_features with the texture fields; grain_measured, grain_limit,
  * tex_energy, tex_grain, tex_fallback added; z / terms NaN when p_sharp comes from the texture fallback.
  * Version 3 (independent x / y grid offsets): the fields of version 2 keep their places and meaning for the
@@ -56,7 +55,7 @@ typedef struct sharp_debug {
     int isa; /* SHARP_ISA_* path that ran */
     /* analysed region (box + 32 px margin, clipped, origin rounded down to even) in input image pixels */
     int x0, y0, w, h;
-    int box[4]; /* measured box (x0, y0, x1, y1) in crop pixels (sharp_features.box is in image pixels) */
+    ic_box box; /* measured box in crop pixels, half-open (sharp_features.box is in image pixels) */
     float *crop; /* w * h grey levels as analysed (row stride w) */
     /* noise */
     float noise_ref, noise_sigma; /* = the features */
@@ -118,13 +117,11 @@ typedef struct sharp_debug {
     int grid_tiles_c[SHARP_DEBUG_MAX_GRIDS], grid_tiles_n[SHARP_DEBUG_MAX_GRIDS]; /* qualifying tiles */
 } sharp_debug;
 
-SHARP_API int sharp_debug_version(void);
-SHARP_API int sharp_measure_debug_u8(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4],
-                                     float iso, sharp_features *out, sharp_debug *dbg);
-/* the _f32 variant rejects non-finite values in the analysed crop with SHARP_E_ARG (dbg stays zeroed) */
-SHARP_API int sharp_measure_debug_f32(const float *img, int width, int height, ptrdiff_t stride, const int box[4],
-                                      float iso, sharp_features *out, sharp_debug *dbg);
-SHARP_API void sharp_debug_free(sharp_debug *dbg);
+/* the f32 form rejects non-finite values in the analysed crop with IC_E_ARG (dbg stays zeroed). img is IC_GREY,
+ * IC_U8 or IC_F32; box is half-open image pixels. On an error return *dbg holds no buffers. */
+SHARP_API ic_status sharp_measure_debug(const ic_image *img, const ic_box *box, float iso, sharp_features *out,
+                                        sharp_debug *dbg);
+SHARP_API void sharp_free_debug(sharp_debug *dbg);
 
 #ifdef __cplusplus
 }
