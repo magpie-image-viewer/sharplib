@@ -234,4 +234,22 @@ static inline ic_status t_klt_push(sharp_klt *k, const uint8_t *frame, int w, in
     return sharp_klt_push(k, frame ? &im : nullptr);
 }
 
+/* the Pan Diff calls over the old argument lists */
+static inline ic_status t_pdiff_push(sharp_pdiff *d, const uint8_t *grey, int w, int h, ptrdiff_t stride,
+                                     const uint8_t *cb, const uint8_t *cr, int cw, int ch, ptrdiff_t cstride)
+{
+    ic_image g = t_grey_u8(grey, w, h, stride), b = t_grey_u8(cb, cw, ch, cstride), r = t_grey_u8(cr, cw, ch, cstride);
+    return sharp_pdiff_push(d, grey ? &g : nullptr, cb ? &b : nullptr, cr ? &r : nullptr);
+}
+static inline ic_status t_pdiff_map(const sharp_pdiff *d, int frame, uint8_t *out, int w, int h, ptrdiff_t stride)
+{
+    ic_image o = t_grey_u8(out, w, h, stride);
+    return sharp_pdiff_map(d, frame, out ? &o : nullptr);
+}
+static inline ic_status t_pdiff_residual(const sharp_pdiff *d, int frame, float *out, int w, int h, ptrdiff_t stride)
+{
+    ic_image o = t_grey_f32(out, w, h, stride);
+    return sharp_pdiff_residual(d, frame, out ? &o : nullptr);
+}
+
 #endif

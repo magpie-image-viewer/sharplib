@@ -992,6 +992,18 @@ SIGS4 = {
         'sharp_mh_params_default': ('i', 'p'),
         'sharp_motion_mh': ('i', 'p p p p p p p p'),
     },
+    'pdiff': {
+        'sharp_pdiff_params_default': ('i', 'p'),
+        'sharp_pdiff_open': ('i', 'i i p p'),
+        'sharp_pdiff_threads': ('i', 'p i'),
+        'sharp_pdiff_push': ('i', 'p p p p'),
+        'sharp_pdiff_seed': ('i', 'p i p'),
+        'sharp_pdiff_seed_auto': ('i', 'p p'),
+        'sharp_pdiff_finish': ('i', 'p p'),
+        'sharp_pdiff_get': ('i', 'p p p p'),
+        'sharp_pdiff_map': ('i', 'p i p'),
+        'sharp_pdiff_residual': ('i', 'p i p'),
+    },
     'klt': {
         'sharp_klt_params_default': ('i', 'p'),
         'sharp_klt_open': ('i', 'i i p p'),
@@ -1530,6 +1542,84 @@ class Abi4(Abi3):
             res.update(struct_columns(KltBlob, C.addressof(blobs), info.blobs, 'blob.'))
         finally:
             self.lib.sharp_klt_close(k)
+        return res
+
+    def pdiff_params_default(self):
+        if not self.converted('pdiff'):
+            return super().pdiff_params_default()
+        p = PdiffParams()
+        self.lib.sharp_pdiff_params_default(_sref(p))
+        return sdict(p)
+
+    def pdiff_run(self, frames, params=None, threads=None, seeds=(), auto_seed=False, chroma=None, residual=False):
+        if not self.converted('pdiff'):
+            return super().pdiff_run(frames, params, threads, seeds, auto_seed, chroma, residual)
+        h, w = frames[0].shape
+        par = None
+        if params is not None:
+            par = PdiffParams()
+            self.lib.sharp_pdiff_params_default(_sref(par))
+            sfill(par, params)
+        d = C.c_void_p()
+        res = {}
+        rc = self.lib.sharp_pdiff_open(w, h, None if par is None else _sref(par), C.addressof(d))
+        res['rc_open'] = np.int32(self.legacy(rc))
+        if rc != 0:
+            return res
+        L = self.legacy
+        try:
+            if threads is not None:
+                res['rc_threads'] = np.int32(L(self.lib.sharp_pdiff_threads(d, threads)))
+            rcs = []
+            for i, f in enumerate(frames):
+                g = _contig(f, np.uint8)
+                gi = _img(g)
+                if chroma is None:
+                    rcs.append(L(self.lib.sharp_pdiff_push(d, C.addressof(gi), None, None)))
+                else:
+                    cb, cr = _contig(chroma[i][0], np.uint8), _contig(chroma[i][1], np.uint8)
+                    bi, ri = _img(cb), _img(cr)
+                    rcs.append(L(self.lib.sharp_pdiff_push(d, C.addressof(gi), C.addressof(bi), C.addressof(ri))))
+            res['rc_push'] = np.array(rcs, np.int32)
+            if auto_seed:
+                bx = np.zeros(4, np.float32)
+                res['rc_seed_auto'] = np.int32(L(self.lib.sharp_pdiff_seed_auto(d, _p(bx))))
+                res['seed_auto_box'] = bx
+            res['rc_seed'] = np.array(
+                [L(self.lib.sharp_pdiff_seed(d, fr, C.addressof(_fbox(b)))) for fr, b in seeds], np.int32
+            )
+            info = PdiffInfo()
+            res['rc_finish'] = np.int32(L(self.lib.sharp_pdiff_finish(d, _sref(info))))
+            res.update({'info.' + n: v for n, v in sdict(info).items()})
+            nf, nb, nt = info.frames, info.blobs, info.targets
+            fr, bl, tg = (PdiffFrame * max(nf, 1))(), (PdiffBlob * max(nb, 1))(), (PdiffTarget * max(nt * nf, 1))()
+            res['rc_get'] = np.int32(L(self.lib.sharp_pdiff_get(d, C.addressof(fr), C.addressof(bl), C.addressof(tg))))
+            res.update(struct_columns(PdiffFrame, C.addressof(fr), nf, 'frame.'))
+            res.update(struct_columns(PdiffBlob, C.addressof(bl), nb, 'blob.'))
+            res.update(struct_columns(PdiffTarget, C.addressof(tg), nt * nf, 'target.'))
+            if info.map_w:
+                maps = np.zeros((nf, info.map_h, info.map_w), np.uint8)
+                mrc = []
+                for i in range(nf):
+                    mi = _img(maps[i])
+                    mrc.append(L(self.lib.sharp_pdiff_map(d, i, C.addressof(mi))))
+                res['rc_map'] = np.array(mrc, np.int32)
+                res['map'] = maps
+            if residual:
+                rr, hashes, sums, maxs = [], [], [], []
+                for i in range(nf):
+                    r = np.zeros((h, w), np.float32)
+                    ri = _img(r)
+                    rr.append(L(self.lib.sharp_pdiff_residual(d, i, C.addressof(ri))))
+                    hashes.append(np.frombuffer(hashlib.sha256(r.tobytes()).digest(), np.uint8))
+                    sums.append(r.astype(np.float64).sum())
+                    maxs.append(r.max())
+                res.update(
+                    rc_residual=np.array(rr, np.int32), residual_sha256=np.stack(hashes),
+                    residual_sum=np.array(sums, np.float64), residual_max=np.array(maxs, np.float32),
+                )  # fmt: skip
+        finally:
+            self.lib.sharp_pdiff_close(d)
         return res
 
 

@@ -30,11 +30,12 @@ bool params_ok(const sharp_pdiff_params &p)
 
 } // namespace
 
-extern "C" SHARP_API int sharp_pdiff_version(void) { return SHARP_PDIFF_VERSION; }
-
-extern "C" SHARP_API void sharp_pdiff_params_default(sharp_pdiff_params *p)
+extern "C" SHARP_API ic_status sharp_pdiff_params_default(sharp_pdiff_params *p)
 {
-    if (!p) return;
+    if (!p) {
+        ic::set_error("null argument");
+        return IC_E_ARG;
+    }
     p->pan_reduce = 2;
     p->hyps = 1;
     p->pan_min_z = 0.f;
@@ -71,9 +72,10 @@ extern "C" SHARP_API void sharp_pdiff_params_default(sharp_pdiff_params *p)
     p->exit_x = 0.65f;
     p->exit_tol = 0.0183f;
     p->exit_reacq = 1.f;
+    return IC_OK;
 }
 
-extern "C" SHARP_API int sharp_pdiff_open(int width, int height, const sharp_pdiff_params *params, sharp_pdiff **out)
+static int pdiff_open(int width, int height, const sharp_pdiff_params *params, sharp_pdiff **out)
 {
     if (!out) return SHARP_E_ARG;
     *out = nullptr;
@@ -106,15 +108,15 @@ extern "C" SHARP_API int sharp_pdiff_open(int width, int height, const sharp_pdi
     }
 }
 
-extern "C" SHARP_API int sharp_pdiff_threads(sharp_pdiff *d, int threads)
+static int pdiff_threads(sharp_pdiff *d, int threads)
 {
-    if (!d || threads < 0 || threads > 64 || d->nframes > 0 || d->finished) return SHARP_E_ARG;
-    d->threads = threads;
+    if (!d || threads > 64 || d->nframes > 0 || d->finished) return SHARP_E_ARG;
+    d->threads = threads < 0 ? 0 : threads;
     return SHARP_OK;
 }
 
-extern "C" SHARP_API int sharp_pdiff_push(sharp_pdiff *d, const uint8_t *grey, ptrdiff_t stride, const uint8_t *cb,
-                                          const uint8_t *cr, int cw, int ch, ptrdiff_t cstride)
+static int pdiff_push(sharp_pdiff *d, const uint8_t *grey, ptrdiff_t stride, const uint8_t *cb, const uint8_t *cr,
+                      int cw, int ch, ptrdiff_t cstride)
 {
     if (!d || !grey || d->finished) return SHARP_E_ARG;
     const ptrdiff_t as = stride < 0 ? -stride : stride;
@@ -138,7 +140,7 @@ extern "C" SHARP_API int sharp_pdiff_push(sharp_pdiff *d, const uint8_t *grey, p
     }
 }
 
-extern "C" SHARP_API int sharp_pdiff_seed(sharp_pdiff *d, int frame, const float box[4])
+static int pdiff_seed(sharp_pdiff *d, int frame, const float box[4])
 {
     if (!d || !box || d->finished || frame < 0 || (int)d->seeds.size() >= SHARP_PDIFF_MAX_SEEDS) return SHARP_E_ARG;
     for (int i = 0; i < 4; i++)
@@ -152,7 +154,7 @@ extern "C" SHARP_API int sharp_pdiff_seed(sharp_pdiff *d, int frame, const float
     return SHARP_OK;
 }
 
-extern "C" SHARP_API int sharp_pdiff_seed_auto(sharp_pdiff *d, float box_out[4])
+static int pdiff_seed_auto(sharp_pdiff *d, float box_out[4])
 {
     if (!d || !box_out || d->finished || d->nframes < (d->P.min3 ? 4 : 3) ||
         (int)d->seeds.size() >= SHARP_PDIFF_MAX_SEEDS)
@@ -183,10 +185,10 @@ extern "C" SHARP_API int sharp_pdiff_seed_auto(sharp_pdiff *d, float box_out[4])
     box_out[1] = best->box.y0;
     box_out[2] = best->box.x1;
     box_out[3] = best->box.y1;
-    return sharp_pdiff_seed(d, 0, box_out);
+    return pdiff_seed(d, 0, box_out);
 }
 
-extern "C" SHARP_API int sharp_pdiff_finish(sharp_pdiff *d, sharp_pdiff_info *info)
+static int pdiff_finish(sharp_pdiff *d, sharp_pdiff_info *info)
 {
     if (!d || !info || d->nframes < 2) return SHARP_E_ARG;
     for (const auto &sd : d->seeds)
@@ -213,8 +215,8 @@ extern "C" SHARP_API int sharp_pdiff_finish(sharp_pdiff *d, sharp_pdiff_info *in
     }
 }
 
-extern "C" SHARP_API int sharp_pdiff_get(const sharp_pdiff *d, sharp_pdiff_frame *frames, sharp_pdiff_blob *blobs,
-                                         sharp_pdiff_target *target)
+static int pdiff_get(const sharp_pdiff *d, sharp_pdiff_frame *frames, sharp_pdiff_blob *blobs,
+                     sharp_pdiff_target *target)
 {
     if (!d || !d->finished) return SHARP_E_ARG;
     if (frames && !d->frames.empty())
@@ -225,7 +227,7 @@ extern "C" SHARP_API int sharp_pdiff_get(const sharp_pdiff *d, sharp_pdiff_frame
     return SHARP_OK;
 }
 
-extern "C" SHARP_API int sharp_pdiff_map(const sharp_pdiff *d, int frame, uint8_t *out, ptrdiff_t stride)
+static int pdiff_map(const sharp_pdiff *d, int frame, uint8_t *out, ptrdiff_t stride)
 {
     if (!d || !out || !d->finished || d->P.keep_maps < 1 || frame < 0 || frame >= d->nframes) return SHARP_E_ARG;
     if (stride == PTRDIFF_MIN || (stride < 0 ? -stride : stride) < d->map_w) return SHARP_E_ARG;
@@ -234,7 +236,7 @@ extern "C" SHARP_API int sharp_pdiff_map(const sharp_pdiff *d, int frame, uint8_
     return SHARP_OK;
 }
 
-extern "C" SHARP_API int sharp_pdiff_residual(const sharp_pdiff *d, int frame, float *out, ptrdiff_t stride)
+static int pdiff_residual(const sharp_pdiff *d, int frame, float *out, ptrdiff_t stride)
 {
     if (!d || !out || !d->finished || d->P.keep_maps < 2 || frame < 0 || frame >= d->nframes) return SHARP_E_ARG;
     if (stride == PTRDIFF_MIN || (stride < 0 ? -stride : stride) < d->W) return SHARP_E_ARG;
@@ -244,3 +246,72 @@ extern "C" SHARP_API int sharp_pdiff_residual(const sharp_pdiff *d, int frame, f
 }
 
 extern "C" SHARP_API void sharp_pdiff_close(sharp_pdiff *d) { delete d; }
+
+extern "C" SHARP_API ic_status sharp_pdiff_open(int32_t width, int32_t height, const sharp_pdiff_params *params,
+                                                sharp_pdiff **out)
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(pdiff_open(width, height, params, out)); });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_threads(sharp_pdiff *d, int32_t threads)
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(pdiff_threads(d, threads)); });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_push(sharp_pdiff *d, const ic_image *grey, const ic_image *cb,
+                                                const ic_image *cr)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(d && grey, "null argument");
+        const auto g = sharp::view_of<uint8_t>(grey, IC_GREY);
+        ic::require(g.width == d->W && g.height == d->H, "the frame differs in size from the tracker's");
+        ic::require((cb == nullptr) == (cr == nullptr), "give both chroma planes or neither");
+        if (!cb) return sharp::to_status(pdiff_push(d, g.data, g.stride, nullptr, nullptr, 0, 0, 0));
+        const auto b = sharp::view_of<uint8_t>(cb, IC_GREY);
+        const auto r = sharp::view_of<uint8_t>(cr, IC_GREY);
+        ic::require(b.width == r.width && b.height == r.height && b.stride == r.stride && b.stride > 0,
+                    "the chroma planes must match and have a positive stride");
+        return sharp::to_status(pdiff_push(d, g.data, g.stride, b.data, r.data, b.width, b.height, b.stride));
+    });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_seed(sharp_pdiff *d, int32_t frame, const float box[4])
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(pdiff_seed(d, frame, box)); });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_seed_auto(sharp_pdiff *d, float box_out[4])
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(pdiff_seed_auto(d, box_out)); });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_finish(sharp_pdiff *d, sharp_pdiff_info *info)
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(pdiff_finish(d, info)); });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_get(const sharp_pdiff *d, sharp_pdiff_frame *frames, sharp_pdiff_blob *blobs,
+                                               sharp_pdiff_target *target)
+{
+    return ic::api_guard([&]() -> ic_status { return sharp::to_status(pdiff_get(d, frames, blobs, target)); });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_map(const sharp_pdiff *d, int32_t frame, const ic_image *out)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(d && out, "null argument");
+        const auto v = sharp::view_of<uint8_t>(out, IC_GREY);
+        ic::require(v.width == d->map_w && v.height == d->map_h, "the output image must be map_w x map_h");
+        return sharp::to_status(pdiff_map(d, frame, v.data, v.stride));
+    });
+}
+
+extern "C" SHARP_API ic_status sharp_pdiff_residual(const sharp_pdiff *d, int32_t frame, const ic_image *out)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(d && out, "null argument");
+        const auto v = sharp::view_of<float>(out, IC_GREY);
+        ic::require(v.width == d->W && v.height == d->H, "the output image must be width x height");
+        return sharp::to_status(pdiff_residual(d, frame, v.data, v.stride));
+    });
+}

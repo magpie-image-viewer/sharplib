@@ -10,8 +10,7 @@ extern "C" {
 #endif
 
 /* Pan Diff Blobs (prototype): pan-compensated differencing of a burst (src/pdiff_core.cpp, src/pdiff_assoc.cpp), a
- * port of the numpy spike "idea F" of Magpie (mode 2: each frame against the one before it). Does not touch
- * SHARP_VERSION; absent in older libraries: a caller probes the symbol (sharp_pdiff_open).
+ * port of the numpy spike "idea F" of Magpie (mode 2: each frame against the one before it).
  *   Per frame step the camera pan is found by phase correlation of the reduced frames (Hann window, sub-pixel
  *   peaks). The strongest `hyps` peaks are hypotheses and the one whose warped previous frame matches the
  *   frame best (lowest gradient-normalised residual on a sample grid) is the pan. The residual is the
@@ -34,7 +33,6 @@ extern "C" {
  *   Order of calls: open, push every frame, optionally seed, finish, get / map / residual, close. All lengths
  *   are input px, the pan is the shift of the background from the previous frame to this one. Scalar
  *   single-thread C++17, deterministic. Not thread safe per handle; handles are independent. */
-#define SHARP_PDIFF_VERSION 2
 #define SHARP_PDIFF_MAX_HYP 4
 #define SHARP_PDIFF_MAX_SEEDS 16
 #define SHARP_PDIFF_FEAT 2 /* values of the per-blob appearance feature: mean Cb, mean Cr (0..255) */
@@ -76,7 +74,7 @@ typedef struct sharp_pdiff_params {
     /* outputs kept */
     int keep_maps; /* 0: none; 1: a downsampled u8 residual map per frame; 2: also the float residual (4 B / px) */
     int map_div; /* the u8 map is the residual averaged over map_div x map_div px (1..16; default 4) */
-    /* added in version 2 (a caller built for version 1 does not know them: probe sharp_pdiff_version) */
+    /* added in version 2 */
     int min3; /* 1: the residual of a frame is the smaller of its residuals against the pan-warped frames before and
                  after it (a ghost of the target on the earlier frame is not a difference on the later one); the
                  frame at either end of the burst, and any pixel one warp had to invent, use the other one only.
@@ -147,52 +145,50 @@ typedef struct sharp_pdiff_target {
     int nmerge; /* blobs in the measurement (0 when held or lost) */
 } sharp_pdiff_target;
 
-SHARP_API int sharp_pdiff_version(void);
-SHARP_API void sharp_pdiff_params_default(sharp_pdiff_params *p);
+SHARP_API ic_status sharp_pdiff_params_default(sharp_pdiff_params *p);
 
-/* sharp_pdiff_open: a tracker for width x height grey frames; params NULL = defaults. Returns SHARP_OK and a
- * handle in *out (free it with sharp_pdiff_close), SHARP_E_ARG, SHARP_E_SMALL (a frame under 64 px on a side
- * or under 16 px on the pan scale) or SHARP_E_NOMEM. */
-SHARP_API int sharp_pdiff_open(int width, int height, const sharp_pdiff_params *params, sharp_pdiff **out);
+/* sharp_pdiff_open: a tracker for width x height grey frames; params NULL = defaults. Returns IC_OK and a
+ * handle in *out (free it with sharp_pdiff_close), IC_E_ARG, IC_E_SMALL (a frame under 64 px on a side
+ * or under 16 px on the pan scale) or IC_E_NOMEM. */
+SHARP_API ic_status sharp_pdiff_open(int32_t width, int32_t height, const sharp_pdiff_params *params,
+                                     sharp_pdiff **out);
 
 /* sharp_pdiff_threads: the number of worker threads of the per-frame stages (pan, residual, blobs); call it after
- * sharp_pdiff_open and before the first sharp_pdiff_push. 0 = auto (the smaller of 8 and the hardware threads, also
- * what a handle gets that never calls this); 1 = the calling thread only; up to 64. The results are identical for
- * every value. Returns SHARP_OK, or SHARP_E_ARG (a count outside 0..64, or a frame pushed already). Absent in
- * libraries older than this export: a caller probes the symbol. */
-SHARP_API int sharp_pdiff_threads(sharp_pdiff *d, int threads);
+ * sharp_pdiff_open and before the first sharp_pdiff_push. threads <= 0 = auto (the smaller of 8 and the hardware
+ * threads, also what a handle gets that never calls this); 1 = the calling thread only; up to 64. The results are
+ * identical for every value. Returns IC_OK, or IC_E_ARG (a count above 64, or a frame pushed already). */
+SHARP_API ic_status sharp_pdiff_threads(sharp_pdiff *d, int32_t threads);
 
-/* sharp_pdiff_push: the next frame (uint8 grey, row stride `stride` bytes, may be negative). cb, cr: optional
- * chroma planes of the same frame (both or neither; uint8, cw x ch, row stride cstride, any size: they are
- * sampled over the frame area) for the blob appearance feature; NULL when not available. Returns SHARP_OK,
- * SHARP_E_ARG (also after sharp_pdiff_finish) or SHARP_E_NOMEM. */
-SHARP_API int sharp_pdiff_push(sharp_pdiff *d, const uint8_t *grey, ptrdiff_t stride, const uint8_t *cb,
-                               const uint8_t *cr, int cw, int ch, ptrdiff_t cstride);
+/* sharp_pdiff_push: the next frame (IC_GREY, IC_U8, the size given to sharp_pdiff_open; the stride may be
+ * negative). cb, cr: optional chroma planes of the same frame (both or neither; IC_GREY, IC_U8, the same size and
+ * a positive stride, any size: they are sampled over the frame area) for the blob appearance feature; NULL when
+ * not available. Returns IC_OK, IC_E_ARG (also after sharp_pdiff_finish) or IC_E_NOMEM. */
+SHARP_API ic_status sharp_pdiff_push(sharp_pdiff *d, const ic_image *grey, const ic_image *cb, const ic_image *cr);
 
-/* sharp_pdiff_seed: ask for a target track from box (x0, y0, x1, y1, input px) on frame `frame`. Before
- * sharp_pdiff_finish; each call adds a track (up to SHARP_PDIFF_MAX_SEEDS, else SHARP_E_ARG); the frame may be
+/* sharp_pdiff_seed: ask for a target track from box (x0, y0, x1, y1, input px, floats) on frame `frame`. Before
+ * sharp_pdiff_finish; each call adds a track (up to SHARP_PDIFF_MAX_SEEDS, else IC_E_ARG); the frame may be
  * pushed already or not. sharp_pdiff_seed_auto: the "largest persistent blob" seed: after at least 3 frames are
  * pushed, the blob of frame 0 with the highest area x mean residual that has a blob again, pan-shifted, within
  * its own size (at least 1.5 % of the frame width) in frames 1 and 2, becomes a seed on frame 0 and its box is
- * written to box_out; SHARP_E_ARG when there is none or fewer than 3 frames. */
-SHARP_API int sharp_pdiff_seed(sharp_pdiff *d, int frame, const float box[4]);
-SHARP_API int sharp_pdiff_seed_auto(sharp_pdiff *d, float box_out[4]);
+ * written to box_out; IC_E_ARG when there is none or fewer than 3 frames. */
+SHARP_API ic_status sharp_pdiff_seed(sharp_pdiff *d, int32_t frame, const float box[4]);
+SHARP_API ic_status sharp_pdiff_seed_auto(sharp_pdiff *d, float box_out[4]);
 
 /* sharp_pdiff_finish: associate the blobs, run the target tracks (when seeded) and fill *info. Needs at least 2
- * frames (SHARP_E_ARG otherwise; a seed frame outside the pushed frames too). No frame can be pushed afterwards. */
-SHARP_API int sharp_pdiff_finish(sharp_pdiff *d, sharp_pdiff_info *info);
+ * frames (IC_E_ARG otherwise; a seed frame outside the pushed frames too). No frame can be pushed afterwards. */
+SHARP_API ic_status sharp_pdiff_finish(sharp_pdiff *d, sharp_pdiff_info *info);
 
 /* sharp_pdiff_get: copy the results out (after sharp_pdiff_finish; every pointer may be NULL to skip it).
  * frames: info.frames records; blobs: info.blobs records, ordered by frame, then by id;
  * target: info.targets x info.frames records, track by track, each in frame order (untouched without seeds). */
-SHARP_API int sharp_pdiff_get(const sharp_pdiff *d, sharp_pdiff_frame *frames, sharp_pdiff_blob *blobs,
-                              sharp_pdiff_target *target);
+SHARP_API ic_status sharp_pdiff_get(const sharp_pdiff *d, sharp_pdiff_frame *frames, sharp_pdiff_blob *blobs,
+                                    sharp_pdiff_target *target);
 
-/* sharp_pdiff_map: the u8 residual map of a frame (keep_maps >= 1): map_w x map_h bytes, 255 at 3 x the level,
- * row stride `stride` bytes. sharp_pdiff_residual: the float residual of a frame (keep_maps = 2): width x
- * height floats, row stride `stride` floats. Return SHARP_OK or SHARP_E_ARG. */
-SHARP_API int sharp_pdiff_map(const sharp_pdiff *d, int frame, uint8_t *out, ptrdiff_t stride);
-SHARP_API int sharp_pdiff_residual(const sharp_pdiff *d, int frame, float *out, ptrdiff_t stride);
+/* sharp_pdiff_map: the u8 residual map of a frame (keep_maps >= 1) into `out` (IC_GREY, IC_U8, exactly map_w x
+ * map_h from the info), 255 at 3 x the level. sharp_pdiff_residual: the float residual of a frame (keep_maps = 2)
+ * into `out` (IC_GREY, IC_F32, exactly width x height). Return IC_OK or IC_E_ARG. */
+SHARP_API ic_status sharp_pdiff_map(const sharp_pdiff *d, int32_t frame, const ic_image *out);
+SHARP_API ic_status sharp_pdiff_residual(const sharp_pdiff *d, int32_t frame, const ic_image *out);
 SHARP_API void sharp_pdiff_close(sharp_pdiff *d);
 
 #ifdef __cplusplus
