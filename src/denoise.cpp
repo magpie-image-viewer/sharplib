@@ -8,7 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <thread>
+#include <imgcore/pool.hpp>
 
 namespace sharp {
 namespace {
@@ -101,8 +101,7 @@ SHARP_API int sharp_raw_denoise_grey(const uint16_t *win, int width, int height,
         }
         j.a = a;
         j.par = p;
-        j.threads = threads == 0 ? (int)std::min(64u, std::max(1u, std::thread::hardware_concurrency()))
-                                 : std::min(threads, 64);
+        j.threads = ic::resolve_threads(threads, 64);
         j.out = out;
         j.out_stride = out_stride;
         /* the odd last row and column (if any) are not part of the analysed window */

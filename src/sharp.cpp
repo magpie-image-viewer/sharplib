@@ -15,16 +15,10 @@
 #include <cstring>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
-#if defined(SHARP_HAVE_X86)
-#if defined(_MSC_VER)
-#include <intrin.h>
-#else
-#include <cpuid.h>
-#endif
-#endif
+#include <imgcore/isa.hpp>
+#include <imgcore/pool.hpp>
 
 #if defined(SHARP_WITH_TURBOJPEG)
 #include <turbojpeg.h>
@@ -54,74 +48,14 @@ namespace {
 
 /* ------------------------------------------------------------------ CPU detection */
 
-#if defined(SHARP_HAVE_X86)
-static void cpuid(int leaf, int sub, unsigned r[4])
-{
-#if defined(_MSC_VER)
-    int t[4];
-    __cpuidex(t, leaf, sub);
-    for (int i = 0; i < 4; i++) r[i] = (unsigned)t[i];
-#else
-    __cpuid_count(leaf, sub, r[0], r[1], r[2], r[3]);
-#endif
-}
-
-static uint64_t xgetbv0()
-{
-#if defined(_MSC_VER)
-    return _xgetbv(0);
-#else
-    unsigned eax, edx;
-    __asm__ volatile("xgetbv" : "=a"(eax), "=d"(edx) : "c"(0));
-    return ((uint64_t)edx << 32) | eax;
-#endif
-}
-#endif
-
-static int detect_best()
-{
-#if defined(SHARP_HAVE_X86)
-    unsigned r[4];
-    cpuid(0, 0, r);
-    if (r[0] < 7) return SHARP_ISA_SCALAR;
-    cpuid(1, 0, r);
-    bool osxsave = (r[2] >> 27) & 1, avx = (r[2] >> 28) & 1;
-    if (!(osxsave && avx)) return SHARP_ISA_SCALAR;
-    uint64_t xcr0 = xgetbv0();
-    if ((xcr0 & 6) != 6) return SHARP_ISA_SCALAR;      /* XMM + YMM state */
-    cpuid(7, 0, r);
-    bool avx2 = (r[1] >> 5) & 1;
-    bool f = (r[1] >> 16) & 1, dq = (r[1] >> 17) & 1, bw = (r[1] >> 30) & 1, vl = (r[1] >> 31) & 1;
-    if (!avx2) return SHARP_ISA_SCALAR;
-    if (f && dq && bw && vl && (xcr0 & 0xe0) == 0xe0)   /* opmask + ZMM state */
-        return SHARP_ISA_AVX512;
-    return SHARP_ISA_AVX2;
-#elif defined(SHARP_HAVE_NEON)
-    return SHARP_ISA_NEON;   /* part of the AArch64 baseline */
-#else
-    return SHARP_ISA_SCALAR;
-#endif
-}
-
+/* detection is imgcore's (ic::best_isa, ic::isa_available); the SHARP_ISA_* constants equal ic::Isa's values */
 static std::atomic<int> g_isa{-1};
 static std::mutex g_mutex;
 
-/* the best path the CPU supports, detected once (a function-local static: its initialisation is
- * thread-safe, so concurrent first calls neither race nor detect twice) */
-static int best_isa()
-{
-    static const int best = detect_best();
-    return best;
-}
+static int best_isa() { return (int)ic::best_isa(); }
 
 /* a path this build and CPU can run: scalar always, the best path and the x86 paths below it */
-static bool isa_ok(int isa)
-{
-    if (isa == SHARP_ISA_SCALAR) return true;
-    const int best = best_isa();
-    if (isa == best) return true;
-    return best <= SHARP_ISA_AVX512 && isa >= SHARP_ISA_SCALAR && isa < best;
-}
+static bool isa_ok(int isa) { return ic::isa_available((ic::Isa)isa); }
 
 /* SHARP_ISA, or SHARP_SIMD when SHARP_ISA is unset: scalar|avx2|avx512|neon or 0..3 */
 static int parse_isa_env()
@@ -1710,38 +1644,13 @@ SHARP_API int sharp_measure_cr3_batch(int n, const char *const *paths, const int
                                       sharp_features *out, int *rc)
 {
     if (n <= 0 || !paths || !boxes || !out) return 0;
-    if (threads <= 0) threads = (int)std::thread::hardware_concurrency();
-    if (threads < 1) threads = 1;
-    if (threads > n) threads = n;
-    std::atomic<int> next{0}, ok{0};
-    auto work = [&]() {
-        for (;;) {
-            int i = next.fetch_add(1);
-            if (i >= n) break;
-            int r = sharp_measure_cr3(paths[i], boxes + 4 * i, isos ? isos[i] : 0.0f, out + i);
-            if (rc) rc[i] = r;
-            if (r == SHARP_OK) ok.fetch_add(1);
-        }
-    };
-    /* work() does not throw (sharp_measure_cr3 is guarded). Starting a thread can (std::system_error at a
-     * thread limit), and a joinable std::thread destroyed during unwinding calls std::terminate: reserve
-     * first, so that emplace_back cannot reallocate, and stop starting threads at the first failure. The
-     * threads already started and this one then share all frames. */
-    std::vector<std::thread> pool;
-    try {
-        pool.reserve((size_t)threads - 1);
-    } catch (...) {
-        threads = 1;
-    }
-    for (int t = 1; t < threads; t++) {
-        try {
-            pool.emplace_back(work);
-        } catch (...) {
-            break;
-        }
-    }
-    work();
-    for (auto &t : pool) t.join();
+    std::atomic<int> ok{0};
+    /* sharp_measure_cr3 is guarded and does not throw; one frame per task */
+    ic::parallel_for(threads, n, [&](int i, int) {
+        int r = sharp_measure_cr3(paths[i], boxes + 4 * i, isos ? isos[i] : 0.0f, out + i);
+        if (rc) rc[i] = r;
+        if (r == SHARP_OK) ok.fetch_add(1);
+    });
     return ok.load();
 }
 

@@ -8,7 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
-#include <thread>
+#include <imgcore/pool.hpp>
 #include <vector>
 
 namespace sharp {
@@ -198,8 +198,7 @@ SHARP_API int sharp_raw_lum_features(const uint16_t *win, int width, int height,
         job.red_row = (cfa >> 1) & 1;
         job.red_col = cfa & 1;
         for (int i = 0; i < 4; i++) job.black[i] = black[i];
-        int nt =
-            threads == 0 ? (int)std::min(4u, std::max(1u, std::thread::hardware_concurrency())) : std::min(threads, 4);
+        int nt = ic::resolve_threads(threads, 4);
         if ((size_t)(job.H / 2) * (size_t)(job.W / 2) < kThreadMinPlane) nt = 1;
         job.threads = nt;
         job.buf = t_raw.get(raw_buf_doubles(job.H, job.W));

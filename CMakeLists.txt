@@ -9,8 +9,17 @@
 #   SHARP_WITH_TURBOJPEG (ON)  link libjpeg-turbo 3 (turbojpeg) for the JPEG / CR3 front ends
 #   SHARP_BUILD_CLI (ON)       build the sharp_cli tool
 #   SHARP_BUILD_TESTS (ON)     build the test executable
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.24)
 project(sharp CXX)
+
+# imgcore: the shared thread pool, ISA detection and FP helper, pinned to a commit.
+# -DFETCHCONTENT_SOURCE_DIR_IMGCORE=<path> builds against a local checkout.
+include(FetchContent)
+set(IMGCORE_GIT_TAG "bec5728bcc1299c776de3eadaacd711f862ecc71" CACHE STRING "imgcore commit to build against")
+FetchContent_Declare(imgcore
+  GIT_REPOSITORY https://github.com/magpie-image-viewer/imgcore.git
+  GIT_TAG ${IMGCORE_GIT_TAG})
+FetchContent_MakeAvailable(imgcore)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -79,15 +88,13 @@ endif()
 # (-DSHARP_AVX512_YMM=1) were about 6 % slower in every stage, so the default stays generic 512-bit,
 # which also runs on Zen 4 and Intel AVX-512 CPUs.
 # No floating-point contraction (fusing a * b + c into an FMA) on any compiler: it would change results between
-# the paths and against numpy. GCC and Clang: -ffp-contract=off. MSVC: /fp:precise does not contract from
-# Visual Studio 2022 (17.0) on (only /fp:contract or /fp:fast do); older versions could under /arch:AVX2, so
-# the ISA units also say #pragma fp_contract(off) (src/fpcontract.h). clang-cl maps /fp:precise to
-# -ffp-contract=on, hence the explicit /clang:-ffp-contract=off.
+# the paths and against numpy. imgcore_strict_fp sets GCC and Clang -ffp-contract=off and MSVC /fp:precise (plus
+# /clang:-ffp-contract=off for clang-cl). MSVC does not contract from Visual Studio 2022 (17.0) on; older versions
+# could under /arch:AVX2, so the ISA units also say #pragma fp_contract(off) (src/fpcontract.h).
+imgcore_library_defaults(sharp)
+imgcore_strict_fp(sharp)
 if(MSVC)
-  target_compile_options(sharp PRIVATE /O2 /fp:precise /EHsc)
-  if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    target_compile_options(sharp PRIVATE /clang:-ffp-contract=off)
-  endif()
+  target_compile_options(sharp PRIVATE /O2 /EHsc)
   if(MSVC_VERSION GREATER_EQUAL 1920) # /Zc:lambda needs Visual Studio 2019 or newer
     target_compile_options(sharp PRIVATE /Zc:lambda)
   endif()
@@ -96,7 +103,7 @@ if(MSVC)
     set_source_files_properties(${SHARP_AVX512_UNITS} PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
   endif()
 else()
-  target_compile_options(sharp PRIVATE -O3 -ffp-contract=off -fno-math-errno -Wall -Wextra)
+  target_compile_options(sharp PRIVATE -O3 -fno-math-errno -Wall -Wextra)
   if(SHARP_X86)
     # the scalar unit stays at the baseline (x86-64 SSE2) so it runs on any CPU
     # -mfma only lets the compiler use the FMA instructions; -ffp-contract=off, repeated after the unit's own

@@ -52,7 +52,7 @@ static inline float mag_of(float re, float im) { return (float)std::sqrt((double
 /* the mean-free, Hann-windowed spectrum of A (w x h floats). pool (optional): the windowing and the transform run on
  * its workers; total (optional): the exact sum of A when the caller knows it (an exact sum does not depend on the
  * order of the additions, so it equals the sequential double sum below) */
-Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, sharp_par::Pool *pool, const double *total)
+Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool, const double *total)
 {
     std::vector<float> a(A.size());
     double ma = 0;
@@ -92,7 +92,7 @@ Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, sharp_par::Pool 
 /* the phase-correlation surface of two spectra of one size: the cross spectrum B conj(A) divided by
  * |B conj(A)| + eps_abs + eps_rel max |B conj(A)|, inverse transformed (h x w floats). pool (optional): the loops
  * and the transform run on its workers; the result is the same */
-std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel, sharp_par::Pool *pool)
+std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel, ic::Pool *pool)
 {
     const int w = A.w, h = A.h;
     using namespace sharp_pocketfft_motion;

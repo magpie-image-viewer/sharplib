@@ -21,7 +21,7 @@
  * The numerics follow the numpy spike in float32 with the same operation order (the FFT differs, and so does the
  * hypothesis choice when hyps > 1). Scalar single-thread C++17 at the baseline ISA, deterministic. */
 #include "motion_pc.h"
-#include "par.h"
+#include <imgcore/pool.hpp>
 #include "pdiff_assoc.h"
 #include "sharp.h"
 
@@ -64,8 +64,7 @@ struct Scratch {
 /* the [1 2 1] / 4 blur of a uint8 grey image (row stride `stride` bytes, may be negative) in both directions, edges
  * replicated, into out (w x h floats), in bands of rows on the pool's workers: each row is blurred down the columns
  * into a row buffer, then along the row */
-void blur_u8(sharp_par::Pool &pool, std::vector<Scratch> &scr, const uint8_t *g, ptrdiff_t stride, int w, int h,
-             float *out)
+void blur_u8(ic::Pool &pool, std::vector<Scratch> &scr, const uint8_t *g, ptrdiff_t stride, int w, int h, float *out)
 {
     const int RB = 16, nb = (h + RB - 1) / RB;
     pool.run(nb, [&](int t, int worker) {
@@ -134,8 +133,8 @@ inline void gradmag_row(const float *up, const float *mid, const float *dn, int 
  * zeroes the border strips of its rows that the warp had to invent (mx columns on the side the shift came from, my
  * rows on top or at the bottom) and copies the rows y % SAMPLE == 0 at every SAMPLE-th column into sub (the level
  * statistics' sample, row-major, (w + SAMPLE - 1) / SAMPLE per row; nullptr: not taken) */
-void residual_map(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *bt, const float *bp, int w, int h,
-                  float sx, float sy, float eps, float *R, float *sub)
+void residual_map(ic::Pool &pool, std::vector<Scratch> &scr, const float *bt, const float *bp, int w, int h, float sx,
+                  float sy, float eps, float *R, float *sub)
 {
     const Warp wp(w, h, sx, sy);
     const int mx = std::min(w, (int)std::ceil(std::fabs(sx)) + 3), my = std::min(h, (int)std::ceil(std::fabs(sy)) + 3);
@@ -219,7 +218,7 @@ void sample_sub(const float *R, int w, int h, float *sub)
  * rb (against the frame after, warped by (bx, by)) is turned in place into the combined residual: the smaller of the
  * two where both warps are valid, the valid one where only one is, 0 where neither is. Pointwise, so the result does
  * not depend on the threads. Then the level statistics' sample is taken. */
-void combine_min3(sharp_par::Pool &pool, const float *rf, bool usef, float fx, float fy, float *rb, bool useb, float bx,
+void combine_min3(ic::Pool &pool, const float *rf, bool usef, float fx, float fy, float *rb, bool useb, float bx,
                   float by, int w, int h, float *sub)
 {
     pool.run((h + BAND - 1) / BAND, [&](int t, int) {
@@ -291,8 +290,8 @@ inline uint32_t fbits(float f)
  * over the bit fields 30..20, 19..8 and 7..0 fix hi bit by bit, and the exact value is the same one an
  * nth_element gives. Every pass counts on the pool's workers (integer counts, so their order is irrelevant). Returns
  * false (nothing set) when a value is negative, infinite or NaN; the caller then sorts. */
-bool rank_pair(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *v, size_t n, size_t k, bool want_lo,
-               float &lo, float &hi)
+bool rank_pair(ic::Pool &pool, std::vector<Scratch> &scr, const float *v, size_t n, size_t k, bool want_lo, float &lo,
+               float &hi)
 {
     const size_t CH = 16384;
     const int nt = (int)((n + CH - 1) / CH);
@@ -360,7 +359,7 @@ bool rank_pair(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *v,
 }
 
 /* numpy.median of the n floats v (not reordered), on the pool when the values allow the counting select */
-float median_pool(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *v, size_t n)
+float median_pool(ic::Pool &pool, std::vector<Scratch> &scr, const float *v, size_t n)
 {
     const size_t m = n / 2;
     float lo, hi;
@@ -404,7 +403,7 @@ struct sharp_pdiff {
     std::vector<float> bp, bt, R, sub, dev, pan_a;
     // the worker pool (made by the first push, from `threads`) and its scratch memory
     int threads = 0; // sharp_pdiff_threads: 0 = auto
-    std::unique_ptr<sharp_par::Pool> pool;
+    std::unique_ptr<ic::Pool> pool;
     std::vector<Scratch> scr;
     void ensure_pool();
     // results
@@ -433,7 +432,7 @@ struct sharp_pdiff {
 namespace {
 
 /* the cells of the mask -> the blobs: see the file header */
-void blobs_of(sharp_par::Pool &pool, std::vector<Scratch> &scr, const float *R, int w, int h, float level,
+void blobs_of(ic::Pool &pool, std::vector<Scratch> &scr, const float *R, int w, int h, float level,
               const sharp_pdiff_params &P, const Chroma &cc, std::vector<Cand> &out)
 {
     const int C = P.cell, gw = w / C, gh = h / C;
@@ -663,9 +662,8 @@ Chroma sharp_pdiff::held() const
 void sharp_pdiff::ensure_pool()
 {
     if (pool) return;
-    int n = threads;
-    if (n <= 0) n = (int)std::min(8u, std::max(1u, std::thread::hardware_concurrency()));
-    pool.reset(new sharp_par::Pool(std::min(n, 64)));
+    /* auto: up to 8 threads; an explicit count up to 64 */
+    pool.reset(new ic::Pool(threads <= 0 ? ic::resolve_threads(0, 8) : ic::resolve_threads(threads, 64)));
     scr.resize((size_t)pool->threads());
 }
 
