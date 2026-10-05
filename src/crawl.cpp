@@ -282,14 +282,8 @@ extern "C" SHARP_API ic_status sharp_crawl_at(const ic_image *rgb, const ic_imag
                                               const ic_image *mask)
 { return crawl_api(rgb, prior, box, grow, dilate, max_side, nullptr, out, mask); }
 
-extern "C" SHARP_API int sharp_crawl_at_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                            const uint8_t *prior, int pw, int ph, const float box[4], float grow,
-                                            float dilate, int max_side, const sharp_defocus_cue *cue,
-                                            sharp_crawl_res *out, uint8_t *mask, int mw, int mh)
-{
-    if (!sharp::image_ok(rgb, width, height, stride, 3) || stride <= 0 || !box || !out) return SHARP_E_ARG;
-    return sharp::api_guard([&] {
-        return crawl_at(rgb, width, height, stride, prior, pw, ph, pw, box, grow, dilate, max_side, cue, out, mask, mw,
-                        mh, mw);
-    });
-}
+extern "C" SHARP_API ic_status sharp_crawl_at_dfx(const ic_image *rgb, const ic_image *prior, const float box[4],
+                                                  float grow, float dilate, int32_t max_side,
+                                                  const sharp_defocus_cue *cue, sharp_crawl_res *out,
+                                                  const ic_image *mask)
+{ return crawl_api(rgb, prior, box, grow, dilate, max_side, cue, out, mask); }

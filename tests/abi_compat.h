@@ -262,4 +262,30 @@ static inline ic_status t_crawl_at(const uint8_t *rgb, int w, int h, ptrdiff_t s
                           mask ? &mi : nullptr);
 }
 
+/* the defocus calls over the old argument lists */
+static inline ic_status t_defocus_map_u8(const uint8_t *gray, int w, int h, ptrdiff_t stride,
+                                         const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
+                                         sharp_defocus_info *info)
+{
+    ic_image im = t_grey_u8(gray, w, h, stride);
+    return sharp_defocus_map(gray ? &im : nullptr, par, sigma, conf, sparse, info);
+}
+static inline ic_status t_subject_dfx_rgb(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const int box[4],
+                                          const uint8_t *seed, const sharp_defocus_cue *cue, sharp_subject *out,
+                                          uint8_t *mask, int *how)
+{
+    ic_image im = t_rgb(rgb, w, h, stride);
+    ic_box b = box ? t_box(box) : ic_box{0, 0, 0, 0};
+    return sharp_subject_dfx_rgb(rgb ? &im : nullptr, box ? &b : nullptr, seed, cue, out, mask, how);
+}
+static inline ic_status t_crawl_at_dfx(const uint8_t *rgb, int w, int h, ptrdiff_t stride, const uint8_t *prior, int pw,
+                                       int ph, const float box[4], float grow, float dilate, int max_side,
+                                       const sharp_defocus_cue *cue, sharp_crawl_res *out, uint8_t *mask, int mw,
+                                       int mh)
+{
+    ic_image im = t_rgb(rgb, w, h, stride), pi = t_grey_u8(prior, pw, ph, pw), mi = t_grey_u8(mask, mw, mh, mw);
+    return sharp_crawl_at_dfx(rgb ? &im : nullptr, prior ? &pi : nullptr, box, grow, dilate, max_side, cue, out,
+                              mask ? &mi : nullptr);
+}
+
 #endif

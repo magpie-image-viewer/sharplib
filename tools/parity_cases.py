@@ -995,6 +995,13 @@ SIGS4 = {
     'crawl': {
         'sharp_crawl_at': ('i', 'p p p f f i p p'),
     },
+    'defocus': {
+        'sharp_crawl_at_dfx': ('i', 'p p p f f i p p p'),
+        'sharp_defocus_params_default': ('i', 'p'),
+        'sharp_defocus_map': ('i', 'p p p p p p'),
+        'sharp_defocus_cue_default': ('i', 'p'),
+        'sharp_subject_dfx_rgb': ('i', 'p p p p p p p'),
+    },
     'pdiff': {
         'sharp_pdiff_params_default': ('i', 'p'),
         'sharp_pdiff_open': ('i', 'i i p p'),
@@ -1626,7 +1633,7 @@ class Abi4(Abi3):
         return res
 
     def crawl_at(self, rgb, prior, box, grow, dilate, max_side, mw, mh, cue=None):
-        if cue is not None or not self.converted('crawl'):
+        if not self.converted('crawl' if cue is None else 'defocus'):
             return super().crawl_at(rgb, prior, box, grow, dilate, max_side, mw, mh, cue)
         a = _contig(rgb, np.uint8)
         ai = _img(a, IC_RGB8)
@@ -1636,11 +1643,70 @@ class Abi4(Abi3):
         mask = np.zeros((mh, mw), np.uint8)
         mi = _img(mask)
         b = _fbox(box)
-        rc = self.lib.sharp_crawl_at(
-            C.addressof(ai), None if pi is None else C.addressof(pi), C.addressof(b), grow, dilate, max_side,
-            _sref(r), C.addressof(mi),
-        )  # fmt: skip
+        pa = None if pi is None else C.addressof(pi)
+        if cue is None:
+            rc = self.lib.sharp_crawl_at(
+                C.addressof(ai), pa, C.addressof(b), grow, dilate, max_side, _sref(r), C.addressof(mi)
+            )  # fmt: skip
+        else:
+            c, keep = self._cue(cue)
+            rc = self.lib.sharp_crawl_at_dfx(
+                C.addressof(ai), pa, C.addressof(b), grow, dilate, max_side, _sref(c), _sref(r), C.addressof(mi)
+            )  # fmt: skip
+            del keep
         return dict(rc=np.int32(self.legacy(rc)), mask=mask, **sdict(r))
+
+    # ---- defocus
+    def defocus_params_default(self):
+        if not self.converted('defocus'):
+            return super().defocus_params_default()
+        p = DefocusParams()
+        self.lib.sharp_defocus_params_default(_sref(p))
+        return sdict(p)
+
+    def defocus_cue_default(self):
+        if not self.converted('defocus'):
+            return super().defocus_cue_default()
+        c = DefocusCue()
+        self.lib.sharp_defocus_cue_default(_sref(c))
+        return sdict(c)
+
+    def defocus_map_u8(self, gray, params=None):
+        if not self.converted('defocus'):
+            return super().defocus_map_u8(gray, params)
+        g = _contig(gray, np.uint8)
+        par = None
+        if params is not None:
+            par = DefocusParams()
+            self.lib.sharp_defocus_params_default(_sref(par))
+            sfill(par, params)
+        step = par.step if par is not None else self.defocus_params_default()['step'].item()
+        gw, gh = g.shape[1] // step, g.shape[0] // step
+        sigma, conf, sparse = (np.zeros((gh, gw), np.float32) for _ in range(3))
+        info = DefocusInfo()
+        gi = _img(g)
+        rc = self.lib.sharp_defocus_map(
+            C.addressof(gi), None if par is None else _sref(par), _p(sigma), _p(conf), _p(sparse), _sref(info)
+        )  # fmt: skip
+        return dict(rc=np.int32(self.legacy(rc)), sigma=sigma, conf=conf, sparse=sparse, **sdict(info))
+
+    def subject_dfx_rgb(self, rgb, box, seed, cue):
+        if not self.converted('defocus'):
+            return super().subject_dfx_rgb(rgb, box, seed, cue)
+        a = _contig(rgb, np.uint8)
+        h, w = a.shape[:2]
+        s = Subject()
+        mask = np.zeros((h, w), np.uint8)
+        sd = None if seed is None else _contig(seed, np.uint8)
+        c, keep = self._cue(cue)
+        how = C.c_int32(-7)
+        im, b = self._rgb_img(a, w, h, 3 * w), _ibox(box)
+        rc = self.lib.sharp_subject_dfx_rgb(
+            C.addressof(im), C.addressof(b), _p(sd), None if c is None else _sref(c), _sref(s), _p(mask),
+            C.addressof(how),
+        )  # fmt: skip
+        del keep
+        return dict(rc=np.int32(self.legacy(rc)), how=np.int32(how.value), mask=mask, **sdict(s))
 
 
 ADAPTERS = {3: Abi4, 4: Abi4}

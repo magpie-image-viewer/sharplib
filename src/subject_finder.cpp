@@ -29,7 +29,7 @@
  *    cut again at the region grid (final GMMs as unaries, 8-way contrast pairwise terms, the fixed
  *    pixels outside the band as terminal costs), so the outline follows the region's own edges.
  *
- * Defocus Cue (proposed; sharp_subject_dfx_rgb): a Defocus Map (blur sigma per map cell, sharp_defocus_map_u8)
+ * Defocus Cue (proposed; sharp_subject_dfx_rgb): a Defocus Map (blur sigma per map cell, sharp_defocus_map)
  * adds a histogram unary on the mean log sigma of each low-res cell, fitted like the texture term (the last
  * bin holds the unmeasured cells), and lowers the pairwise weight across defocus steps (x exp(-pw (d log
  * sigma)^2)). Unmeasured cells whose Lab L varies little around them (flat sky, plain walls) carry no defocus

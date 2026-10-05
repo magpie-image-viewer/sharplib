@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Defocus Map (sharp_defocus_map_u8), prototype: a dense map of the blur sigma of a grey image, for
+/* Defocus Map (sharp_defocus_map), prototype: a dense map of the blur sigma of a grey image, for
  * example the region around an AF box.
  *
  * 1. Pyramid: level 0 is the input; level l+1 is the 2 x 2 area mean of level l. A level-l pixel is
@@ -421,11 +421,12 @@ int rr_level(const Img &I, const Kern &k1, const sharp_defocus_params &P, int l,
 
 extern "C" {
 
-SHARP_API int sharp_defocus_version(void) { return SHARP_DEFOCUS_VERSION; }
-
-SHARP_API void sharp_defocus_params_default(sharp_defocus_params *p)
+SHARP_API ic_status sharp_defocus_params_default(sharp_defocus_params *p)
 {
-    if (!p) return;
+    if (!p) {
+        ic::set_error("null argument");
+        return IC_E_ARG;
+    }
     std::memset(p, 0, sizeof(*p));
     p->noise_sigma = 0.0f;
     p->step = 4;
@@ -445,11 +446,11 @@ SHARP_API void sharp_defocus_params_default(sharp_defocus_params *p)
     p->rr_lo = 0.3f;
     p->rr_hi = 2.2f;
     p->rr_gsnr = 3.0f;
+    return IC_OK;
 }
 
-SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, ptrdiff_t stride,
-                                   const sharp_defocus_params *par, float *sigma, float *conf, float *sparse,
-                                   sharp_defocus_info *info)
+static int defocus_map(const uint8_t *gray, int width, int height, ptrdiff_t stride, const sharp_defocus_params *par,
+                       float *sigma, float *conf, float *sparse, sharp_defocus_info *info)
 {
     auto t0 = std::chrono::steady_clock::now();
     sharp_defocus_params P;
@@ -660,3 +661,14 @@ SHARP_API int sharp_defocus_map_u8(const uint8_t *gray, int width, int height, p
 }
 
 }  // extern "C"
+
+extern "C" SHARP_API ic_status sharp_defocus_map(const ic_image *gray, const sharp_defocus_params *par, float *sigma,
+                                                 float *conf, float *sparse, sharp_defocus_info *info)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(gray, "null argument");
+        const auto v = sharp::view_of<const uint8_t>(gray, IC_GREY);
+        ic::require(v.stride > 0, "the stride must be positive");
+        return sharp::to_status(defocus_map(v.data, v.width, v.height, v.stride, par, sigma, conf, sparse, info));
+    });
+}

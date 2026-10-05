@@ -60,27 +60,37 @@ extern "C" SHARP_API ic_status sharp_subject_rgb_hybrid(const ic_image *rgb, con
     });
 }
 
-extern "C" SHARP_API void sharp_defocus_cue_default(sharp_defocus_cue *c)
+extern "C" SHARP_API ic_status sharp_defocus_cue_default(sharp_defocus_cue *c)
 {
-    if (!c) return;
-    std::memset(c, 0, sizeof(*c));
-    c->w = 5.0f;
-    c->a = 1.0f;
-    c->pw = 0.3f;
-    c->lo = 0.7f;
-    c->hi = 25.0f;
-    c->flat = 0.5f;
-    c->margin = 0.4f;
-    c->found = 0.7f;
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(c, "null argument");
+        std::memset(c, 0, sizeof(*c));
+        c->w = 5.0f;
+        c->a = 1.0f;
+        c->pw = 0.3f;
+        c->lo = 0.7f;
+        c->hi = 25.0f;
+        c->flat = 0.5f;
+        c->margin = 0.4f;
+        c->found = 0.7f;
+        return IC_OK;
+    });
 }
 
-extern "C" SHARP_API int sharp_subject_dfx_rgb(const uint8_t *rgb, int width, int height, ptrdiff_t stride,
-                                               const int box[4], const uint8_t *seed, const sharp_defocus_cue *cue,
-                                               sharp_subject *out, uint8_t *mask, int *how)
+extern "C" SHARP_API ic_status sharp_subject_dfx_rgb(const ic_image *rgb, const ic_box *box, const uint8_t *seed,
+                                                     const sharp_defocus_cue *cue, sharp_subject *out, uint8_t *mask,
+                                                     int32_t *how)
 {
     if (how) *how = 0;
-    return sharp::api_guard(
-        [&] { return sharp::subject_dfx(rgb, width, height, stride, box, seed, cue, out, mask, how); });
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(rgb && box && out, "null argument");
+        auto v = subject_view(rgb);
+        const sharp::IBox b(box);
+        int h = 0;
+        const int rc = sharp::subject_dfx(v.data, v.width, v.height, v.stride, b.v, seed, cue, out, mask, &h);
+        if (how) *how = h;
+        return sharp::to_status(rc);
+    });
 }
 
 #ifdef SHARP_SUBJ_TUNE

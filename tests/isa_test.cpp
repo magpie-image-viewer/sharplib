@@ -397,7 +397,7 @@ static void check_defocus(const std::vector<Path> &P, const std::vector<uint8_t>
                 CHECK(t_set_isa(p.isa) == p.isa, "t_set_isa(%s)", p.name);
                 std::vector<float> s((size_t)gw * gh), c(s.size()), sp(s.size());
                 sharp_defocus_info info;
-                const int rc = sharp_defocus_map_u8(g.data(), W, H, W, &par, s.data(), c.data(), sp.data(), &info);
+                const int rc = t_defocus_map_u8(g.data(), W, H, W, &par, s.data(), c.data(), sp.data(), &info);
                 CHECK(rc == SHARP_OK && info.gw == gw && info.gh == gh, "defocus %s %s rc %d", what, p.name, rc);
                 if (s0.empty()) {
                     s0 = s;
@@ -484,7 +484,7 @@ static int bench(const std::vector<Path> &P, int w, int h, int reps)
         t_set_isa(p.isa);
         std::vector<float> s((size_t)(w / 4) * (h / 4));
         t[7] = best_of(std::max(1, reps / 3),
-                       [&] { sharp_defocus_map_u8(g.data(), w, h, w, nullptr, s.data(), nullptr, nullptr, nullptr); });
+                       [&] { t_defocus_map_u8(g.data(), w, h, w, nullptr, s.data(), nullptr, nullptr, nullptr); });
         printf("%-8s", p.name);
         for (double v : t) printf(" %8.2f", v);
         printf("\n");
