@@ -29,5 +29,6 @@
 #include "sharp/pdiff.h"
 #include "sharp/crawl.h"
 #include "sharp/defocus.h"
+#include "sharp/ptrack.h"
 
 #endif
