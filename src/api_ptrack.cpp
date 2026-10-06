@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+// DEPRECATED (2026-10-06): no user since Magpie removed its Point Tracker; kept as a research record. See
+// include/sharp/ptrack.h.
 /* C exports of the Point Runner (sharp_ptrack_*). The runner is in ptrack_core.cpp. */
 #include "ptrack_internal.h"
 #include <cmath>

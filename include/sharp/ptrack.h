@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* sharp public header: Point Runner (one-click point tracking of a burst). Included by sharp.h; also usable alone. */
+/* DEPRECATED (2026-10-06): Magpie removed its Point Tracker, the only user of these exports, because its accuracy
+ * was too low. The code stays as a research record; it gets no new features and may be removed in a later ABI.
+ * New code should not use sharp_ptrack_*. */
 #ifndef SHARP_PTRACK_H
 #define SHARP_PTRACK_H
 
