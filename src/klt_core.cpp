@@ -34,6 +34,7 @@
 #include "motion_pc.h"
 #include "sharp.h"
 #include "api_util.h"
+#include <imgcore/pool.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -482,11 +483,13 @@ int sharp_klt::step(int frame, float &ms_seeds)
     auto inside = [&](float x, float y) {
         return x >= lim && y >= lim && x <= (float)B0.w - 1.f - lim && y <= (float)B0.h - 1.f - lim;
     };
-    for (int t : live) {
+    /* one live track; the tracks are independent, so a pool splits them into blocks and the results are kept in
+     * the order of live (the same tracks as one thread, to the last bit) */
+    auto track_one = [&](int t, Ok &best) -> bool {
         const Track &k = tr[t];
         const float px = k.x.back(), py = k.y.back();
         bool have = false;
-        Ok best{t, px, py, 0, 0, 1e30f};
+        best = Ok{t, px, py, 0, 0, 1e30f};
         for (size_t si = 0; si < seeds.size(); si++) {
             float qx, qy, rms = 0;
             if (!track_pyr(A, B, px, py, seeds[si].first, seeds[si].second, L - 1, win, qx, qy, rms)) continue;
@@ -509,7 +512,24 @@ int sharp_klt::step(int frame, float &ms_seeds)
             have = track_pyr(B, A, best.qx, best.qy, px - best.qx, py - best.qy, bl, win, bx, by, r2) &&
                    std::hypot(bx - px, by - py) <= P.fb_max;
         }
-        if (have) good.push_back(best);
+        return have;
+    };
+    const int nl = (int)live.size();
+    if (pool && nl >= 64) {
+        std::vector<Ok> res((size_t)nl);
+        std::vector<uint8_t> hv((size_t)nl, 0);
+        const int nb = std::min(nl / 32, 64);
+        pool->run(nb, [&](int b, int) {
+            const int i1 = (int)((long long)nl * (b + 1) / nb);
+            for (int i = (int)((long long)nl * b / nb); i < i1; i++) hv[i] = track_one(live[i], res[i]) ? 1 : 0;
+        });
+        for (int i = 0; i < nl; i++)
+            if (hv[i]) good.push_back(res[i]);
+    } else {
+        for (int t : live) {
+            Ok best;
+            if (track_one(t, best)) good.push_back(best);
+        }
     }
 
     // background: RANSAC affine over the tracked points

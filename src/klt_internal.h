@@ -7,6 +7,10 @@
 #include <cstdint>
 #include <vector>
 
+namespace ic {
+class Pool;
+}
+
 namespace kltcore {
 
 constexpr int MAXW = 31;
@@ -62,6 +66,7 @@ struct sharp_klt {
     std::vector<int32_t> lab; // tracks x frames after finish
     bool finished = false;
     float ms_track = 0, ms_blobs = 0;
+    ic::Pool *pool = nullptr; // optional workers of the track loop (not owned; the Point Runner sets it)
 
     float to_in(float v) const { return (float)P.reduce * v + 0.5f * (float)(P.reduce - 1); }
     void seed_cells(int frame);

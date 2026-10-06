@@ -111,6 +111,10 @@ SHARP_API int32_t sharp_struct_size(int32_t id)
     case SHARP_STRUCT_PDIFF_TARGET: return (int32_t)sizeof(sharp_pdiff_target);
     case SHARP_STRUCT_DEFOCUS_INFO: return (int32_t)sizeof(sharp_defocus_info);
     case SHARP_STRUCT_DEFOCUS_CUE: return (int32_t)sizeof(sharp_defocus_cue);
+    case SHARP_STRUCT_PTRACK_PARAMS: return (int32_t)sizeof(sharp_ptrack_params);
+    case SHARP_STRUCT_PTRACK_CAND: return (int32_t)sizeof(sharp_ptrack_cand);
+    case SHARP_STRUCT_PTRACK_INPUT: return (int32_t)sizeof(sharp_ptrack_input);
+    case SHARP_STRUCT_PTRACK_TIMES: return (int32_t)sizeof(sharp_ptrack_times);
     default: return 0;
     }
 }

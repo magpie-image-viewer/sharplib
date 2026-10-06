@@ -81,7 +81,11 @@ enum sharp_struct {
     SHARP_STRUCT_PDIFF_FRAME,  /* sharp_pdiff_frame */
     SHARP_STRUCT_PDIFF_TARGET, /* sharp_pdiff_target */
     SHARP_STRUCT_DEFOCUS_INFO, /* sharp_defocus_info */
-    SHARP_STRUCT_DEFOCUS_CUE   /* sharp_defocus_cue */
+    SHARP_STRUCT_DEFOCUS_CUE,  /* sharp_defocus_cue */
+    SHARP_STRUCT_PTRACK_PARAMS, /* sharp_ptrack_params */
+    SHARP_STRUCT_PTRACK_CAND,  /* sharp_ptrack_cand */
+    SHARP_STRUCT_PTRACK_INPUT, /* sharp_ptrack_input */
+    SHARP_STRUCT_PTRACK_TIMES  /* sharp_ptrack_times */
 };
 /* sizeof of one of the structures above as this library was built, in bytes; 0 for an unknown id. */
 SHARP_API int32_t sharp_struct_size(int32_t id);
