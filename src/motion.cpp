@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <new>
 #include <vector>
 
@@ -50,25 +51,31 @@ std::vector<float> reduce2(const uint8_t *a, ptrdiff_t stride, int w2, int h2)
 /* |re + i im| as std::abs(std::complex<float>) gives it: the correctly rounded float hypotenuse */
 static inline float mag_of(float re, float im) { return (float)std::sqrt((double)re * re + (double)im * im); }
 
+thread_local MotionScratch t_motion_scratch;
+MotionScratch &motion_scratch() { return t_motion_scratch; }
+
 /* the mean-free, Hann-windowed spectrum of A (w x h floats). pool (optional): the windowing and the transform run on
  * its workers; total (optional): the exact sum of A when the caller knows it (an exact sum does not depend on the
- * order of the additions, so it equals the sequential double sum below) */
-Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool, const double *total)
+ * order of the additions, so it equals the sequential double sum below); slot (optional): scratch spectrum slot */
+Spectrum pc_spectrum(const float *A, int w, int h, ic::Pool *pool, const double *total, int slot)
 {
-    std::vector<float> a(A.size());
+    MotionScratch &scr = motion_scratch();
+    const size_t n_spatial = (size_t)w * h;
+    float *a = scr.spatial.get(n_spatial);
     double ma = 0;
     if (total) ma = *total;
     else
-        for (size_t i = 0; i < A.size(); i++) ma += A[i];
-    ma /= (double)A.size();
-    std::vector<float> hy(h), hx(w);
+        for (size_t i = 0; i < n_spatial; i++) ma += A[i];
+    ma /= (double)n_spatial;
+    float *hy = scr.hy.get((size_t)h);
+    float *hx = scr.hx.get((size_t)w);
     for (int i = 0; i < h; i++) hy[i] = h > 1 ? 0.5f - 0.5f * std::cos(2 * 3.14159265f * i / (h - 1)) : 1.f;
     for (int i = 0; i < w; i++) hx[i] = w > 1 ? 0.5f - 0.5f * std::cos(2 * 3.14159265f * i / (w - 1)) : 1.f;
     const float mf = (float)ma;
     auto rows = [&](int y0, int y1) {
         for (int y = y0; y < y1; y++) {
-            const float *s = A.data() + (size_t)y * w;
-            float *d = a.data() + (size_t)y * w;
+            const float *s = A + (size_t)y * w;
+            float *d = a + (size_t)y * w;
             const float hyy = hy[y];
             for (int x = 0; x < w; x++) d[x] = (s[x] - mf) * (hyy * hx[x]);
         }
@@ -81,38 +88,44 @@ Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool, 
     Spectrum S;
     S.w = w;
     S.h = h;
-    S.F.resize((size_t)h * wc);
+    S.F = scr.get_spec((size_t)h * wc, slot);
     shape_t sh{(size_t)h, (size_t)w};
     stride_t si{(ptrdiff_t)(w * sizeof(float)), (ptrdiff_t)sizeof(float)};
     stride_t so{(ptrdiff_t)(wc * sizeof(std::complex<float>)), (ptrdiff_t)sizeof(std::complex<float>)};
     shape_t ax{0, 1};
-    r2c(sh, si, so, ax, true, a.data(), S.F.data(), 1.0f, pool ? (size_t)pool->threads() : 1);
+    r2c(sh, si, so, ax, true, a, S.F, 1.0f, pool ? (size_t)pool->threads() : 1);
     return S;
 }
 
+Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool, const double *total, int slot)
+{ return pc_spectrum(A.data(), w, h, pool, total, slot); }
+
 /* the phase-correlation surface of two spectra of one size: the cross spectrum B conj(A) divided by
  * |B conj(A)| + eps_abs + eps_rel max |B conj(A)|, inverse transformed (h x w floats). pool (optional): the loops
- * and the transform run on its workers; the result is the same */
-std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel, ic::Pool *pool)
+ * and the transform run on its workers; out (optional): if non-null, writes directly to out */
+std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_abs, float eps_rel, ic::Pool *pool,
+                              float *out)
 {
     const int w = A.w, h = A.h;
     using namespace sharp_pocketfft_motion;
     const size_t wc = (size_t)w / 2 + 1;
-    std::vector<std::complex<float>> R(A.F.size());
+    MotionScratch &scr = motion_scratch();
+    const size_t n = (size_t)h * wc;
+    std::complex<float> *R = scr.cross.get(n);
     // The cross spectrum and its magnitude are written out in float / double arithmetic that rounds exactly as
     // B * conj(A) and std::abs of the complex product do (libgcc's complex multiply without NaN recovery; the double
     // sum of two float squares is exact and its correctly rounded square root, rounded to float, is hypotf), so the
     // loops vectorise and the surface stays bit-identical to the library-call form.
-    const size_t n = R.size();
-    const float *fa = reinterpret_cast<const float *>(A.F.data()), *fb = reinterpret_cast<const float *>(B.F.data());
-    float *r = reinterpret_cast<float *>(R.data());
+    const float *fa = reinterpret_cast<const float *>(A.F), *fb = reinterpret_cast<const float *>(B.F);
+    float *r = reinterpret_cast<float *>(R);
     const size_t CH = 16384; // complex values per task
     const int nt = pool ? (int)((n + CH - 1) / CH) : 1;
     auto span = [&](int t, size_t &i0, size_t &i1) {
         i0 = pool ? (size_t)t * CH : 0;
         i1 = pool ? std::min(n, i0 + CH) : n;
     };
-    std::vector<float> part(nt, 0.f);
+    float *part = scr.part.get((size_t)nt);
+    std::fill(part, part + nt, 0.f);
     auto cross = [&](int t, int) {
         size_t i0, i1;
         span(t, i0, i1);
@@ -137,7 +150,7 @@ std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_ab
     if (pool) pool->run(nt, cross);
     else cross(0, 0);
     float mx = 0;
-    for (float m : part) mx = std::max(mx, m);
+    for (int t = 0; t < nt; t++) mx = std::max(mx, part[t]);
     const float add = eps_abs + eps_rel * mx;
     auto divide = [&](int t, int) {
         size_t i0, i1;
@@ -150,24 +163,34 @@ std::vector<float> pc_surface(const Spectrum &A, const Spectrum &B, float eps_ab
     };
     if (pool) pool->run(nt, divide);
     else divide(0, 0);
-    std::vector<float> c((size_t)h * w);
+    std::vector<float> c_vec;
+    float *c = out;
+    if (!c) {
+        c_vec.resize((size_t)h * w);
+        c = c_vec.data();
+    }
     shape_t sh{(size_t)h, (size_t)w};
     stride_t si{(ptrdiff_t)(w * sizeof(float)), (ptrdiff_t)sizeof(float)};
     stride_t so{(ptrdiff_t)(wc * sizeof(std::complex<float>)), (ptrdiff_t)sizeof(std::complex<float>)};
     shape_t ax{0, 1};
-    c2r(sh, so, si, ax, false, R.data(), c.data(), 1.0f, pool ? (size_t)pool->threads() : 1);
-    return c;
+    c2r(sh, so, si, ax, false, R, c, 1.0f, pool ? (size_t)pool->threads() : 1);
+    return c_vec;
 }
 
 /* the k strongest separated peaks (13 x 13 px apart) of the phase correlation of A and B (w x h floats) */
 std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float> &B, int w, int h, int k)
 {
-    std::vector<float> c = pc_surface(pc_spectrum(A, w, h), pc_spectrum(B, w, h), 1e-6f, 0.f);
+    MotionScratch &scr = motion_scratch();
+    const size_t c_size = (size_t)w * h;
+    float *c = scr.surface.get(c_size);
+    Spectrum sa = pc_spectrum(A, w, h, nullptr, nullptr, 0);
+    Spectrum sb = pc_spectrum(B, w, h, nullptr, nullptr, 1);
+    pc_surface(sa, sb, 1e-6f, 0.f, nullptr, c);
     std::vector<Peak> out;
     for (int n = 0; n < k; n++) {
         size_t bi = 0;
         float bv = -1e30f;
-        for (size_t i = 0; i < c.size(); i++)
+        for (size_t i = 0; i < c_size; i++)
             if (c[i] > bv) {
                 bv = c[i];
                 bi = i;
@@ -183,25 +206,28 @@ std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float>
 /* the k strongest separated peaks of a surface from pc_surface, each refined to sub-pixel by a parabola through
  * its row and column neighbours (wrapping at the edges), and its z-score (peak minus the surface mean, over the
  * surface standard deviation) */
-std::vector<SubPeak> pc_peaks_sub(const std::vector<float> &c, int w, int h, int k)
+std::vector<SubPeak> pc_peaks_sub(const float *c, int w, int h, int k)
 {
+    const size_t c_size = (size_t)w * h;
     double s1 = 0, s2 = 0;
-    for (size_t i = 0; i < c.size(); i++) {
+    for (size_t i = 0; i < c_size; i++) {
         s1 += c[i];
         s2 += (double)c[i] * c[i];
     }
-    const double mean = s1 / (double)c.size();
-    const double sd = std::sqrt(std::max(0.0, s2 / (double)c.size() - mean * mean));
-    std::vector<float> cs(c);
+    const double mean = s1 / (double)c_size;
+    const double sd = std::sqrt(std::max(0.0, s2 / (double)c_size - mean * mean));
+    MotionScratch &scr = motion_scratch();
+    float *cs = scr.peak_buf.get(c_size);
+    std::memcpy(cs, c, c_size * sizeof(float));
     std::vector<SubPeak> out;
     for (int n = 0; n < k; n++) {
         // the first index of the largest value above -1e30: the maximum (exact in any order) with 8 running
         // maxima, then the first element equal to it
         float mv[8] = {-1e30f, -1e30f, -1e30f, -1e30f, -1e30f, -1e30f, -1e30f, -1e30f};
         size_t i = 0;
-        for (; i + 8 <= cs.size(); i += 8)
+        for (; i + 8 <= c_size; i += 8)
             for (int j = 0; j < 8; j++) mv[j] = std::max(mv[j], cs[i + j]);
-        for (; i < cs.size(); i++) mv[0] = std::max(mv[0], cs[i]);
+        for (; i < c_size; i++) mv[0] = std::max(mv[0], cs[i]);
         float bv = mv[0];
         for (int j = 1; j < 8; j++) bv = std::max(bv, mv[j]);
         if (bv <= -1e29f) break;
@@ -215,8 +241,8 @@ std::vector<SubPeak> pc_peaks_sub(const std::vector<float> &c, int w, int h, int
             const float l = ax == 0 ? at(y - 1, x) : at(y, x - 1), r = ax == 0 ? at(y + 1, x) : at(y, x + 1);
             const float den = l - 2 * m + r;
             const float off = std::fabs(den) > 1e-12f ? 0.5f * (l - r) / den : 0.f;
-            const int i = ax == 0 ? y : x, nn = ax == 0 ? h : w;
-            const float v = (float)i + off;
+            const int idx = ax == 0 ? y : x, nn = ax == 0 ? h : w;
+            const float v = (float)idx + off;
             d[ax] = v > (float)nn / 2 ? v - (float)nn : v;
         }
         out.push_back({d[1], d[0], (float)((m - mean) / (sd + 1e-12))});
@@ -225,6 +251,9 @@ std::vector<SubPeak> pc_peaks_sub(const std::vector<float> &c, int w, int h, int
     }
     return out;
 }
+
+std::vector<SubPeak> pc_peaks_sub(const std::vector<float> &c, int w, int h, int k)
+{ return pc_peaks_sub(c.data(), w, h, k); }
 
 } // namespace sharp_motion
 

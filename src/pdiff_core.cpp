@@ -659,7 +659,7 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
         for (long long v : part) sum += v;
         // the blocks' means are multiples of 1 / (r x r), so their double sum is exact in any order
         const double total = (double)sum * (double)inv;
-        spec = sharp_motion::pc_spectrum(a, pw, ph, pool.get(), &total);
+        spec = sharp_motion::pc_spectrum(a, pw, ph, pool.get(), &total, i % 2);
     }
     float ms = ms_since(t0);
     ms_pan += ms;
@@ -676,7 +676,9 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
     resid.emplace_back();
     if (i > 0) {
         t0 = Clock::now();
-        const std::vector<float> c = sharp_motion::pc_surface(spec_prev, spec, PAN_EPS_ABS, PAN_EPS_REL, pool.get());
+        sharp_motion::MotionScratch &mscr = sharp_motion::motion_scratch();
+        float *c = mscr.surface.get((size_t)pw * ph);
+        sharp_motion::pc_surface(spec_prev, spec, PAN_EPS_ABS, PAN_EPS_REL, pool.get(), c);
         std::vector<sharp_motion::SubPeak> pk = sharp_motion::pc_peaks_sub(c, pw, ph, P.hyps);
         if (pk.empty()) pk.push_back({0.f, 0.f, 0.f});
         const float k = (float)P.pan_reduce;
