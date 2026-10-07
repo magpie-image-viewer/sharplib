@@ -16,7 +16,7 @@ namespace sharp {
 namespace {
 
 const double kPriorR = -1.5, kPriorVar = 0.25, kZFloor = 0.3;
-const size_t kKeepDoubles = (size_t)2 << 20;   /* scratch kept per thread between calls: 16 MB */
+const size_t kKeepFloats = (size_t)4 << 20;    /* scratch kept per thread between calls: 16 MB */
 const size_t kThreadMinPlane = 32768;           /* plane samples below which extra threads do not pay */
 
 bool table_ok(const sharp_raw_noise *t)
@@ -73,21 +73,21 @@ raw_spectrum_fn spectrum_for_isa()
 
 /* per-thread scratch of the transforms (not zeroed: every cell read is written first) */
 struct RawScratch {
-    std::unique_ptr<double[]> p;
+    std::unique_ptr<float[]> p;
     size_t cap = 0;
-    double *get(size_t n)
+    float *get(size_t n)
     {
         if (cap < n) {
             p.reset();
             cap = 0;
-            p.reset(new double[n]);
+            p.reset(new float[n]);
             cap = n;
         }
         return p.get();
     }
     void trim()
     {
-        if (cap > kKeepDoubles) {
+        if (cap > kKeepFloats) {
             p.reset();
             cap = 0;
         }
@@ -192,7 +192,7 @@ extern "C" SHARP_API ic_status sharp_raw_lum_features(const ic_image *win_img, i
         int nt = ic::resolve_threads(threads, 4);
         if ((size_t)(job.H / 2) * (size_t)(job.W / 2) < kThreadMinPlane) nt = 1;
         job.threads = nt;
-        job.buf = t_raw.get(raw_buf_doubles(job.H, job.W));
+        job.buf = t_raw.get(raw_buf_floats(job.H, job.W));
 
         RawSums s;
         try {

@@ -14,7 +14,7 @@ struct RawJob {
     int red_row, red_col;    /* position of red in the top-left 2 x 2 */
     double black[4];         /* R, G1, G2, B */
     int threads;             /* plane transforms run on up to this many threads (1..4) */
-    double *buf;             /* raw_buf_doubles(H, W) doubles of scratch */
+    float *buf;              /* raw_buf_floats(H, W) floats of scratch */
 };
 
 /* Band sums of the cross-spectrum and what the noise model needs. */
@@ -26,9 +26,15 @@ struct RawSums {
     double fft_ms = 0;
 };
 
-/* scratch of a job: four H/2 x (W/2 / 2 + 1) complex planes, each transformed in place */
-static inline size_t raw_plane_ld(int W) { return 2 * ((size_t)(W / 2) / 2 + 1); }   /* doubles per row */
-static inline size_t raw_buf_doubles(int H, int W) { return 4 * (size_t)(H / 2) * raw_plane_ld(W); }
+/* scratch of a job: four H/2 x (W/2 / 2 + 1) complex planes, each transformed in place, plus 1D windows and phases */
+static inline size_t raw_plane_ld(int W) { return 2 * ((size_t)(W / 2) / 2 + 1); }   /* floats per row */
+static inline size_t raw_buf_floats(int H, int W)
+{
+    const size_t H2 = (size_t)(H / 2);
+    const size_t ld = raw_plane_ld(W);
+    const size_t ncol = (size_t)(W / 4 + 2);
+    return 4 * H2 * ld + (size_t)H + (size_t)W + 2 * ncol + 64;
+}
 
 typedef void (*raw_spectrum_fn)(const RawJob &job, RawSums &out);
 
