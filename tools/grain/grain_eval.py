@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Grain-cap evaluation (hiso-grain): measure and report library variants selected by SHARP_GRAIN_CAP.
+"""STALE: the grain cap and SHARP_GRAIN_CAP are removed from the library (no cap, no ISO table), so every variant
+below measures the same no-cap build. Kept as the record of the evaluation that built the cap; use a build from before
+the removal (git history of src/grain.cpp) to rerun it.
+
+Grain-cap evaluation (hiso-grain): measure and report library variants selected by SHARP_GRAIN_CAP.
 
     grain_eval.py measure base 0                   # no cap (the version-2 estimate); required for the paired figures
     grain_eval.py measure cap ''                   # library default (grain_cap 4, all operators but G2)

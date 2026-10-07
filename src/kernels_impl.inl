@@ -554,8 +554,8 @@ static inline void strip_diff_stats(const float *a, const float *b, int W, int y
  * variance P.nlf2 at the block's grey level, and the median over those blocks is taken. The noise
  * energy expected at a pixel or over the box is then that value times nlf2 at the local grey. */
 
-/* Y: float crop W x H; box (x0, y0, x1, y1) inside it; iso: the frame's ISO (<= 0 unknown; caps the grain
- * estimate, grain.cpp). Fills every feature of `f`.
+/* Y: float crop W x H; box (x0, y0, x1, y1) inside it; iso: the frame's ISO (unused here: the grain
+ * estimate takes no ISO, grain.cpp). Fills every feature of `f`.
  * With SHARP_KERNEL_DEBUG (kernels_<isa>_dbg.cpp) the same source is the debug kernel measure_dbg
  * (sharp_measure_debug_*), which also records into *dc what the measurement looked at. Every recording
  * statement sits in an #if SHARP_KERNEL_DEBUG block that only reads values the measurement computes anyway
@@ -586,6 +586,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                          Features &f)
 {
 #endif
+    (void)iso;
     Stopwatch sw_;
     const size_t n = (size_t)W * H;
     const int x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
@@ -605,7 +606,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
     float Nop[NOP_COUNT];
     for (int i = 0; i < NOP_COUNT; i++) Nop[i] = NAN;
     auto nlf2_at = [&](float grey) { return P.nlf2[clampf_i(grey + 0.5f, 0, 255)]; };
-    TexRaw &tex = ws.tex;              /* texture measure sums; finished (ISO, prior) in sharp.cpp */
+    TexRaw &tex = ws.tex;              /* texture measure sums; finished in measure.cpp */
     tex.valid = false;
     tex.k2 = tex.k3 = tex.k0 = NAN;
     tex.nhist = 0;
@@ -730,7 +731,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                     gb.e[k_of[k]][i] = (float)((0.25 * (gx2 + gy2) / cnt - mx * mx - my * my) / s2);
                 }
             }
-            grain_estimate(gb, thr, iso, P, W, H, box, Nop);
+            grain_estimate(gb, thr, W, H, box, Nop);
             if (!ev_t2.empty()) {
                 tex.k2 = std::max(quantile_sorted(ev_t2, 0.5), 0.0f);
                 tex.k0 = std::max(quantile_sorted(ev_t0, 0.5), 0.0f);

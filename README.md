@@ -242,7 +242,6 @@ The library reads these on first use:
 | `SHARP_JPEG_CHAINS` | `1` to `4` (default `3`) | Number of interleaved Huffman skip chains. |
 | `SHARP_TILES` | `legacy` or `0` | Use the 4 diagonal tile grids of earlier versions instead of 16, with the default model coefficients fitted for them. |
 | `SHARP_TEX` | `0` | Disable the texture fallback for boxes without edge tiles. |
-| `SHARP_GRAIN_CAP` | `k[,mask]` | Override the grain cap factor `k`, optionally only for the operators in the bit mask (research). |
 | `SHARP_GRAIN_DUMP` | a file path | Append the per-block grain measurements of every call to the file; `tools/grain/dumpload.py` reads it (research). |
 | `SHARP_MASK_ZONE`, `SHARP_MASK_COVER` | `1` to `4`; `0` to `1` | Mask-mode tile zone and coverage thresholds (research). |
 | `SHARP_OCC_*` | numbers | Occluder-rejection tuning overrides: `SEED`, `LOW`, `RHO`, `FRAC`, `XSEED`, `FLOOD`, `GAP`, `DANG` (research). |
@@ -284,11 +283,10 @@ src/vecops_<isa>.cpp       one translation unit per path for them (scalar, avx2,
 src/kernels_impl.inl       the measurement kernels, compiled once per path
 src/kernels_<isa>*.cpp     one translation unit per path, plus _dbg, _mask and _mask_dbg variants
 src/internal.h             parameters (including the noise level function), Gaussian kernels, workspace, timers
-src/grain.cpp              grain cap: the per-ISO grain prior and the cap on the frame's grain estimate
+src/grain.cpp              grain estimate: the flat-block grain energies (no cap, no camera table)
 src/subject.cpp            subject finder (GrabCut-style colour segmentation from the AF box)
 src/occluder.cpp           occluder rejection for mask-mode measurement
 src/maxflow.h              Boykov-Kolmogorov max-flow used by the subject finder
-src/tex_prior.h            texture measure: grain prior by ISO, band and grey level (generated)
 src/rawfeat.cpp            RAW luminance features: entry points, noise model, optical-black variance
 src/rawfeat_impl.inl       RAW features: per-plane transforms and band sums, compiled once per path
 src/denoise.cpp            RAW denoiser: entry points, argument checks, per-ISA dispatch
@@ -312,7 +310,7 @@ docs/RESEARCH-NOTES.md     method, evaluation, speed, experiments
 `tools/` holds the Python scripts used to develop, fit and evaluate the library: the manifest builder
 (`make_manifest.py`), the out-of-fold evaluation core (`evaluate.py`), the synthetic noise ladder
 (`ladder/`), the high-ISO work (`hiso/`), the tile-coverage and grain-cap studies (`cover/`, `grain/`),
-the texture measure (`tex/`, including the generator of `src/tex_prior.h`), the subject finder test set
+the texture measure (`tex/`, including the generator of the retired `tex_prior.h`), the subject finder test set
 (`subject/`), `pdiff_parity.py` (the Pan Diff Blobs export against the numpy reference) and `bench.sh`. They are not needed to build or use the library.
 
 They need Python 3 with numpy, pandas and Pillow; a few scripts in `tools/hiso` and `tools/tex` also
@@ -340,9 +338,10 @@ reproduced without your own data. "Reproducing the figures" in
 - The JPEG decode is the largest single cost end to end. Canon writes the embedded JPEG without restart
   markers, so the entropy-coded rows above the box must be parsed. Use `sharp_measure_cr3_batch` to
   spread files over the cores.
-- The noise level function template, the grain cap's prior and the texture measure's grain prior are
-  those of the Canon R5 Mark II with noise reduction off. Other cameras may need their own; pass
-  `iso <= 0` to use only the frame's own noise estimate.
+- The noise level function template is that of the Canon R5 Mark II with noise reduction off. Other cameras
+  may need their own. The grain estimate and the texture measure's grain use the frame's own flat blocks and carry
+  no camera table and no cap (earlier builds capped them with an R5 Mark II table by ISO; the ISO argument no
+  longer touches the grain).
 - Boxes under 32 px a side are refused; boxes over 1200 px a side are capped to a centred 1200 px square.
 - Input is grey only; colour JPEGs are decoded to the luma plane.
 - The Windows build has not been run yet (see "Platforms and CPU support").

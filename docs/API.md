@@ -131,8 +131,8 @@ now the grid index, and the per-offset arrays (`offsets`, `es_c50_off`, ...) des
 | field | content |
 |---|---|
 | `x0, y0, w, h`, `box`, `crop` | the analysed region in image pixels (box + 32 px margin, clipped, origin rounded down to even), the measured box in crop pixels, and the `w * h` grey levels as analysed |
-| `noise_ref`, `noise_sigma`, `grain_energy[5]` | the noise estimates and the per-operator grain energies used (Y - G1, G0.5 - G1, gradients of Y, G2, G0.5; after the grain cap) |
-| `grain_measured[5]`, `grain_limit[5]` | per operator: the flat-block median before the cap and the cap (`grain_cap` x the ISO prior; NaN when that operator is not capped or `iso <= 0`); `grain_energy = min(measured, limit)` |
+| `noise_ref`, `noise_sigma`, `grain_energy[5]` | the noise estimates and the per-operator grain energies used (Y - G1, G0.5 - G1, gradients of Y, G2, G0.5; the flat-block medians, no cap) |
+| `grain_measured[5]`, `grain_limit[5]` | per operator: the flat-block median (equal to `grain_energy`) and the cap, always NaN (the library applies no grain cap; the field stays for the layout of the struct) |
 | `blocks_x, blocks_y`, `block_sigma`, `block_range`, `block_grey`, `block_used`, `block_range_thr` | the 16 px noise blocks: high-pass sigma, mean local range, mean grey, and whether the block is in the flattest quarter that fed the estimate |
 | `grain_w, grain_h`, `grain_sigma` | half-resolution map of the expected high-pass grain sigma at each grey level (`noise_ref * sqrt(nlf)`) |
 | `tile, cell, n_off, offsets`, `es_c50_off`, `es_n50_off`, `tiles_c_off`, `tiles_n_off` | the steepness grid (160 px tiles from 40 px cells, `n_off` = 4 offsets per axis) and the medians and qualifying tile counts of the diagonal grids (x offset = y offset = `offsets[k]`) |
@@ -339,7 +339,7 @@ Version-2 noise-robust features (see "Method" in [RESEARCH-NOTES.md](RESEARCH-NO
 
 | field | meaning |
 |---|---|
-| `noise_ref` | high-pass (Y - G1) grain sigma at the mid-tones, NLF-normalised, grey levels (after the grain cap) |
+| `noise_ref` | high-pass (Y - G1) grain sigma at the mid-tones, NLF-normalised, grey levels (no grain cap) |
 | `es_n50`, `es_n75`, `tiles_n` | coarse-gated noise-corrected steepness: median / 75th percentile over tiles, tiles that qualified |
 | `es_c50`, `es_c75`, `tiles_c` | fine-gated noise-corrected steepness, same statistics |
 | `hf_n`, `hp_n` | ln(band-pass / high-pass energy over the box minus the grain's energy in that band), floored at 0.05 grey levels^2 |
