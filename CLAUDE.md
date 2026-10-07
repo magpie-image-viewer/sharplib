@@ -23,7 +23,7 @@ main consumer is the Magpie project (a separate repository), which loads the lib
 | `src/vecops_impl.inl`, `src/vecops_<isa>.cpp`, `src/vecops.h` | Image-map kernels of the defocus map (separable convolution, range-ratio selection, sliding arg-max), one unit per ISA (`scalar`, `avx2`, `avx512`, `neon`), picked through `vecops()`. |
 | `src/jpeg_luma.cpp` | Crop-only baseline JPEG luma decoder. |
 | `src/subject.cpp`, `src/maxflow.h` | Subject finder and its max-flow solver. |
-| `src/occluder.cpp`, `src/grain.cpp`, `src/tex_prior.h` | Occluder detection, grain cap, texture prior. |
+| `src/occluder.cpp`, `src/grain.cpp` | Occluder detection, grain estimate (no cap, no camera table). |
 | `cli/` | `sharp_cli`: batch measurement from a manifest CSV. |
 | `tests/` | CTest programs (see below). |
 | `tools/` | Python research and fitting scripts; `tools/_paths.py` resolves all data locations. |

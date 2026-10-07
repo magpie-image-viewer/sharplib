@@ -61,9 +61,9 @@ typedef struct sharp_debug {
     float noise_ref, noise_sigma; /* = the features */
     float grain_energy[5]; /* grain energy per operator at relative noise variance 1: high pass Y - G1, band pass
                                 G0.5 - G1, gradient of Y, gradient of G2, gradient of G0.5 (NaN = not measured) */
-    float grain_measured[5]; /* the same energies as measured (median over the flattest blocks), before the grain cap */
-    float grain_limit[5]; /* the grain cap per operator: grain_cap x the R5 II's NR-off grain at iso (src/grain.cpp);
-                                NaN = no cap (unknown iso, cap off, the G2 gradient). grain_energy = min(measured, limit) */
+    float grain_measured[5]; /* the same energies as measured (median over the flattest blocks) */
+    float grain_limit[5]; /* always NaN: the library applies no grain cap (kept for the layout of this struct);
+                                grain_energy = grain_measured */
     int block; /* noise block size (16 px); block (i, j) covers crop pixels [16 i, 16 i + 16) x [16 j, ...) */
     int blocks_x, blocks_y;
     float *block_sigma; /* blocks_x * blocks_y: high-pass (Y - G1) residual sigma of each block */
@@ -93,9 +93,9 @@ typedef struct sharp_debug {
     float ob_amin, ob_rstep; /* amplitude floor used (max(50, 8 noise_sigma)) and ratio ceiling */
     /* texture measure (features tx, tx_ok, tx_s, p_tex) */
     float tex_energy[3]; /* box mean energy of b2 = G1 - G2, b3 = G1 - G2 of the half-res image, b0 = Y - G0.5 */
-    float tex_grain[3]; /* grain energy expected in each band over the box, before the tx_s scaling (the smaller of
-                                the frame's estimate x 1.25 and the ISO prior, per grey level); NaN when the box was not
-                                measured, infinite when there is neither a frame estimate nor an ISO */
+    float tex_grain[3]; /* grain energy expected in each band over the box, before the tx_s scaling (the frame's
+                                estimate, per grey level); NaN when the box was not measured, infinite when there is no
+                                frame estimate */
     int tex_fallback; /* 1: p_sharp is p_tex (no edge tile qualified, the box holds texture) */
     /* decision: z = t_b0 + t_es + t_es2 + t_hf + t_hp + t_ob + t_iso (float, in sharp_classify's order), p = 1/(1+e^-z) */
     sharp_model model; /* the model that rated the region */

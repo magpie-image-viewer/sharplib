@@ -4,7 +4,6 @@
 #include "sharp.h"
 #include "api_util.h"
 #include "internal.h"
-#include "tex_prior.h"
 #include <algorithm>
 #include <atomic>
 #include <climits>
@@ -49,42 +48,11 @@ static bool tex_fallback()
     return on;
 }
 
-/* prior grain variance of band b (0 = b2, 1 = b3, 2 = b0) at this ISO for every grey level 0..255:
- * log-linear in ISO between the table ISOs (clamped at the ends), linear in grey between the
- * 16-level bin centres 8 + 16 i (clamped) */
-static void tex_prior_row(float iso, int b, double out[256])
-{
-    double row[16];
-    const double x = std::log2(std::max(iso, 1.0f));
-    const double L0 = std::log2((double)TX_PRIOR_ISO[0]), Ln = std::log2((double)TX_PRIOR_ISO[TX_PRIOR_N - 1]);
-    if (x <= L0)
-        for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[0][b][i];
-    else if (x >= Ln)
-        for (int i = 0; i < 16; i++) row[i] = TX_PRIOR[TX_PRIOR_N - 1][b][i];
-    else {
-        int j = 0;
-        while (j + 1 < TX_PRIOR_N - 1 && std::log2((double)TX_PRIOR_ISO[j + 1]) < x) j++;
-        const double La = std::log2((double)TX_PRIOR_ISO[j]), Lb = std::log2((double)TX_PRIOR_ISO[j + 1]);
-        const double t = (x - La) / (Lb - La);
-        for (int i = 0; i < 16; i++)
-            row[i] =
-                std::exp((1.0 - t) * std::log((double)TX_PRIOR[j][b][i]) + t * std::log((double)TX_PRIOR[j + 1][b][i]));
-    }
-    for (int g = 0; g < 256; g++) {
-        const double u = (g - 8.0) / 16.0;
-        if (u <= 0.0) out[g] = row[0];
-        else if (u >= 15.0) out[g] = row[15];
-        else {
-            const int i = (int)u;
-            const double f = u - i;
-            out[g] = (1.0 - f) * row[i] + f * row[i + 1];
-        }
-    }
-}
-
-/* the ISO-dependent part of the texture measure, in scalar code from the kernel's ISO-free sums, so
- * that every ISA path gives the same result */
-void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_features *f, double *G_out)
+/* the last part of the texture measure, in scalar code from the kernel's sums, so that every ISA path gives the
+ * same result. Band b's grain variance at grey level g is k_b x nlf2[g], k_b the frame's own NLF-normalised
+ * estimate; a band without an estimate has no grain value (infinite: no texture reading). No cap: the library
+ * holds no grain prior of any camera. */
+void texture_finish(const TexRaw &r, const Params &P, sharp_features *f, double *G_out)
 {
     f->tx = NAN;
     f->tx_ok = 0;
@@ -92,26 +60,15 @@ void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_features 
     f->p_tex = NAN;
     if (G_out) G_out[0] = G_out[1] = G_out[2] = NAN;
     if (!r.valid || r.nhist == 0) return;
-    const bool have_p = iso > 0.0f;
-    const double cf = have_p ? P.tx_c : 1.0;
     const float kk[3] = {r.k2, r.k3, r.k0};
     double G[3];
     for (int b = 0; b < 3; b++) {
-        double pr[256];
-        if (have_p) tex_prior_row(iso, b, pr);
-        const bool have_f = std::isfinite(kk[b]);
-        if (!have_p && !have_f) {
+        if (!std::isfinite(kk[b])) {
             G[b] = INFINITY;
             continue;
         }
         double acc = 0.0;
-        for (int g = 0; g < 256; g++) {
-            if (!r.hist[g]) continue;
-            double v = INFINITY;
-            if (have_f) v = cf * kk[b] * P.nlf2[g];
-            if (have_p) v = std::min(v, pr[g]);
-            acc += v * r.hist[g];
-        }
+        for (int g = 0; g < 256; g++) acc += (double)kk[b] * P.nlf2[g] * r.hist[g];
         G[b] = acc / r.nhist;
     }
     const double G2 = G[0], G3 = G[1], G0 = G[2];
@@ -232,7 +189,7 @@ int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const i
     out->crop_w = W;
     out->crop_h = H;
     kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
-    texture_finish(t.ws.tex, iso, params(), out);
+    texture_finish(t.ws.tex, params(), out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -247,7 +204,7 @@ int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_features *o
     out->crop_w = W;
     out->crop_h = H;
     kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
-    texture_finish(t.ws.tex, iso, params(), out);
+    texture_finish(t.ws.tex, params(), out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -352,7 +309,7 @@ int measure_crop_debug(int W, int H, const int R[4], const int bx[4], float iso,
     if (mc) kt->measure_mask_dbg(t.Y.data(), W, H, bx, iso, params(), t.ws, *out, band, *mc, dc);
     else kt->measure_dbg(t.Y.data(), W, H, bx, iso, params(), t.ws, *out, dc);
     double tex_g[3];
-    texture_finish(t.ws.tex, iso, params(), out, tex_g);
+    texture_finish(t.ws.tex, params(), out, tex_g);
     const sharp_model m = model();
     classify(out, iso, m);
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

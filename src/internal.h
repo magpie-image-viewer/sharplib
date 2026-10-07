@@ -112,10 +112,6 @@ struct Params {
      * (not the first-order 1.0) because the noisy tensor's anisotropy term is itself inflated by the
      * grain; chosen label-free on the ISO ladder, where it zeroes the bias of es_c (README). */
     float coh_nc = 0.8f;
-    /* grain cap (grain.cpp): measured grain energy <= grain_cap x the R5 II's NR-off grain at the frame's
-     * ISO, for the operators in grain_cap_ops (bit NOP_i; all but the G2 gradient) */
-    float grain_cap = 4.0f;
-    int grain_cap_ops = 0x17;
     float hf_n_floor = 0.05f;        /* floor of the noise-subtracted band energies (hf_n, hp_n), grey levels^2 */
     /* texture measure tx (README, "Texture measure"); constants chosen on the real2 F/O series and the
      * synthetic ladder, not on the ratings */
@@ -218,12 +214,11 @@ struct GrainBlocks {
     int nb_x = 0, nb_y = 0;
     std::vector<float> range, mean, e[NOP_COUNT];
     std::vector<uint8_t> ok;
-    float measured[NOP_COUNT], limit[NOP_COUNT]; /* grain_estimate: medians before the cap; the cap (NaN: none) */
+    float measured[NOP_COUNT], limit[NOP_COUNT]; /* grain_estimate: the medians; the cap (always NaN: no cap) */
 };
 
-/* ISO-free intermediate values of the texture measure, filled by the kernel and finished (with the
- * ISO's grain prior) by texture_finish() in sharp.cpp, so the ISO-dependent part is the same scalar
- * code on every path */
+/* intermediate values of the texture measure, filled by the kernel and finished by texture_finish() in
+ * measure.cpp, so the last part is the same scalar code on every path */
 struct TexRaw {
     bool valid = false;
     double E2 = 0, E3 = 0, E0 = 0; /* box mean energies of b2 (G1 - G2), b3 (half res G1 - G2 of Yb), b0 (Y - G0.5) */
@@ -334,10 +329,9 @@ float occluder_tile_frac(const OccMaps &m, const uint8_t *band, const std::vecto
                          int x1, int y1, std::vector<float> &buf);
 
 /* grain.cpp: the per-frame grain energies Nop from the block statistics: median over the blocks with
- * ok set and range <= thr, capped by P.grain_cap x the camera's NR-off grain at iso (iso <= 0: unknown, no cap).
- * Also sets b.measured (the medians before the cap) and b.limit (the cap, NaN where none applies). */
-void grain_estimate(GrainBlocks &b, float thr, float iso, const Params &P, int W, int H, const int box[4],
-                    float Nop[NOP_COUNT]);
+ * ok set and range <= thr. No cap: the library holds no table of any camera. Also sets b.measured (the
+ * medians) and b.limit (always NaN, kept for the layout of the debug struct). */
+void grain_estimate(GrainBlocks &b, float thr, int W, int H, const int box[4], float Nop[NOP_COUNT]);
 extern thread_local const char *g_grain_tag; /* experiment dump: file being measured */
 bool grain_all_blocks(); /* experiment: measure every block's energies, not only the flattest quarter */
 
@@ -407,7 +401,7 @@ void model_default(sharp_model *m);
 sharp_model model();
 
 /* texture measure, region and debug variants (measure.cpp) */
-void texture_finish(const TexRaw &r, float iso, const Params &P, sharp_features *f, double *G_out = nullptr);
+void texture_finish(const TexRaw &r, const Params &P, sharp_features *f, double *G_out = nullptr);
 void classify(sharp_features *f, float iso, const sharp_model &m);
 bool region(int width, int height, const int box[4], int b[4], int R[4]);
 bool region_finite(const float *img, ptrdiff_t stride, const int R[4]);

@@ -63,11 +63,10 @@ typedef struct sharp_features {
     /* --- texture measure (hiso-tex): sharpness of fine texture without strong edges -------------
      * Energy over the box of two band-passes, b2 = G1 - G2 of Y (~0.07-0.15 cycles/px) and b3 =
      * G1 - G2 of the 2x2-binned image (half that frequency), each minus 1.1 x its expected grain.
-     * The grain per band is the smaller of the frame's own estimate (flattest blocks, x 1.25) and a
-     * prior by ISO and grey level (src/tex_prior.h, measured on NR-off defocused frames), scaled up by
+     * The grain per band is the frame's own estimate (flattest blocks, per grey level), scaled up by
      * tx_s when the finest band (Y - G0.5) holds more energy than the grain predicts. Defocus removes
      * the finer band first, so tx = texture(b2) / texture(b3) is high on sharp texture and near 0
-     * on defocused texture. Without an ISO (iso <= 0) only the frame's estimate is used. See README,
+     * on defocused texture. The ISO argument is not used (no grain prior). See README,
      * "Texture measure". */
     float tx;             /* max(T2, 0) / T3; NaN when tx_ok is 0 */
     int tx_ok;          /* 1 when the coarse band holds texture: T3 > 0 and T3 >= 0.25 x its grain */
