@@ -17,8 +17,9 @@ extern "C" {
  * cross-spectrum (G1 + G2) x conj(R + B): photon and read noise of different planes are independent, so
  * it carries the scene signal without a noise term. Bands in cycles per sensor pixel, radial:
  * REF 0.05 <= f < 0.10, B2 0.15 <= f < 0.25. The noise of each plane is white with variance
- * a(ISO) * max(mean, 0) + ob_var, a(ISO) from a built-in table (interpolated linearly in ISO, clamped
- * outside it) or the caller's.
+ * a * max(mean, 0) + ob_var, with a the caller's: a noise table (sharp_raw_noise, interpolated linearly
+ * in ISO, clamped outside it; a one-entry table is a constant) or, for a frame, the a that
+ * sharp_raw_noise_frame measures. The library carries no body or ISO table of its own.
  *   lum_r2post   = posterior log10(S_B2 / S_REF), shrunk toward -1.5 (prior variance 0.25) by its noise
  *                  variance (1 / max(z_B2, 0.3)^2 + 1 / max(z_REF, 0.3)^2) / ln(10)^2; r2 = NaN counts as -3
  *   lum_z2_log10 = log10(max(z_B2, 0.3)), z = S / sqrt(noise variance of the band sum)
@@ -33,7 +34,7 @@ extern "C" {
 #define SHARP_CFA_GBRG 2
 #define SHARP_CFA_BGGR 3
 
-/* Noise table a(ISO): n >= 1 entries, iso strictly increasing, all finite. */
+/* Noise table a(ISO) supplied by the caller: n >= 1 entries, iso strictly increasing, all finite. */
 typedef struct sharp_raw_noise {
     int n;
     const double *iso;
@@ -58,12 +59,40 @@ typedef struct sharp_rawfeat {
     double reserved[8];
 } sharp_rawfeat;
 
-/* The built-in noise table: writes min(cap, n) entries to iso and a (either may be NULL when cap is 0) and
- * sets *n_out to n, the number of entries of the table (cap 0 queries the size). IC_E_ARG for a negative cap. */
-SHARP_API ic_status sharp_raw_noise_table(int32_t cap, double *iso, double *a, int32_t *n_out);
-/* a(ISO) of table (NULL: the built-in one) into *out; NaN for a NaN iso. An invalid table is IC_E_ARG and *out
- * is NaN. */
+/* a(ISO) of table into *out; NaN for a NaN iso. A NULL or invalid table is IC_E_ARG and *out is NaN. */
 SHARP_API ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, double *out);
+
+/* ------------------------------------------------------------------ per-frame noise model (Frame Noise)
+ * var = a * m + b per green plane, m the plane mean above black in DN. b is the caller's (the Dark Strip
+ * variance, sharp_raw_ob_variance). a is estimated from the frame: the quincunx residual D = G1 - mean of the
+ * four diagonal G2 neighbours has variance 1.25 sigma^2 for white noise; D is cut into 32 x 32 plane-pixel tiles;
+ * a tile is dropped when it holds a clipped pixel (a pixel at or above white, or at a pile-up of the band's
+ * maximum code above half of white), has a mean above 0.6 (white - black) or below 20 DN, or meets the exclusion
+ * rectangle. The usable tiles go into 16 log-spaced bins of their mean (at least 8 tiles each); the lower quartile
+ * of tile variance / 1.25 of a bin, divided by the lower quartile of the same statistic of simulated white noise
+ * (a property of the estimator), follows a m + b_G; a is the weighted least-squares slope through the origin
+ * after subtracting b_G = (b_G1 + b_G2) / 2 (weights n / q^2). The lower quartile keeps the estimate off textured
+ * tiles. status SHARP_NF_OK, or why no a: too few tiles or bins. */
+#define SHARP_NOISE_FRAME_VERSION 1
+#define SHARP_NF_OK 0
+#define SHARP_NF_FEW_TILES 1 /* fewer than 8 usable tiles */
+#define SHARP_NF_FEW_BINS 2  /* fewer than 2 bins with 8 tiles */
+
+typedef struct sharp_noise_frame {
+    int version; /* SHARP_NOISE_FRAME_VERSION */
+    int status;  /* SHARP_NF_* */
+    int n_tiles; /* tiles that passed the clip and exclusion tests */
+    int n_bins;  /* bins used in the fit */
+    double a;    /* DN^2 per DN of signal above black; NaN unless status is SHARP_NF_OK */
+    double a_se; /* standard error of a from the scatter of the bins around the fit */
+    double resid; /* weighted rms residual of the fit, sqrt(s2) (DN^2) */
+    double
+        contam; /* median over bins of (q10 / q25) over its white-noise value: above 1 = texture reaches the quartile */
+    double b_g; /* (b_G1 + b_G2) / 2 used (DN^2) */
+    double m_lo, m_hi; /* smallest and largest bin median of the mean (DN) */
+    double total_ms; /* wall time of the call */
+    double reserved[4];
+} sharp_noise_frame;
 /* Read-noise variance of the R, G1, G2, B planes of an optical-black strip (ob: IC_U16, IC_CFA_RGGB, a Bayer
  * mosaic with its row stride in elements; cfa: the phase of its top-left pixel): per plane, the column means
  * are removed and the population variance of the rest is taken. width and height >= 2, else IC_E_SMALL. */
@@ -75,7 +104,7 @@ SHARP_API ic_status sharp_raw_ob_variance(const ic_image *ob, int32_t cfa, doubl
  *   black:   black level per plane, R, G1, G2, B (DN).
  *   ob_var:  read-noise variance per plane, R, G1, G2, B (DN^2), e.g. from sharp_raw_ob_variance.
  *   iso:     ISO speed (finite, > 0).
- *   noise:   noise table, or NULL for the built-in one.
+ *   noise:   noise table (required; a one-entry table is a constant a).
  *   threads: <= 0: all cores, at most 4 (one per plane transform, and only for windows large enough to gain);
  *            n >= 1: at most min(n, 4); 1 = the calling thread only.
  * A window under 8 x 8 px (after rounding to even) returns IC_E_SMALL with out->width, height and
@@ -84,6 +113,17 @@ SHARP_API ic_status sharp_raw_ob_variance(const ic_image *ob, int32_t cfa, doubl
 SHARP_API ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, const double black[4],
                                            const double ob_var[4], double iso, const sharp_raw_noise *noise,
                                            int32_t threads, sharp_rawfeat *out);
+/* Frame Noise: a of one frame from a band of its mosaic.
+ *   band:    IC_U16, IC_CFA_RGGB Bayer mosaic (row stride in elements); an odd last row or column is ignored.
+ *            A band of 1024 sensor rows by the lit width is enough.
+ *   cfa:     CFA phase of band's top-left pixel (SHARP_CFA_*).
+ *   black:   black level per plane, R, G1, G2, B (DN); white: the white level (DN).
+ *   ob_var:  read-noise variance per plane (DN^2), from sharp_raw_ob_variance; only G1 and G2 are used.
+ *   exclude: NULL, or 4 ints {x0, y0, x1, y1} in plane pixels (half the sensor px, from the band's top-left): tiles
+ *            that touch the rectangle are left out (the AF window plus a margin).
+ * Needs a band of at least 66 x 66 plane px, else IC_E_SMALL (out->status SHARP_NF_FEW_TILES). */
+SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band, int32_t cfa, const double black[4], double white,
+                                          const double ob_var[4], const int32_t *exclude, sharp_noise_frame *out);
 
 #ifdef __cplusplus
 }

@@ -115,6 +115,7 @@ SHARP_API int32_t sharp_struct_size(int32_t id)
     case SHARP_STRUCT_PTRACK_CAND: return (int32_t)sizeof(sharp_ptrack_cand);
     case SHARP_STRUCT_PTRACK_INPUT: return (int32_t)sizeof(sharp_ptrack_input);
     case SHARP_STRUCT_PTRACK_TIMES: return (int32_t)sizeof(sharp_ptrack_times);
+    case SHARP_STRUCT_NOISE_FRAME: return (int32_t)sizeof(sharp_noise_frame);
     default: return 0;
     }
 }
