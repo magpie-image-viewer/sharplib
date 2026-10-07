@@ -31,5 +31,6 @@
 #include "sharp/defocus.h"
 #include "sharp/ptrack.h"
 #include "sharp/rawsteep.h"
+#include "sharp/rawcross.h"
 
 #endif

@@ -375,6 +375,50 @@ class RawSteep(ctypes.Structure):
         return 'RawSteep(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
 
 
+_RAW_GATED_CROSS = [
+    ('version', ctypes.c_int),
+    ('width', ctypes.c_int),
+    ('height', ctypes.c_int),
+    ('lum_r2post', ctypes.c_double),
+    ('lum_z2_log10', ctypes.c_double),
+    ('z_b2', ctypes.c_double),
+    ('z_ref', ctypes.c_double),
+    ('s_b2', ctypes.c_double),
+    ('s_ref', ctypes.c_double),
+    ('r2', ctypes.c_double),
+    ('n_b2', ctypes.c_double),
+    ('n_ref', ctypes.c_double),
+    ('gamma', ctypes.c_double),
+    ('mask_px', ctypes.c_int),
+    ('fallback', ctypes.c_int),
+    ('mean', ctypes.c_double * 4),
+    ('noise', ctypes.c_double * 4),
+    ('a', ctypes.c_double),
+    ('w2', ctypes.c_double),
+    ('w4', ctypes.c_double),
+    ('fft_ms', ctypes.c_double),
+    ('total_ms', ctypes.c_double),
+    ('reserved', ctypes.c_double * 8),
+]
+RAW_GATED_CROSS_VERSION = 1
+
+
+class RawGatedCross(ctypes.Structure):
+    """sharp_raw_gated_cross: RAW Edge Gated Cross (Spike S2) features"""
+
+    _fields_ = _RAW_GATED_CROSS
+
+    def as_dict(self):
+        return {
+            n: (tuple(getattr(self, n)) if n in ('mean', 'noise') else getattr(self, n))
+            for n, _ in _RAW_GATED_CROSS
+            if n != 'reserved'
+        }
+
+    def __repr__(self):
+        return 'RawGatedCross(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
+
+
 _DN_PARAMS = [
     ('est', ctypes.c_int),
     ('gain', ctypes.c_int),
@@ -602,6 +646,23 @@ def load():
             lib,
             'sharp_raw_mosaic_split_green_steepness',
             [img, i32, d4, f64, f64, P(ctypes.c_uint8), ctypes.c_ssize_t, P(RawSteep)],
+        )
+    if hasattr(lib, 'sharp_raw_mosaic_gated_cross'):
+        _bind(
+            lib,
+            'sharp_raw_mosaic_gated_cross',
+            [
+                img,
+                i32,
+                d4,
+                d4,
+                f64,
+                P(RawNoise),
+                P(ICBox),
+                P(ctypes.c_uint8),
+                ctypes.c_ssize_t,
+                P(RawGatedCross),
+            ],
         )
     _lib = lib
     return lib
@@ -1266,6 +1327,60 @@ def raw_split_green_planes_steepness(g1, g2, dr=-0.5, dc=0.5, sf=0.7, sc=2.0, ma
     )
     _check(rc)
     return out
+
+
+def raw_mosaic_gated_cross(win, cfa='RGGB', black=0.0, ob_var=0.0, iso=100.0, table=None, zone=None, mask=None):
+    """RAW Edge Gated Cross (sharp_raw_mosaic_gated_cross): Bayer window (2-D uint16 array; cfa of its top-left
+    pixel, 'RGGB'.. or 0..3; black and ob_var per plane R, G1, G2, B; iso; noise table; optional zone box and mask).
+    -> (rc, RawGatedCross); rc -3 (IC_E_SMALL: window under 8 x 8) gives NaN features, other errors raise SharpError
+    """
+    import numpy as np
+
+    lib = load()
+    if not hasattr(lib, 'sharp_raw_mosaic_gated_cross'):
+        raise SharpError('this libsharp has no raw mosaic gated cross (sharp_raw_mosaic_gated_cross)')
+    im, _keep = _u16_image(win, 'win')
+    if isinstance(black, (int, float)):
+        black = (black,) * 4
+    if isinstance(ob_var, (int, float)):
+        ob_var = (ob_var,) * 4
+    if table is None:
+        table = ([float(iso)], [1.0])
+    elif isinstance(table, (int, float)):
+        table = ([float(iso)], [float(table)])
+    t, _keep2 = _noise(table)
+    out = RawGatedCross()
+    z_box = None
+    if zone is not None:
+        z_box = _box(zone)
+    m_ptr = None
+    m_stride = 0
+    _m_keep = None
+    if mask is not None:
+        m_arr = np.ascontiguousarray(mask, dtype=np.uint8)
+        H, W = win.shape[:2]
+        if m_arr.shape == (H // 2, W // 2):
+            m_arr = np.repeat(np.repeat(m_arr, 2, axis=0), 2, axis=1)
+        elif m_arr.shape != (H, W):
+            raise ValueError(f'mask shape {m_arr.shape} must be ({H}, {W}) or ({H // 2}, {W // 2})')
+        _m_keep = m_arr
+        m_ptr = m_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
+        m_stride = m_arr.shape[1] if m_arr.ndim > 1 else m_arr.shape[0]
+    rc = lib.sharp_raw_mosaic_gated_cross(
+        ctypes.byref(im),
+        _cfa(cfa),
+        (ctypes.c_double * 4)(*[float(v) for v in black]),
+        (ctypes.c_double * 4)(*[float(v) for v in ob_var]),
+        float(iso),
+        None if t is None else ctypes.byref(t),
+        None if z_box is None else ctypes.byref(z_box),
+        m_ptr,
+        m_stride,
+        ctypes.byref(out),
+    )
+    if rc != -3:
+        _check(rc)
+    return rc, out
 
 
 if __name__ == '__main__':
