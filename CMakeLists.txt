@@ -45,7 +45,7 @@ endif()
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
 set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/measure_mask.cpp src/api_measure.cpp src/grain.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject_finder.cpp src/subject_hybrid.cpp src/subject_run.cpp src/subject_dfx.cpp src/api_subject.cpp
-    src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
+    src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawsteep.cpp src/rawfeat_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
     src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
     src/vecops_scalar.cpp src/ptrack_core.cpp src/api_ptrack.cpp src/ptrack_ops_scalar.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
@@ -260,6 +260,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(denoise_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME denoise_test COMMAND denoise_test)
+  # RAW Split-Green Steepness prototype: noise-unbiased edge steepness
+  add_executable(rawsteep_test tests/rawsteep_test.cpp)
+  target_link_libraries(rawsteep_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(rawsteep_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME rawsteep_test COMMAND rawsteep_test)
   # image-map kernels (src/vecops.h) on every ISA path against the scalar code, bit for bit; `isa_test bench`
   # times them. The kernels are internal, so the test compiles the library's vecops units itself (the source
   # properties above give them the same per-unit options).

@@ -347,6 +347,34 @@ class NoiseFrame(ctypes.Structure):
         return 'NoiseFrame(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
 
 
+_RAWSTEEP = [
+    ('version', ctypes.c_int),
+    ('rho', ctypes.c_double),
+    ('rho2', ctypes.c_double),
+    ('sigma_eq', ctypes.c_double),
+    ('q_f', ctypes.c_double),
+    ('q_c', ctypes.c_double),
+    ('q_naive_f', ctypes.c_double),
+    ('q_naive_c', ctypes.c_double),
+    ('sigma_naive', ctypes.c_double),
+    ('n_points', ctypes.c_int),
+    ('total_ms', ctypes.c_double),
+]
+RAWSTEEP_VERSION = 1
+
+
+class RawSteep(ctypes.Structure):
+    """sharp_rawsteep: Split-Green Steepness features"""
+
+    _fields_ = _RAWSTEEP
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in _RAWSTEEP}
+
+    def __repr__(self):
+        return 'RawSteep(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
+
+
 _DN_PARAMS = [
     ('est', ctypes.c_int),
     ('gain', ctypes.c_int),
@@ -549,6 +577,32 @@ def load():
     _bind(lib, 'sharp_raw_lum_features', [img, i32, d4, d4, f64, P(RawNoise), i32, P(RawFeat)])
     _bind(lib, 'sharp_dn_params_default', [P(DnParams)])
     _bind(lib, 'sharp_raw_denoise_grey', [img, i32, d4, d4, d4, f64, P(RawNoise), P(DnParams), i32, img, P(DnInfo)])
+    if hasattr(lib, 'sharp_raw_split_green_steepness'):
+        _bind(
+            lib,
+            'sharp_raw_split_green_steepness',
+            [
+                P(ctypes.c_uint16),
+                ctypes.c_ssize_t,
+                P(ctypes.c_uint16),
+                ctypes.c_ssize_t,
+                i32,
+                i32,
+                f64,
+                f64,
+                f64,
+                f64,
+                P(ctypes.c_uint8),
+                ctypes.c_ssize_t,
+                P(RawSteep),
+            ],
+        )
+    if hasattr(lib, 'sharp_raw_mosaic_split_green_steepness'):
+        _bind(
+            lib,
+            'sharp_raw_mosaic_split_green_steepness',
+            [img, i32, d4, f64, f64, P(ctypes.c_uint8), ctypes.c_ssize_t, P(RawSteep)],
+        )
     _lib = lib
     return lib
 
@@ -1135,6 +1189,83 @@ def raw_denoise_grey(win, cfa, black, gain, ob_var, iso, table=None, threads=1, 
     )
     _check(rc)
     return out, info
+
+
+def raw_split_green_steepness(win, cfa='RGGB', black=0.0, sf=0.7, sc=2.0, mask=None):
+    """Split-Green Steepness (sharp_raw_mosaic_split_green_steepness): Bayer window (2-D uint16 array)
+    -> RawSteep.
+    Evaluates noise-unbiased steepness using cross-gradient products between Fourier-shifted G2 and G1.
+    """
+    import numpy as np
+
+    lib = load()
+    if not hasattr(lib, 'sharp_raw_mosaic_split_green_steepness'):
+        raise SharpError('this libsharp has no raw split green steepness')
+    im, _keep = _u16_image(win, 'win')
+    if isinstance(black, (int, float)):
+        black = (black,) * 4
+    out = RawSteep()
+    d4 = ctypes.c_double * 4
+    m_ptr = None
+    m_stride = 0
+    _m_keep = None
+    if mask is not None:
+        m_arr = np.ascontiguousarray(mask, dtype=np.uint8)
+        _m_keep = m_arr
+        m_ptr = m_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
+        m_stride = m_arr.shape[1] if m_arr.ndim > 1 else m_arr.shape[0]
+    rc = lib.sharp_raw_mosaic_split_green_steepness(
+        ctypes.byref(im),
+        _cfa(cfa),
+        d4(*[float(v) for v in black]),
+        float(sf),
+        float(sc),
+        m_ptr,
+        m_stride,
+        ctypes.byref(out),
+    )
+    _check(rc)
+    return out
+
+
+def raw_split_green_planes_steepness(g1, g2, dr=-0.5, dc=0.5, sf=0.7, sc=2.0, mask=None):
+    """Split-Green Steepness on raw G1 and G2 half-res planes (2-D uint16 arrays) -> RawSteep."""
+    import numpy as np
+
+    lib = load()
+    if not hasattr(lib, 'sharp_raw_split_green_steepness'):
+        raise SharpError('this libsharp has no raw split green steepness')
+    a1 = np.ascontiguousarray(g1, dtype=np.uint16)
+    a2 = np.ascontiguousarray(g2, dtype=np.uint16)
+    if a1.ndim != 2 or a2.ndim != 2 or a1.shape != a2.shape:
+        raise ValueError('g1 and g2 must be 2-D uint16 arrays of identical shape')
+    h2, w2 = a1.shape
+    out = RawSteep()
+    m_ptr = None
+    m_stride = 0
+    _m_keep = None
+    if mask is not None:
+        m_arr = np.ascontiguousarray(mask, dtype=np.uint8)
+        _m_keep = m_arr
+        m_ptr = m_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))
+        m_stride = m_arr.shape[1] if m_arr.ndim > 1 else m_arr.shape[0]
+    rc = lib.sharp_raw_split_green_steepness(
+        a1.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
+        w2,
+        a2.ctypes.data_as(ctypes.POINTER(ctypes.c_uint16)),
+        w2,
+        h2,
+        w2,
+        float(dr),
+        float(dc),
+        float(sf),
+        float(sc),
+        m_ptr,
+        m_stride,
+        ctypes.byref(out),
+    )
+    _check(rc)
+    return out
 
 
 if __name__ == '__main__':

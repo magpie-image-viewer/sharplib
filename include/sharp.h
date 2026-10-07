@@ -30,5 +30,6 @@
 #include "sharp/crawl.h"
 #include "sharp/defocus.h"
 #include "sharp/ptrack.h"
+#include "sharp/rawsteep.h"
 
 #endif
