@@ -142,17 +142,17 @@ static inline ic_status t_measure_mask_ex_u8(const uint8_t *g, int w, int h, ptr
     return sharp_mask_ex(&im, mask, exclude, iso, flags, out, ex, tiles, tiles_cap, dbg);
 }
 
-/* the RAW feature calls over the old argument lists (the table size or a status; a(ISO) as a double) */
-static inline int t_raw_noise_table(int cap, double *iso, double *a)
-{
-    int32_t n = 0;
-    ic_status rc = sharp_raw_noise_table(cap, iso, a, &n);
-    return rc == IC_OK ? (int)n : (int)rc;
-}
+/* the RAW feature calls over the old argument lists (a status; a(ISO) as a double). The library has no built-in noise
+ * table: a call with noise == nullptr here uses this test table (an arbitrary rising curve), so the tests need no table
+ * of their own. */
+static const double t_tab_iso[] = {400, 500, 800, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800};
+static const double t_tab_a[] = {1.875,  1.494,  4.877,  6.997,  9.065,  18.519, 14.485,
+                                 18.962, 17.774, 14.505, 22.187, 45.036, 49.043};
+static const sharp_raw_noise t_test_table = {13, t_tab_iso, t_tab_a};
 static inline double t_raw_noise_a(double iso, const sharp_raw_noise *table)
 {
     double v = 0;
-    sharp_raw_noise_a(iso, table, &v);
+    sharp_raw_noise_a(iso, table ? table : &t_test_table, &v);
     return v;
 }
 static inline ic_image t_cfa_u16(const uint16_t *p, int w, int h, ptrdiff_t stride)
@@ -170,7 +170,8 @@ static inline ic_status t_raw_lum_features(const uint16_t *win, int w, int h, pt
                                            const sharp_raw_noise *noise, int threads, sharp_rawfeat *out)
 {
     ic_image im = t_cfa_u16(win, w, h, stride);
-    return sharp_raw_lum_features(win ? &im : nullptr, cfa, black, ob_var, iso, noise, threads, out);
+    return sharp_raw_lum_features(win ? &im : nullptr, cfa, black, ob_var, iso, noise ? noise : &t_test_table, threads,
+                                  out);
 }
 
 /* sharp_raw_denoise_grey over the old argument list */
@@ -181,8 +182,8 @@ static inline ic_status t_raw_denoise_grey(const uint16_t *win, int w, int h, pt
 {
     ic_image wi = t_cfa_u16(win, w, h, stride);
     ic_image oi = {out, w, h, out_stride, IC_F32, IC_GREY};
-    return sharp_raw_denoise_grey(win ? &wi : nullptr, cfa, black, gain, ob_var, iso, noise, par, threads,
-                                  out ? &oi : nullptr, info);
+    return sharp_raw_denoise_grey(win ? &wi : nullptr, cfa, black, gain, ob_var, iso, noise ? noise : &t_test_table,
+                                  par, threads, out ? &oi : nullptr, info);
 }
 
 /* the tracker calls over the old argument lists (the peak count or a status) */

@@ -163,8 +163,7 @@ read-noise variance per plane and the ISO. They reproduce Magpie's `field/rawfea
 float32) to about 1e-6; the library computes in double precision.
 
 ```c
-ic_status sharp_raw_noise_table(int32_t cap, double *iso, double *a, int32_t *n_out);   /* built-in a(ISO) */
-ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, double *out);  /* NULL table: built-in */
+ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, double *out);  /* table required */
 ic_status sharp_raw_ob_variance(const ic_image *ob, int32_t cfa, double var[4]);       /* ob: IC_U16 grey */
 ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, const double black[4], const double ob_var[4],
                                  double iso, const sharp_raw_noise *table, int32_t threads, sharp_rawfeat *out);
@@ -194,8 +193,17 @@ ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, const double 
 - `sharp_raw_ob_variance` takes an optical-black strip: per plane, the column means are removed and the
   population variance of the rest is returned (Magpie uses sensor columns 8 to 247 of the window rows plus
   16 rows above and below).
-- `sharp_raw_noise_a` interpolates the table linearly in ISO and clamps outside it. The built-in table
-  (ISO 400 to 12800, EOS R5 Mark II) is the one the Magpie merged model was fitted with.
+- `sharp_raw_noise_a` interpolates the caller's table linearly in ISO and clamps outside it. The library has
+  no built-in table (it was an EOS R5 Mark II table); a NULL table is `IC_E_ARG`. The caller supplies a, for
+  example from `sharp_raw_noise_frame` (below), as a one-entry table.
+- `sharp_raw_noise_frame` measures a for one frame: the noise slope of `var = a m + b` per green plane, from the
+  quincunx residual of G1 and G2 in 32 x 32 plane-pixel tiles of a band of the mosaic (lower quartile of the tile
+  variance per mean bin, weighted slope through the origin after the Dark Strip variance b is taken off). Inputs:
+  the band (`IC_U16`, at least 66 x 66 plane px, else `IC_E_SMALL`), its CFA phase, black (R, G1, G2, B), white,
+  the read-noise variances and an optional plane-px rectangle `{x0, y0, x1, y1}` whose tiles are left out (the AF
+  window). Returns `sharp_noise_frame`: `a`, `a_se`, `n_tiles`, `n_bins`, `resid`, `contam`, `b_g`, `m_lo`, `m_hi`,
+  `total_ms` and a status (`SHARP_NF_OK`, `SHARP_NF_FEW_TILES`, `SHARP_NF_FEW_BINS`; `a` is NaN unless OK). One
+  thread; no table of cameras.
 
 ## RAW denoiser (display aid)
 
@@ -369,7 +377,8 @@ s, m = sharplib.subject_rgb(rgb_uint8_hxwx3, seed_box, seed=mask) # seeded finde
 s, m, how = sharplib.subject_rgb_hybrid(rgb_uint8_hxwx3, seed_box, mask, cam)  # hybrid source
 rc, r = sharplib.raw_lum_features(bayer_uint16, 'RGGB', black4, ob_var4, iso, threads=1)  # RawFeat, r.as_dict()
 ob_var4 = sharplib.raw_ob_variance(ob_strip_uint16, 'RGGB')      # R, G1, G2, B
-sharplib.raw_noise_a(iso); sharplib.raw_noise_table()           # a(ISO) of the noise model
+sharplib.raw_noise_a(iso, (iso_arr, a_arr))                     # a(ISO) of a caller's table
+nf = sharplib.raw_noise_frame(band_uint16, cfa, black4, white, ob_var4, exclude=None)  # NoiseFrame: a, a_se, ...
 grey, info = sharplib.raw_denoise_grey(bayer_uint16, 'RGGB', black4, gain4, ob_var4, iso, threads=1)  # float32, DnInfo
 ```
 

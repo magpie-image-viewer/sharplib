@@ -162,11 +162,9 @@ static void check_features(const sharp_rawfeat &f, const Ref &r, const double ob
 int main()
 {
 
-    /* noise table */
-    double ti[32], ta[32];
-    const int n = t_raw_noise_table(32, ti, ta);
-    CHECK(n == 13 && ti[0] == 400 && ti[12] == 12800, "table n %d", n);
-    CHECK(t_raw_noise_table(0, nullptr, nullptr) == n, "table size query");
+    /* noise table (the caller's): interpolation, clamping, invalid tables, no built-in table */
+    double ta[32];
+    for (int k = 0; k < 13; k++) ta[k] = t_tab_a[k];
     CHECK(t_raw_noise_a(400, nullptr) == ta[0] && t_raw_noise_a(100, nullptr) == ta[0], "a at / below the table");
     CHECK(t_raw_noise_a(12800, nullptr) == ta[12] && t_raw_noise_a(51200, nullptr) == ta[12], "a above the table");
     CHECK(near(t_raw_noise_a(7200, nullptr), 0.5 * (ta[9] + ta[10]), 1e-12), "a interpolated");
@@ -175,6 +173,10 @@ int main()
     sharp_raw_noise tab = {2, xi, xa}, tbad = {2, bad, xa};
     CHECK(t_raw_noise_a(150, &tab) == 2.0 && t_raw_noise_a(50, &tab) == 1.0, "custom table");
     CHECK(std::isnan(t_raw_noise_a(150, &tbad)), "invalid table");
+    {
+        double v = 0;
+        CHECK(sharp_raw_noise_a(800, nullptr, &v) == IC_E_ARG && std::isnan(v), "no table is an error");
+    }
 
     /* features against the direct DFT, every CFA phase, even and odd half-res sizes, odd input sizes */
     const int sizes[][2] = {{64, 48}, {38, 50}, {94, 66}, {65, 49}, {16, 8}, {202, 118}};
@@ -297,7 +299,45 @@ int main()
         CHECK(t_raw_ob_variance(m.data(), 1, 48, 64, 0, v) == IC_E_SMALL, "ob too narrow");
         CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, -1, v) == IC_E_ARG, "ob cfa");
         CHECK(t_raw_ob_variance(m.data(), 64, 48, 64, 0, nullptr) == IC_E_ARG, "ob NULL out");
-        CHECK(t_raw_noise_table(-1, ti, ta) == IC_E_ARG && t_raw_noise_table(2, nullptr, ta) == IC_E_ARG, "table args");
+        {
+            const ic_image wi = t_cfa_u16(m.data(), 64, 48, 64);
+            CHECK(sharp_raw_lum_features(&wi, 0, black, ob, 800, nullptr, 1, &f) == IC_E_ARG, "NULL noise table");
+        }
+    }
+
+    /* Frame Noise: a smooth ramp of signal, noise var = a m + b on every plane; a is recovered, the exclusion
+     * rectangle removes tiles, clipped tiles are dropped, a small band is refused */
+    {
+        const int W = 1024, H = 768, cfa = 0;
+        const double a_true = 6.0, b_true = 20.0, blk = 2048, white = 15000;
+        std::vector<uint16_t> m((size_t)W * H);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                const double s = 60 + 4000.0 * x / W + 800.0 * y / H;
+                m[(size_t)y * W + x] = (uint16_t)std::round(blk + s + std::sqrt(a_true * s + b_true) * gauss());
+            }
+        const double bl4[4] = {blk, blk, blk, blk}, ob4[4] = {b_true, b_true, b_true, b_true};
+        const ic_image im = t_cfa_u16(m.data(), W, H, W);
+        sharp_noise_frame nf;
+        CHECK(sharp_raw_noise_frame(&im, cfa, bl4, white, ob4, nullptr, &nf) == IC_OK && nf.status == SHARP_NF_OK,
+              "noise frame call");
+        CHECK(nf.version == SHARP_NOISE_FRAME_VERSION && nf.n_bins >= 3 && nf.n_tiles > 100, "noise frame stats");
+        CHECK(near(nf.a, a_true, 0.06 * a_true), "noise frame a %g vs %g", nf.a, a_true);
+        CHECK(nf.a_se > 0 && nf.a_se < 0.1 * a_true && nf.contam > 0.5 && nf.contam < 1.6,
+              "noise frame se %g contam %g", nf.a_se, nf.contam);
+        const int32_t ex[4] = {0, 0, W / 4, H / 4};
+        sharp_noise_frame ne;
+        CHECK(sharp_raw_noise_frame(&im, cfa, bl4, white, ob4, ex, &ne) == IC_OK && ne.n_tiles < nf.n_tiles &&
+                  near(ne.a, a_true, 0.06 * a_true),
+              "noise frame exclusion: tiles %d -> %d", nf.n_tiles, ne.n_tiles);
+        sharp_noise_frame nc;
+        CHECK(sharp_raw_noise_frame(&im, cfa, bl4, 2048 + 2500, ob4, nullptr, &nc) == IC_OK && nc.n_tiles < nf.n_tiles,
+              "noise frame clipping drops tiles");
+        const ic_image small = t_cfa_u16(m.data(), 64, 64, W);
+        CHECK(sharp_raw_noise_frame(&small, cfa, bl4, white, ob4, nullptr, &nf) == IC_E_SMALL &&
+                  nf.status == SHARP_NF_FEW_TILES && std::isnan(nf.a),
+              "noise frame small band");
+        CHECK(sharp_raw_noise_frame(nullptr, cfa, bl4, white, ob4, nullptr, &nf) == IC_E_ARG, "noise frame NULL band");
     }
 
     if (fails) {

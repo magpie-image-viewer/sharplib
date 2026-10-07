@@ -15,15 +15,6 @@
 namespace sharp {
 namespace {
 
-/* a(ISO), DN^2 per DN above black: fitted on the 854 labelled frames of the Magpie noisefree study from the
- * auto-minus-cross power of the green planes in 0.175-0.25 cycles per px (full precision, as the features
- * were built with; Magpie field/rawfeat.py NOISE_A) */
-const double kIso[] = {400, 500, 800, 1600, 2000, 2500, 3200, 4000, 5000, 6400, 8000, 10000, 12800};
-const double kA[] = {1.8752656274920678, 1.4940422914687657, 4.876748384538295,  6.9965342447296335, 9.064810625145892,
-                     18.518557722656222, 14.484649245360378, 18.961551074159576, 17.77366227248678,  14.505441116139215,
-                     22.186598050687394, 45.03604019502843,  49.04330407429533};
-const int kNoiseN = (int)(sizeof(kIso) / sizeof(kIso[0]));
-
 const double kPriorR = -1.5, kPriorVar = 0.25, kZFloor = 0.3;
 const size_t kKeepDoubles = (size_t)2 << 20;   /* scratch kept per thread between calls: 16 MB */
 const size_t kThreadMinPlane = 32768;           /* plane samples below which extra threads do not pay */
@@ -50,11 +41,7 @@ double interp(double x, const double *xp, const double *fp, int n)
     return slope * (x - xp[i]) + fp[i];
 }
 
-double noise_a(double iso, const sharp_raw_noise *t)
-{
-    if (t) return interp(iso, t->iso, t->a, t->n);
-    return interp(iso, kIso, kA, kNoiseN);
-}
+double noise_a(double iso, const sharp_raw_noise *t) { return interp(iso, t->iso, t->a, t->n); }
 
 /* plane offsets of R, G1, G2, B for a cfa code */
 void plane_offsets(int cfa, int r[4], int c[4])
@@ -124,25 +111,12 @@ void set_nan(sharp_rawfeat *o)
 
 using namespace sharp;
 
-extern "C" SHARP_API ic_status sharp_raw_noise_table(int32_t cap, double *iso, double *a, int32_t *n_out)
-{
-    return ic::api_guard([&]() -> ic_status {
-        ic::require(cap >= 0 && (cap == 0 || (iso && a)) && n_out, "invalid argument");
-        for (int i = 0; i < cap && i < kNoiseN; i++) {
-            iso[i] = kIso[i];
-            a[i] = kA[i];
-        }
-        *n_out = kNoiseN;
-        return IC_OK;
-    });
-}
-
 extern "C" SHARP_API ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, double *out)
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(out, "null argument");
         *out = std::numeric_limits<double>::quiet_NaN();
-        ic::require(!table || table_ok(table), "invalid noise table");
+        ic::require(table_ok(table), "invalid noise table");
         *out = noise_a(iso, table);
         return IC_OK;
     });
@@ -188,7 +162,7 @@ extern "C" SHARP_API ic_status sharp_raw_lum_features(const ic_image *win_img, i
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(out && win_img && cfa >= 0 && cfa <= 3 && finite4(black) && finite4(ob_var) && std::isfinite(iso) &&
-                        iso > 0 && (!noise || table_ok(noise)),
+                        iso > 0 && table_ok(noise),
                     "invalid argument");
         auto wv = view_of<const uint16_t>(win_img, IC_CFA_RGGB);
         const uint16_t *win = wv.data;

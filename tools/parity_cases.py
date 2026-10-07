@@ -103,6 +103,8 @@ SubjectFeaturesEx = _struct(
 MaskTile = _struct('MaskTile', 'i:grid i[4]:box f:es_c f:es_n f:cover f:occ_frac i:rejected')
 Blob = _struct('Blob', 'p:data z:size q:offset')  # the header of sharp_cr3_jpeg's result; layout check only
 RawNoise = _struct('RawNoise', 'i:n p:iso p:a')
+# test data only: the library has no built-in noise table; every noise call that gives none uses this one
+TEST_TABLE = ([400.0, 800.0, 1600.0, 3200.0, 6400.0, 12800.0], [0.5, 1.0, 2.0, 4.0, 8.0, 16.0])
 RawFeat = _struct(
     'RawFeat',
     'i:version i:width i:height d:lum_r2post d:lum_z2_log10 d:z_b2 d:z_ref d:s_b2 d:s_ref d:r2 d:n_b2 d:n_ref '
@@ -264,7 +266,6 @@ SIGS = {
     'sharp_measure_mask_u8': ('i', 'p i i s p f p'),
     'sharp_measure_mask_debug_u8': ('i', 'p i i s p f p p'),
     'sharp_measure_mask_ex_u8': ('i', 'p i i s p p f i p p p i p'),
-    'sharp_raw_noise_table': ('i', 'i p p'),
     'sharp_raw_noise_a': ('d', 'd p'),
     'sharp_raw_ob_variance': ('i', 'p i i s i p'),
     'sharp_raw_lum_features': ('i', 'p i i s i p p d p i p'),
@@ -631,16 +632,9 @@ class Abi3:
         return out
 
     # ---- RAW features and denoiser
-    def raw_noise_table(self):
-        n = self.lib.sharp_raw_noise_table(0, None, None)
-        iso, a = np.zeros(n, np.float64), np.zeros(n, np.float64)
-        n2 = self.lib.sharp_raw_noise_table(n, _p(iso), _p(a))
-        return {'n': np.int32(n), 'n2': np.int32(n2), 'iso': iso, 'a': a}
-
     def raw_noise_a(self, iso, table=None):
-        """a(ISO) of the built-in table (table None) or of table = (iso array, a array)"""
-        if table is None:
-            return np.float64(self.lib.sharp_raw_noise_a(iso, None))
+        """a(ISO) of table = (iso array, a array); None takes TEST_TABLE (the library has no built-in table)"""
+        table = TEST_TABLE if table is None else table
         ti, ta = _contig(table[0], np.float64), _contig(table[1], np.float64)
         t = RawNoise(n=len(ti), iso=ti.ctypes.data, a=ta.ctypes.data)
         return np.float64(self.lib.sharp_raw_noise_a(iso, _sref(t)))
@@ -652,8 +646,7 @@ class Abi3:
         return {'rc': np.int32(rc), 'var': var}
 
     def _noise(self, table):
-        if table is None:
-            return None, None
+        table = TEST_TABLE if table is None else table
         ti, ta = _contig(table[0], np.float64), _contig(table[1], np.float64)
         return RawNoise(n=len(ti), iso=ti.ctypes.data, a=ta.ctypes.data), (ti, ta)
 
@@ -982,7 +975,6 @@ SIGS4 = {
         'sharp_mask_ex': ('i', 'p p p f i p p p i p'),
     },
     'rawfeat': {
-        'sharp_raw_noise_table': ('i', 'i p p p'),
         'sharp_raw_noise_a': ('i', 'd p p'),
         'sharp_raw_ob_variance': ('i', 'p i p'),
         'sharp_raw_lum_features': ('i', 'p i p p d p i p'),
@@ -1371,22 +1363,11 @@ class Abi4(Abi3):
         return out
 
     # ---- RAW features
-    def raw_noise_table(self):
-        if not self.converted('rawfeat'):
-            return super().raw_noise_table()
-        n, n2 = C.c_int32(0), C.c_int32(0)
-        self.lib.sharp_raw_noise_table(0, None, None, C.byref(n))
-        iso, a = np.zeros(n.value, np.float64), np.zeros(n.value, np.float64)
-        self.lib.sharp_raw_noise_table(n.value, _p(iso), _p(a), C.byref(n2))
-        return {'n': np.int32(n.value), 'n2': np.int32(n2.value), 'iso': iso, 'a': a}
-
     def raw_noise_a(self, iso, table=None):
         if not self.converted('rawfeat'):
             return super().raw_noise_a(iso, table)
         v = C.c_double(0)
-        if table is None:
-            self.lib.sharp_raw_noise_a(iso, None, C.byref(v))
-            return np.float64(v.value)
+        table = TEST_TABLE if table is None else table
         ti, ta = _contig(table[0], np.float64), _contig(table[1], np.float64)
         t = RawNoise(n=len(ti), iso=ti.ctypes.data, a=ta.ctypes.data)
         self.lib.sharp_raw_noise_a(iso, _sref(t), C.byref(v))
@@ -2188,17 +2169,6 @@ def case_mask_ex_u8(ad):
     return _per_frame(ad, one, which=(0, 4, 8))
 
 
-def case_raw_noise_table(ad):
-    out = ad.raw_noise_table()
-    for iso in (float('nan'), -1.0, 0.0, 50.0, 100.0, 160.0, 400.0, 1600.0, 4000.0, 6400.0, 12800.0, 51200.0, 1e6):
-        out[f'a.{iso}'] = ad.raw_noise_a(iso)
-    tab = ([100.0, 800.0, 3200.0], [0.5, 2.0, 9.0])
-    for iso in (50.0, 100.0, 450.0, 3200.0, 9000.0):
-        out[f'custom.{iso}'] = ad.raw_noise_a(iso, tab)
-    out['bad_table'] = ad.raw_noise_a(400.0, ([100.0, 100.0], [1.0, 2.0]))
-    return out
-
-
 def case_raw_noise_a(ad):
     out = {}
     for j, r in enumerate(raw(ad)):
@@ -2427,7 +2397,6 @@ CASES = [
     ('measure_mask_u8', case_measure_mask_u8),
     ('mask_debug_u8', case_mask_debug_u8),
     ('mask_ex_u8', case_mask_ex_u8),
-    ('raw_noise_table', case_raw_noise_table),
     ('raw_noise_a', case_raw_noise_a),
     ('raw_ob_variance', case_raw_ob_variance),
     ('raw_lum_features', case_raw_lum_features),

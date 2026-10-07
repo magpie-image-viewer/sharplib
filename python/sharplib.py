@@ -304,6 +304,17 @@ _RAWFEAT = (
         ('reserved', ctypes.c_double * 8),
     ]
 )
+_NOISE_FRAME = (
+    [
+        ('version', ctypes.c_int),
+        ('status', ctypes.c_int),
+        ('n_tiles', ctypes.c_int),
+        ('n_bins', ctypes.c_int),
+    ]
+    + [(n, ctypes.c_double) for n in ('a', 'a_se', 'resid', 'contam', 'b_g', 'm_lo', 'm_hi', 'total_ms')]
+    + [('reserved', ctypes.c_double * 4)]
+)
+NOISE_FRAME_VERSION = 1  # SHARP_NOISE_FRAME_VERSION
 RAWFEAT_VERSION = 1  # SHARP_RAWFEAT_VERSION the RawFeat structure below matches (the version field of the struct)
 CFAS = {'RGGB': 0, 'GRBG': 1, 'GBRG': 2, 'BGGR': 3}
 
@@ -322,6 +333,18 @@ class RawFeat(ctypes.Structure):
 
     def __repr__(self):
         return 'RawFeat(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
+
+
+class NoiseFrame(ctypes.Structure):
+    """sharp_noise_frame: the per-frame noise slope a of one band (Frame Noise); a is NaN unless status is 0"""
+
+    _fields_ = _NOISE_FRAME
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in _NOISE_FRAME if n != 'reserved'}
+
+    def __repr__(self):
+        return 'NoiseFrame(%s)' % ', '.join('%s=%s' % kv for kv in self.as_dict().items())
 
 
 _DN_PARAMS = [
@@ -425,6 +448,7 @@ _STRUCT_IDS = (
     (19, 'RawNoise'),
     (20, 'RawFeat'),
     (21, 'DnInfo'),
+    (34, 'NoiseFrame'),
 )
 
 
@@ -519,9 +543,9 @@ def load():
     _bind(lib, 'sharp_measure_mask', [img, vp, f32, P(SubjectFeatures)])
     _bind(lib, 'sharp_mask_debug', [img, vp, f32, P(SubjectFeatures), P(Debug)])
     _bind(lib, 'sharp_mask_ex', [img, vp, vp, f32, i32, P(SubjectFeatures), P(SubjectFeaturesEx), vp, i32, P(Debug)])
-    _bind(lib, 'sharp_raw_noise_table', [i32, P(f64), P(f64), P(i32)])
     _bind(lib, 'sharp_raw_noise_a', [f64, P(RawNoise), P(f64)])
     _bind(lib, 'sharp_raw_ob_variance', [img, i32, d4])
+    _bind(lib, 'sharp_raw_noise_frame', [img, i32, d4, f64, d4, P(i32), P(NoiseFrame)])
     _bind(lib, 'sharp_raw_lum_features', [img, i32, d4, d4, f64, P(RawNoise), i32, P(RawFeat)])
     _bind(lib, 'sharp_dn_params_default', [P(DnParams)])
     _bind(lib, 'sharp_raw_denoise_grey', [img, i32, d4, d4, d4, f64, P(RawNoise), P(DnParams), i32, img, P(DnInfo)])
@@ -998,22 +1022,38 @@ def _noise(table):
     return RawNoise(min(len(iso), len(a)), ci, ca), (ci, ca)
 
 
-def raw_noise_table():
-    """the built-in a(ISO) table: (iso list, a list)"""
-    lib = _raw_lib()
-    n = ctypes.c_int32()
-    _check(lib.sharp_raw_noise_table(0, None, None, ctypes.byref(n)))
-    iso, a = (ctypes.c_double * n.value)(), (ctypes.c_double * n.value)()
-    _check(lib.sharp_raw_noise_table(n.value, iso, a, ctypes.byref(n)))
-    return list(iso), list(a)
-
-
-def raw_noise_a(iso, table=None):
-    """a(ISO) of the noise model; table = (iso list, a list) or None for the built-in one"""
+def raw_noise_a(iso, table):
+    """a(ISO) of the noise model; table = (iso list, a list), the caller's (the library has none of its own)"""
     t, _keep = _noise(table)
     out = ctypes.c_double()
     _check(_raw_lib().sharp_raw_noise_a(float(iso), None if t is None else ctypes.byref(t), ctypes.byref(out)))
     return out.value
+
+
+def raw_noise_frame(band, cfa, black, white, ob_var, exclude=None):
+    """Frame Noise (sharp_raw_noise_frame): the noise slope a of one frame from a band of its mosaic (2-D uint16 array;
+    cfa of its top-left pixel; black and ob_var per plane R, G1, G2, B; exclude = (x0, y0, x1, y1) in plane px or None)
+    -> NoiseFrame (status 0 = ok, a NaN otherwise)"""
+    lib = _raw_lib()
+    if not hasattr(lib, 'sharp_raw_noise_frame'):
+        raise SharpError('this libsharp has no Frame Noise (sharp_raw_noise_frame)')
+    im, _keep = _u16_image(band, 'band')
+    if isinstance(black, (int, float)):
+        black = (black,) * 4
+    ex = None if exclude is None else (ctypes.c_int32 * 4)(*[int(v) for v in exclude])
+    out = NoiseFrame()
+    rc = lib.sharp_raw_noise_frame(
+        ctypes.byref(im),
+        _cfa(cfa),
+        (ctypes.c_double * 4)(*[float(v) for v in black]),
+        float(white),
+        (ctypes.c_double * 4)(*[float(v) for v in ob_var]),
+        ex,
+        ctypes.byref(out),
+    )
+    if rc != -3:
+        _check(rc)
+    return rc, out
 
 
 def raw_ob_variance(ob, cfa):
