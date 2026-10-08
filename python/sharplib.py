@@ -504,6 +504,45 @@ class ICImage(ctypes.Structure):
     ]
 
 
+class SharpEyeResult(ctypes.Structure):
+    _fields_ = [
+        ('x', ctypes.c_float),
+        ('y', ctypes.c_float),
+        ('radius', ctypes.c_float),
+        ('score', ctypes.c_float),
+        ('glint_x', ctypes.c_float),
+        ('glint_y', ctypes.c_float),
+        ('has_glint', ctypes.c_int),
+        ('contrast', ctypes.c_float),
+    ]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_}
+
+    def __repr__(self):
+        return 'SharpEyeResult(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
+class SharpHeadStepResult(ctypes.Structure):
+    _fields_ = [
+        ('dx', ctypes.c_float),
+        ('dy', ctypes.c_float),
+        ('dtheta', ctypes.c_float),
+        ('dscale', ctypes.c_float),
+        ('eye_x', ctypes.c_float),
+        ('eye_y', ctypes.c_float),
+        ('lk_residual', ctypes.c_float),
+        ('eye_score', ctypes.c_float),
+        ('is_occluded', ctypes.c_int),
+    ]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_}
+
+    def __repr__(self):
+        return 'SharpHeadStepResult(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
 # the ids of sharp_struct_size and the structures they size; load() compares them with the classes above
 _STRUCT_IDS = (
     (1, 'Features'),
@@ -521,6 +560,8 @@ _STRUCT_IDS = (
     (20, 'RawFeat'),
     (21, 'DnInfo'),
     (34, 'NoiseFrame'),
+    (35, 'SharpEyeResult'),
+    (36, 'SharpHeadStepResult'),
 )
 
 
@@ -664,6 +705,10 @@ def load():
                 P(RawGatedCross),
             ],
         )
+    if hasattr(lib, 'sharp_eye_detect'):
+        _bind(lib, 'sharp_eye_detect', [img, f32, f32, P(SharpEyeResult)])
+    if hasattr(lib, 'sharp_head_step'):
+        _bind(lib, 'sharp_head_step', [img, img, f32, f32, P(SharpHeadStepResult)])
     _lib = lib
     return lib
 
@@ -1380,7 +1425,43 @@ def raw_mosaic_gated_cross(win, cfa='RGGB', black=0.0, ob_var=0.0, iso=100.0, ta
     )
     if rc != -3:
         _check(rc)
-    return rc, out
+
+
+def eye_detect(gray_u8, r_min=6.0, r_max=24.0):
+    """Detect bird eye within a grayscale image crop using FRST (sharp_eye_detect).
+    gray_u8: 2-D uint8 array.
+    -> SharpEyeResult
+    """
+    lib = load()
+    if not hasattr(lib, 'sharp_eye_detect'):
+        raise SharpError('this libsharp has no sharp_eye_detect')
+    im, _keep = _array_image(gray_u8, ('uint8',), IC_GREY, 'eye_detect')
+    res = SharpEyeResult()
+    rc = lib.sharp_eye_detect(ctypes.byref(im), float(r_min), float(r_max), ctypes.byref(res))
+    _check(rc)
+    return res
+
+
+def head_step(ref_head_u8, cur_crop_u8, ref_eye_x, ref_eye_y):
+    """Track rigid head patch and refine eye landmark (sharp_head_step).
+    ref_head_u8, cur_crop_u8: 2-D uint8 arrays.
+    -> SharpHeadStepResult
+    """
+    lib = load()
+    if not hasattr(lib, 'sharp_head_step'):
+        raise SharpError('this libsharp has no sharp_head_step')
+    im_ref, _k1 = _array_image(ref_head_u8, ('uint8',), IC_GREY, 'head_step ref')
+    im_cur, _k2 = _array_image(cur_crop_u8, ('uint8',), IC_GREY, 'head_step cur')
+    res = SharpHeadStepResult()
+    rc = lib.sharp_head_step(
+        ctypes.byref(im_ref),
+        ctypes.byref(im_cur),
+        float(ref_eye_x),
+        float(ref_eye_y),
+        ctypes.byref(res),
+    )
+    _check(rc)
+    return res
 
 
 if __name__ == '__main__':
