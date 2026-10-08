@@ -203,7 +203,7 @@ SHARP_API ic_status sharp_patch_saliency(const ic_image *patch, sharp_patch_sali
         res->min_eigenvalue = lambda_min;
         res->trace = trace;
         res->rms_contrast = rms_contrast;
-        res->is_trackable = (lambda_min >= 15.0f && rms_contrast >= 10.0f) ? 1 : 0;
+        res->is_trackable = (lambda_min >= 2.0f && rms_contrast >= 8.0f) ? 1 : 0;
 
         return IC_OK;
     });

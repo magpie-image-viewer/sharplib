@@ -13,7 +13,7 @@ typedef struct sharp_patch_saliency_result {
     float min_eigenvalue;  /* Shi-Tomasi lambda_min of structure tensor */
     float trace;           /* Total gradient energy */
     float rms_contrast;    /* Root-mean-square intensity contrast */
-    int is_trackable;      /* 1 if min_eigenvalue >= 15.0 and rms_contrast >= 10.0 */
+    int is_trackable;      /* 1 if min_eigenvalue >= 2.0 and rms_contrast >= 8.0 */
 } sharp_patch_saliency_result;
 
 typedef struct sharp_patch_step_result {
