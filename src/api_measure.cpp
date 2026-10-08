@@ -118,6 +118,8 @@ SHARP_API int32_t sharp_struct_size(int32_t id)
     case SHARP_STRUCT_NOISE_FRAME: return (int32_t)sizeof(sharp_noise_frame);
     case SHARP_STRUCT_EYE_RESULT: return (int32_t)sizeof(sharp_eye_result);
     case SHARP_STRUCT_HEAD_STEP_RESULT: return (int32_t)sizeof(sharp_head_step_result);
+    case SHARP_STRUCT_PATCH_SALIENCY_RESULT: return (int32_t)sizeof(sharp_patch_saliency_result);
+    case SHARP_STRUCT_PATCH_STEP_RESULT: return (int32_t)sizeof(sharp_patch_step_result);
     default: return 0;
     }
 }

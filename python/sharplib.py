@@ -543,6 +543,38 @@ class SharpHeadStepResult(ctypes.Structure):
         return 'SharpHeadStepResult(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
 
 
+class SharpPatchSaliencyResult(ctypes.Structure):
+    _fields_ = [
+        ('min_eigenvalue', ctypes.c_float),
+        ('trace', ctypes.c_float),
+        ('rms_contrast', ctypes.c_float),
+        ('is_trackable', ctypes.c_int),
+    ]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_}
+
+    def __repr__(self):
+        return 'SharpPatchSaliencyResult(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
+class SharpPatchStepResult(ctypes.Structure):
+    _fields_ = [
+        ('dx', ctypes.c_float),
+        ('dy', ctypes.c_float),
+        ('ncc', ctypes.c_float),
+        ('psr', ctypes.c_float),
+        ('fb_error', ctypes.c_float),
+        ('is_valid', ctypes.c_int),
+    ]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_}
+
+    def __repr__(self):
+        return 'SharpPatchStepResult(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
 # the ids of sharp_struct_size and the structures they size; load() compares them with the classes above
 _STRUCT_IDS = (
     (1, 'Features'),
@@ -562,6 +594,8 @@ _STRUCT_IDS = (
     (34, 'NoiseFrame'),
     (35, 'SharpEyeResult'),
     (36, 'SharpHeadStepResult'),
+    (37, 'SharpPatchSaliencyResult'),
+    (38, 'SharpPatchStepResult'),
 )
 
 
@@ -709,6 +743,10 @@ def load():
         _bind(lib, 'sharp_eye_detect', [img, f32, f32, P(SharpEyeResult)])
     if hasattr(lib, 'sharp_head_step'):
         _bind(lib, 'sharp_head_step', [img, img, f32, f32, P(SharpHeadStepResult)])
+    if hasattr(lib, 'sharp_patch_saliency'):
+        _bind(lib, 'sharp_patch_saliency', [img, P(SharpPatchSaliencyResult)])
+    if hasattr(lib, 'sharp_patch_step'):
+        _bind(lib, 'sharp_patch_step', [img, img, f32, P(SharpPatchStepResult)])
     _lib = lib
     return lib
 
@@ -1458,6 +1496,43 @@ def head_step(ref_head_u8, cur_crop_u8, ref_eye_x, ref_eye_y):
         ctypes.byref(im_cur),
         float(ref_eye_x),
         float(ref_eye_y),
+        ctypes.byref(res),
+    )
+    _check(rc)
+    return res
+
+
+def patch_saliency(patch_u8):
+    """Evaluate texture saliency of a patch crop using structure tensor and RMS contrast (sharp_patch_saliency).
+    patch_u8: 2-D uint8 array.
+    -> SharpPatchSaliencyResult
+    """
+    lib = load()
+    if not hasattr(lib, 'sharp_patch_saliency'):
+        raise SharpError('this libsharp has no sharp_patch_saliency')
+    im, _keep = _array_image(patch_u8, ('uint8',), IC_GREY, 'patch_saliency')
+    res = SharpPatchSaliencyResult()
+    rc = lib.sharp_patch_saliency(ctypes.byref(im), ctypes.byref(res))
+    _check(rc)
+    return res
+
+
+def patch_step(ref_patch_u8, cur_crop_u8, search_radius=16.0):
+    """Track landmark patch with forward-backward drift gating (sharp_patch_step).
+    ref_patch_u8, cur_crop_u8: 2-D uint8 arrays.
+    search_radius: maximum search radius in pixels.
+    -> SharpPatchStepResult
+    """
+    lib = load()
+    if not hasattr(lib, 'sharp_patch_step'):
+        raise SharpError('this libsharp has no sharp_patch_step')
+    im_ref, _k1 = _array_image(ref_patch_u8, ('uint8',), IC_GREY, 'patch_step ref')
+    im_cur, _k2 = _array_image(cur_crop_u8, ('uint8',), IC_GREY, 'patch_step cur')
+    res = SharpPatchStepResult()
+    rc = lib.sharp_patch_step(
+        ctypes.byref(im_ref),
+        ctypes.byref(im_cur),
+        float(search_radius),
         ctypes.byref(res),
     )
     _check(rc)

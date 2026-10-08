@@ -48,7 +48,7 @@ set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/mea
     src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawsteep.cpp src/rawcross.cpp src/rawfeat_scalar.cpp src/rawcross_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
     src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
     src/vecops_scalar.cpp src/ptrack_core.cpp src/api_ptrack.cpp src/ptrack_ops_scalar.cpp
-    src/eye.cpp)
+    src/eye.cpp src/patch.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
 # vecops_<isa>.cpp: the image-map kernels (Defocus Map), bit-identical on every path (src/vecops.h)
 set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp
@@ -283,6 +283,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(eye_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME eye_test COMMAND eye_test)
+  # Generic Landmark / Patch Tracker
+  add_executable(patch_test tests/patch_test.cpp)
+  target_link_libraries(patch_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(patch_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME patch_test COMMAND patch_test)
   # image-map kernels (src/vecops.h) on every ISA path against the scalar code, bit for bit; `isa_test bench`
   # times them. The kernels are internal, so the test compiles the library's vecops units itself (the source
   # properties above give them the same per-unit options).

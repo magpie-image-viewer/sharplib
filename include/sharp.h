@@ -33,5 +33,6 @@
 #include "sharp/rawsteep.h"
 #include "sharp/rawcross.h"
 #include "sharp/eye.h"
+#include "sharp/patch.h"
 
 #endif
