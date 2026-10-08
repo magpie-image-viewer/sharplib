@@ -43,9 +43,12 @@ static bool run_frst(const uint8_t *data, int W, int H, ptrdiff_t stride, float 
     }
     if (win_x0 > win_x1 || win_y0 > win_y1) return false;
 
-    // Discrete radii
+    // Discrete radii: 1.0 px step for small eyes (r < 8.0) to capture tiny passerine/wagtail eyes
     std::vector<float> r_vals;
-    for (float r = r_min; r <= r_max + 1e-4f; r += 2.0f) { r_vals.push_back(r); }
+    for (float r = r_min; r <= r_max + 1e-4f;) {
+        r_vals.push_back(r);
+        r += (r < 8.0f ? 1.0f : 2.0f);
+    }
     if (r_vals.empty()) r_vals.push_back(r_min);
     const int num_r = (int)r_vals.size();
 
@@ -442,23 +445,23 @@ SHARP_API ic_status sharp_head_step(const ic_image *ref_head, const ic_image *cu
         float pred_eye_y = (float)((double)c_y_I + p[1] + (sin_t * eye_dx_T + cos_t * eye_dy_T));
 
         // 3. Local FRST: measure prior score on ref_head around ref_eye
-        int r_ref_x0 = (int)std::lround(ref_eye_x - 16.0f);
-        int r_ref_y0 = (int)std::lround(ref_eye_y - 16.0f);
-        int r_ref_x1 = (int)std::lround(ref_eye_x + 16.0f);
-        int r_ref_y1 = (int)std::lround(ref_eye_y + 16.0f);
+        int r_ref_x0 = (int)std::lround(ref_eye_x - 24.0f);
+        int r_ref_y0 = (int)std::lround(ref_eye_y - 24.0f);
+        int r_ref_x1 = (int)std::lround(ref_eye_x + 24.0f);
+        int r_ref_y1 = (int)std::lround(ref_eye_y + 24.0f);
 
         FrstPeak prior_peak;
-        run_frst(ref_v.data, W_T, H_T, ref_v.stride, 4.0f, 20.0f, r_ref_x0, r_ref_y0, r_ref_x1, r_ref_y1, prior_peak);
+        run_frst(ref_v.data, W_T, H_T, ref_v.stride, 2.0f, 20.0f, r_ref_x0, r_ref_y0, r_ref_x1, r_ref_y1, prior_peak);
         float prior_score = prior_peak.score;
 
         // Local FRST: measure current peak on cur_crop around predicted eye
-        int r_cur_x0 = (int)std::lround(pred_eye_x - 16.0f);
-        int r_cur_y0 = (int)std::lround(pred_eye_y - 16.0f);
-        int r_cur_x1 = (int)std::lround(pred_eye_x + 16.0f);
-        int r_cur_y1 = (int)std::lround(pred_eye_y + 16.0f);
+        int r_cur_x0 = (int)std::lround(pred_eye_x - 24.0f);
+        int r_cur_y0 = (int)std::lround(pred_eye_y - 24.0f);
+        int r_cur_x1 = (int)std::lround(pred_eye_x + 24.0f);
+        int r_cur_y1 = (int)std::lround(pred_eye_y + 24.0f);
 
         FrstPeak cur_peak;
-        run_frst(cur_v.data, W_I, H_I, cur_v.stride, 4.0f, 20.0f, r_cur_x0, r_cur_y0, r_cur_x1, r_cur_y1, cur_peak);
+        run_frst(cur_v.data, W_I, H_I, cur_v.stride, 2.0f, 20.0f, r_cur_x0, r_cur_y0, r_cur_x1, r_cur_y1, cur_peak);
 
         res->dx = (float)p[0];
         res->dy = (float)p[1];
@@ -467,7 +470,8 @@ SHARP_API ic_status sharp_head_step(const ic_image *ref_head, const ic_image *cu
         res->lk_residual = lk_residual;
         res->eye_score = cur_peak.score;
 
-        if (prior_score > 0.0f && cur_peak.score < 0.25f * prior_score) {
+        // Occluded if symmetry peak collapses AND drops below detection floor
+        if (prior_score > 0.0f && (cur_peak.score < 0.15f * prior_score && cur_peak.score < 40.0f)) {
             res->is_occluded = 1;
             res->eye_x = pred_eye_x;
             res->eye_y = pred_eye_y;
