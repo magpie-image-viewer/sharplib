@@ -94,11 +94,33 @@ int main()
               res_grad.min_eigenvalue);
     }
 
-    // 2. Tracking step on synthetic translated patch with noise (valid, fb_error < 0.5 px)
+    // 2. Tracking step on centered patch (dx=0, dy=0: fb_error < 0.1 px, is_valid == 1)
     {
         const int W = 64, H = 64;
-        const float true_dx = 3.0f;
-        const float true_dy = -2.0f;
+        std::vector<uint8_t> ref_buf, cur_buf;
+        generate_textured_box(ref_buf, W, H, 32.0f, 32.0f);
+        cur_buf = ref_buf;
+
+        ic_image ref_im = make_ic_image(ref_buf.data(), W, H);
+        ic_image cur_im = make_ic_image(cur_buf.data(), W, H);
+
+        sharp_patch_step_result res = {};
+        ic_status st = sharp_patch_step(&ref_im, &cur_im, 16.0f, &res);
+        printf("  centered: dx=%.4f, dy=%.4f, fb_error=%.4f, ncc=%.4f, is_valid=%d\n", res.dx, res.dy, res.fb_error,
+               res.ncc, res.is_valid);
+        CHECK(st == IC_OK, "patch_step on centered patch should return IC_OK");
+        CHECK(res.is_valid == 1, "centered patch must be valid (is_valid=1)");
+        CHECK(std::abs(res.dx) <= 0.05f, "centered dx must be near 0 (got %.2f)", res.dx);
+        CHECK(std::abs(res.dy) <= 0.05f, "centered dy must be near 0 (got %.2f)", res.dy);
+        CHECK(res.fb_error < 0.1f, "centered fb_error must be < 0.1 px (got %.4f)", res.fb_error);
+        CHECK(res.ncc >= 0.99f, "centered ncc must be near 1.0 (got %.2f)", res.ncc);
+    }
+
+    // 3. Tracking step on shifted patch (dx=5, dy=-3: fb_error < 0.5 px, is_valid == 1)
+    {
+        const int W = 64, H = 64;
+        const float true_dx = 5.0f;
+        const float true_dy = -3.0f;
 
         std::vector<uint8_t> ref_buf, cur_buf;
         generate_textured_box(ref_buf, W, H, 32.0f, 32.0f);
@@ -116,16 +138,18 @@ int main()
 
         sharp_patch_step_result res = {};
         ic_status st = sharp_patch_step(&ref_im, &cur_im, 16.0f, &res);
-        CHECK(st == IC_OK, "patch_step should return IC_OK");
-        CHECK(res.is_valid == 1, "translated patch must be valid (is_valid=1)");
+        printf("  shifted:  dx=%.4f, dy=%.4f, fb_error=%.4f, ncc=%.4f, psr=%.2f, is_valid=%d\n", res.dx, res.dy,
+               res.fb_error, res.ncc, res.psr, res.is_valid);
+        CHECK(st == IC_OK, "patch_step on shifted patch should return IC_OK");
+        CHECK(res.is_valid == 1, "shifted patch must be valid (is_valid=1)");
         CHECK(std::abs(res.dx - true_dx) <= 0.5f, "recovered dx must match (got %.2f, expected %.2f)", res.dx, true_dx);
         CHECK(std::abs(res.dy - true_dy) <= 0.5f, "recovered dy must match (got %.2f, expected %.2f)", res.dy, true_dy);
-        CHECK(res.fb_error < 0.5f, "fb_error must be < 0.5 px (got %.2f)", res.fb_error);
+        CHECK(res.fb_error < 0.5f, "shifted fb_error must be < 0.5 px (got %.2f)", res.fb_error);
         CHECK(res.ncc >= 0.80f, "ncc must be high (got %.2f)", res.ncc);
         CHECK(res.psr >= 3.0f, "psr must be distinct (got %.2f)", res.psr);
     }
 
-    // 3. Occluded / drifted patch (is_valid == 0, fb_error > 3.0 px)
+    // 4. Occluded / drifted patch (fb_error > 3.0 px, is_valid == 0)
     {
         const int W = 64, H = 64;
         std::vector<uint8_t> ref_buf, cur_buf;
@@ -142,13 +166,14 @@ int main()
 
         sharp_patch_step_result res = {};
         ic_status st = sharp_patch_step(&ref_im, &cur_im, 16.0f, &res);
+        printf("  occluded: dx=%.4f, dy=%.4f, fb_error=%.4f, ncc=%.4f, is_valid=%d\n", res.dx, res.dy, res.fb_error,
+               res.ncc, res.is_valid);
         CHECK(st == IC_OK, "patch_step on occluded patch should return IC_OK");
-        CHECK(res.is_valid == 0, "occluded/drifted patch must be invalid (is_valid=0)");
-        CHECK(res.fb_error > 3.0f || res.ncc < 0.40f,
-              "drift detected: fb_error > 3.0 or ncc < 0.40 (got fb_err=%.2f, ncc=%.2f)", res.fb_error, res.ncc);
+        CHECK(res.is_valid == 0, "occluded patch must be invalid (is_valid=0)");
+        CHECK(res.fb_error > 3.0f, "occluded fb_error must be > 3.0 px (got %.2f)", res.fb_error);
     }
 
-    // 4. Hostile arguments
+    // 5. Hostile arguments
     {
         sharp_patch_saliency_result sres = {};
         sharp_patch_step_result pres = {};

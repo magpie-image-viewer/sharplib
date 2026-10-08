@@ -346,15 +346,15 @@ SHARP_API ic_status sharp_patch_step(const ic_image *ref_patch, const ic_image *
             return IC_OK;
         }
 
-        // Search in ref_patch around candidate position (cand_cx, cand_cy)
+        // Search in ref_patch around reference position (ref_tx0, ref_ty0)
         std::vector<float> bwd_grid(grid_sz, -1.0f);
         float best_bwd_ncc = -2.0f;
         int best_bu = 0, best_bv = 0;
 
         for (int v = -R_int; v <= R_int; ++v) {
-            int ry = cand_cy + v;
+            int ry = ref_ty0 + v;
             for (int u = -R_int; u <= R_int; ++u) {
-                int rx = cand_cx + u;
+                int rx = ref_tx0 + u;
                 float score = calc_ncc(bwd_tpl, ref_v.data, W_r, H_r, ref_v.stride, rx, ry);
                 size_t g_idx = (size_t)(v + R_int) * grid_w + (u + R_int);
                 bwd_grid[g_idx] = score;
@@ -375,7 +375,7 @@ SHARP_API ic_status sharp_patch_step(const ic_image *ref_patch, const ic_image *
         float dy_b = sub_v_b - (float)R_int;
 
         // Forward-backward consistency error
-        float fb_error = std::hypot(dx_f + dx_b, dy_f + dy_b);
+        float fb_error = std::hypot(dx_b, dy_b);
 
         res->dx = dx_f;
         res->dy = dy_f;
