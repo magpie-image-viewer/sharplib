@@ -10,6 +10,8 @@
  *   - every kernel of every path against a copy of the scalar code it replaced (reference functions below),
  *     on random data with ties, NaN, +-inf and -0, at sizes from 1 x 1 up, radii larger than the image
  *     included;
+ *   - sharp_raw_mosaic_gated_cross on every path: close to the scalar path, and the path set with sharp_set_isa
+ *     is the one the call runs;
  *   - sharp_defocus_map_u8 (both methods) on every path against the scalar path, on a synthetic image and,
  *     with SHARP_ISA_TEST_PGM=<file> (binary 8-bit PGM), on a real one.
  * The kernels are compiled into this executable from the library's own units (vecops_<isa>.cpp, with the
@@ -416,6 +418,56 @@ static void check_defocus(const std::vector<Path> &P, const std::vector<uint8_t>
     t_set_isa(-1);
 }
 
+/* ---- Edge Gated Cross: the path set with sharp_set_isa is the path the next call uses ---- */
+
+static bool same_bits(double a, double b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+static void check_rawcross(const std::vector<Path> &P)
+{
+    const int W = 192, H = 160;
+    std::vector<uint16_t> m((size_t)W * H);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            const double edge = 1.0 / (1.0 + std::exp(-(x - 0.5 * W + 0.2 * (y - H / 2.0)) / 1.5));
+            const double v = 2560.0 + 900.0 * edge + 120.0 * std::sin(0.18 * 6.2831853 * x + 0.5 * y);
+            m[(size_t)y * W + x] = (uint16_t)(v + (double)(urand() % 21) - 10.0);
+        }
+    std::vector<uint8_t> mask((size_t)W * H, 0);
+    for (int y = 16; y < H - 16; y++)
+        for (int x = W / 2 - 12; x < W / 2 + 12; x++) mask[(size_t)y * W + x] = 1;
+    const ic_image img = t_cfa_u16(m.data(), W, H, W);
+    const ic_box zone = {16, 16, W - 16, H - 16};
+    const double iso = 1600.0, a_tab = 1.25, black[4] = {512, 512, 512, 512}, ob_var[4] = {12, 12, 12, 12};
+    const sharp_raw_noise tab = {1, &iso, &a_tab};
+    auto run = [&](int isa, sharp_raw_gated_cross &o) {
+        CHECK(t_set_isa(isa) == isa, "t_set_isa(%d)", isa);
+        o = sharp_raw_gated_cross();
+        const ic_status rc = sharp_raw_mosaic_gated_cross(&img, 0, black, ob_var, iso, &tab, &zone, mask.data(), W, &o);
+        CHECK(rc == IC_OK && o.fallback == 0, "rawcross rc %d fallback %d", (int)rc, o.fallback);
+    };
+    std::vector<sharp_raw_gated_cross> r(P.size());
+    // alternate the paths (scalar last again): each call must run its own path, and the scalar path must repeat itself
+    for (size_t i = P.size(); i-- > 0;) run(P[i].isa, r[i]);
+    sharp_raw_gated_cross again;
+    run(P[0].isa, again);
+    CHECK(same_bits(again.s_ref, r[0].s_ref) && same_bits(again.s_b2, r[0].s_b2) && same_bits(again.z_b2, r[0].z_b2),
+          "rawcross: the scalar path differs from itself");
+    bool differs = false;
+    for (size_t i = 1; i < P.size(); i++) {
+        CHECK(std::fabs(r[i].s_ref - r[0].s_ref) <= 1e-4 * std::fabs(r[0].s_ref) &&
+                  std::fabs(r[i].s_b2 - r[0].s_b2) <= 1e-4 * std::fabs(r[0].s_b2) &&
+                  std::fabs(r[i].gamma - r[0].gamma) <= 1e-5 * r[0].gamma && r[i].mask_px == r[0].mask_px,
+              "rawcross: %s disagrees with %s (s_ref %.9g vs %.9g)", P[i].name, P[0].name, r[i].s_ref, r[0].s_ref);
+        // the reductions run in another order on a vector path, so the sums differ in the last bits: identical bits
+        // would mean the call ignored the switch (the path was frozen at the first call)
+        differs |= !same_bits(r[i].s_ref, r[0].s_ref) || !same_bits(r[i].s_b2, r[0].s_b2) ||
+                   !same_bits(r[i].z_b2, r[0].z_b2) || !same_bits(r[i].gamma, r[0].gamma);
+    }
+    if (P.size() > 1)
+        CHECK(differs, "rawcross: no vector path differs from scalar in any bit: the path switch is ignored");
+    t_set_isa(-1);
+}
+
 /* ---- bench ---- */
 
 static double now_ms()
@@ -510,6 +562,7 @@ int main(int argc, char **argv)
         return bench(P, w, h, reps);
     }
     check_kernels(P);
+    check_rawcross(P);
     {
         const int W = 640, H = 480;
         check_defocus(P, scene(W, H), W, H, "scene");

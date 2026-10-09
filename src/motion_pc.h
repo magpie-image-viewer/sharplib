@@ -20,7 +20,9 @@ struct SubPeak {
     float dx, dy, z;
 };
 
-/* the spectrum of a frame prepared for phase correlation (mean removed, Hann window, r2c transform) */
+/* the spectrum of a frame prepared for phase correlation (mean removed, Hann window, r2c transform). F points at
+ * memory the caller owns when the spectrum comes from pc_spectrum_into, and into the calling thread's MotionScratch
+ * (valid only until the next call on that thread) when it comes from pc_spectrum */
 struct Spectrum {
     int w = 0, h = 0;
     std::complex<float> *F = nullptr; // h x (w / 2 + 1)
@@ -69,14 +71,23 @@ struct MotionScratch {
         }
         return spec[slot % 2].get(n);
     }
-    void trim(size_t keep_floats = 16 * 1024 * 1024)
+    /* frees every buffer when the capacity held is above keep_bytes (default 16 MB) in total; a call with a small
+     * frame keeps its buffers (the speed-up of the arena), a call with a large frame gives its memory back */
+    void trim(size_t keep_bytes = (size_t)16 << 20)
     {
-        if (spatial.cap > keep_floats) spatial.reset();
-        if (spec[0].cap > keep_floats) spec[0].reset();
-        if (spec[1].cap > keep_floats) spec[1].reset();
-        if (cross.cap > keep_floats) cross.reset();
-        if (surface.cap > keep_floats) surface.reset();
-        if (peak_buf.cap > keep_floats) peak_buf.reset();
+        const size_t held = spatial.cap * sizeof(float) +
+                            (spec[0].cap + spec[1].cap + cross.cap) * sizeof(std::complex<float>) +
+                            (surface.cap + peak_buf.cap + hx.cap + hy.cap + part.cap) * sizeof(float);
+        if (held <= keep_bytes) return;
+        spatial.reset();
+        spec[0].reset();
+        spec[1].reset();
+        cross.reset();
+        surface.reset();
+        peak_buf.reset();
+        hx.reset();
+        hy.reset();
+        part.reset();
     }
 };
 
@@ -96,6 +107,11 @@ Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool =
                      int slot = -1);
 Spectrum pc_spectrum(const float *A, int w, int h, ic::Pool *pool = nullptr, const double *total = nullptr,
                      int slot = -1);
+
+/* as pc_spectrum, into dst (h x (w / 2 + 1) complex values owned by the caller, which stay valid as long as the caller
+ * keeps them: a session that holds a spectrum between calls uses this, so no other call on the thread can touch it) */
+Spectrum pc_spectrum_into(const std::vector<float> &A, int w, int h, ic::Pool *pool, const double *total,
+                          std::complex<float> *dst);
 
 /* the phase-correlation surface (h x w floats) of two spectra of one size; the cross spectrum is divided by
  * |cross| + eps_abs + eps_rel x max |cross|. out (optional): if non-null, writes directly to out without heap

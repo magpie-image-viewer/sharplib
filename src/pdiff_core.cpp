@@ -659,7 +659,8 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
         for (long long v : part) sum += v;
         // the blocks' means are multiples of 1 / (r x r), so their double sum is exact in any order
         const double total = (double)sum * (double)inv;
-        spec = sharp_motion::pc_spectrum(a, pw, ph, pool.get(), &total, i % 2);
+        spec = sharp_motion::pc_spectrum_into(a, pw, ph, pool.get(), &total,
+                                              spec_buf[i % 2].get((size_t)ph * ((size_t)pw / 2 + 1)));
     }
     float ms = ms_since(t0);
     ms_pan += ms;
@@ -749,6 +750,7 @@ int sharp_pdiff::push(const uint8_t *grey, ptrdiff_t stride, const Chroma &cc)
         }
     }
     spec_prev = std::move(spec);
+    sharp_motion::motion_scratch().trim(); // the pan frame's temporaries go back when they were large
     bp.swap(bt);
     nframes++;
     return SHARP_OK;

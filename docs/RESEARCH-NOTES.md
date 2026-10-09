@@ -1037,3 +1037,23 @@ Open leads: ranking frames within a burst by `ob_q25` (see hiso-temporal above);
 `obf` that keeps its real2 calibration fix without failing the ladder; a grain-invariant `rho`;
 and the R52_6489/R52_6490-type frames (see "Tile coverage (hiso-cover)"), where the fine-over-outline
 contrast is absent although the frame looks sharp.
+
+## Edge Gated Cross fallback on weighted coverage
+
+The Edge Gated Cross sums are Hann-weighted (w^4), but the old fallback counted mask pixels
+(under 2 % of the zone), so a mask lying in the window tail passed the count while carrying almost
+no weight (gamma = 0.00012 on park1 R52_6473). The cross then divided by a tiny denominator and
+`r2` came out near -1. The fallback now decides on gamma = sum of w^4 over the masked zone pixels
+divided by the sum of w^4 over the window, with the floor `kGammaFloor = 0.02` (in
+`rawcross_impl.inl`), plus the existing 16 px minimum. API and structs are unchanged.
+
+Before and after on park1 (rawcross standalone, mask from the cached rows):
+
+- R52_6473: gamma 0.00012 (1908 mask px), r2 -1.007 before; fallback (gamma 1.0), r2 -0.441 after.
+- R52_6474: gamma 0.00036 (2588 px), r2 -0.961 before; fallback, r2 -0.297 after.
+- R52_6487: gamma 0.01986 (828 px), r2 -2.011 before; fallback, r2 -0.590 after.
+
+The 0.02 floor is the old 2 % pixel share carried over, not fitted. R52_6487 sits just under it. In
+the cached rows of 30 gated frames gamma is mostly 0.01 to 0.03 and 20 of 30 would fall back at
+0.02, so the floor is sensitive. Open: an out-of-fold evaluation of 0.01 / 0.02 / 0.05 against
+focus labels.

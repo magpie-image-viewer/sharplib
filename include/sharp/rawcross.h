@@ -19,7 +19,7 @@ extern "C" {
  *   Spatial integration over edge mask M intersected with analysis zone.
  *   Noise variance scaling: gamma(M) = sum_{x in M} w(x)^4 / sum_x w(x)^4.
  *   Gated detection SNRs: z_B2 = S_B2(M) / sqrt(gamma * vpb * n_B2), z_REF = S_REF(M) / sqrt(gamma * vpb * n_REF).
- *   Fallback rule: if |M \cap zone| < 0.02 * |zone| or < 16 px, falls back to evaluating the entire zone.
+ *   Fallback rule: if |M \cap zone| < 16 px or the Hann-weighted coverage gamma (sum of w^4 over M \cap zone / sum of w^4 over the window) < 0.02, falls back to evaluating the entire zone.
  *   Posterior: v1 Bayesian posterior on r2 = log10(max(S_B2, 1e-3|S_REF|) / S_REF) shrunk by z_B2, z_REF.
  * Exact Parseval identity: when unmasked over the full window, S_band matches Fourier v1 identically.
  */
@@ -36,13 +36,13 @@ typedef struct sharp_raw_gated_cross {
     double n_b2, n_ref; /* frequency cells of full spectrum inside each band */
     double gamma;       /* noise variance scaling: sum_{M} w^4 / sum_{window} w^4 */
     int mask_px;        /* pixels evaluated in mask */
-    int fallback;       /* 1 if fallback engaged (|M \cap zone| < 2% of zone or < 16 px), 0 otherwise */
-    double mean[4];     /* plane means above black, R, G1, G2, B (DN) */
-    double noise[4];    /* model noise power per cell of each plane, (a max(mean, 0) + ob_var) w2 / 4 */
-    double a;           /* noise slope a used */
-    double w2, w4;      /* window sums sum w^2, sum w^4 */
-    double fft_ms;      /* wall time of transforms (ms) */
-    double total_ms;    /* wall time of the call (ms) */
+    int fallback; /* 1 if fallback engaged (|M \cap zone| < 16 px or weighted coverage gamma < 0.02), 0 otherwise */
+    double mean[4]; /* plane means above black, R, G1, G2, B (DN) */
+    double noise[4]; /* model noise power per cell of each plane, (a max(mean, 0) + ob_var) w2 / 4 */
+    double a; /* noise slope a used */
+    double w2, w4; /* window sums sum w^2, sum w^4 */
+    double fft_ms; /* wall time of transforms (ms) */
+    double total_ms; /* wall time of the call (ms) */
     double reserved[8];
 } sharp_raw_gated_cross;
 
