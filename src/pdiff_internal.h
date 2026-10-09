@@ -45,6 +45,9 @@ struct sharp_pdiff {
     };
     std::vector<Seed> seeds;
     // per-frame working state
+    // the spectra of the last two pan frames live in memory the session owns (ping-pong by frame parity): the
+    // thread-local MotionScratch is shared by every session and call on a thread, so it cannot hold them between pushes
+    sharp_motion::MotionBuffer<std::complex<float>> spec_buf[2];
     sharp_motion::Spectrum spec_prev;
     std::vector<float> bp, bt, R, sub, dev, pan_a;
     // the worker pool (made by the first push, from `threads`) and its scratch memory

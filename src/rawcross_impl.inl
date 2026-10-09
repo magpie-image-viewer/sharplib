@@ -22,6 +22,11 @@ namespace {
 
 const double kPi = 3.14159265358979323846;
 const int kMargin = 16;
+/* the mask is used only when it carries at least this share of the window's noise weight (sum w^4 over the mask
+ * and the zone, over sum w^4 over the window = gamma); below it the whole zone is evaluated. 0.02 is the old
+ * 2 % pixel-share rule, now measured in the weight the sums use: a mask in the tails of the Hann window holds
+ * pixels but almost no weight, and its sums are noise */
+const double kGammaFloor = 0.02;
 
 } // namespace
 
@@ -170,19 +175,24 @@ void raw_cross_kernel(const RawCrossJob &j, RawCrossSums &out)
         z_y1 = H;
     }
 
-    const int zone_area = (z_x1 - z_x0) * (z_y1 - z_y0);
     int mask_support = 0;
+    double mask_w4 = 0.0; // sum of w^4 over the mask pixels inside the zone
     if (j.mask) {
         for (int y = z_y0; y < z_y1; y++) {
             const uint8_t *mrow = j.mask + (ptrdiff_t)y * j.stride_mask;
+            const float *w2d_row = win_2d + (size_t)y * W_s;
             for (int x = z_x0; x < z_x1; x++) {
-                if (mrow[x] != 0) mask_support++;
+                if (mrow[x] != 0) {
+                    const double w2_val = (double)w2d_row[x] * (double)w2d_row[x];
+                    mask_support++;
+                    mask_w4 += w2_val * w2_val;
+                }
             }
         }
     }
 
-    bool use_fallback = false;
-    if (!j.mask || mask_support < 16 || (double)mask_support < 0.02 * (double)zone_area) { use_fallback = true; }
+    // weighted coverage (gamma), not the pixel count: a mask in the window tails passes a count and holds no weight
+    const bool use_fallback = !j.mask || mask_support < 16 || mask_w4 < kGammaFloor * out.w4;
     out.fallback = use_fallback ? 1 : 0;
 
     // 6. Vectorized spatial product & masked accumulation

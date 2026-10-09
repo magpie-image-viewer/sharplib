@@ -215,6 +215,45 @@ int main()
         CHECK(std::isfinite(gated_out.z_ref), "z_ref should be finite");
     }
 
+    // -------------------------------------------------------------------------
+    // Test 5: the fallback follows the weighted coverage (gamma), not the pixel count
+    // -------------------------------------------------------------------------
+    {
+        const int W = 128, H = 128;
+        auto mosaic_data = make_synthetic_mosaic(W, H, 0, 10.0);
+        ic_image img = t_cfa_u16(mosaic_data.data(), W, H, W);
+        ic_box zone = {16, 16, 112, 112};
+
+        sharp_raw_gated_cross base_out;
+        CHECK(sharp_raw_mosaic_gated_cross(&img, 0, black, ob_var, iso_val, &noise_tab, &zone, nullptr, 0, &base_out) ==
+                  IC_OK,
+              "base call failed");
+
+        // 8 columns x 96 rows in the left tail of the Hann window: 8.3 % of the zone's pixels (passes a pixel rule of
+        // 2 %), but almost none of its weight (gamma well below 0.02)
+        std::vector<uint8_t> tail_mask((size_t)W * H, 0);
+        for (int y = 16; y < 112; y++)
+            for (int x = 16; x < 24; x++) tail_mask[(size_t)y * W + x] = 1;
+        sharp_raw_gated_cross tail_out;
+        CHECK(sharp_raw_mosaic_gated_cross(&img, 0, black, ob_var, iso_val, &noise_tab, &zone, tail_mask.data(), W,
+                                           &tail_out) == IC_OK,
+              "tail mask call failed");
+        CHECK(tail_out.fallback == 1, "a mask in the window tail (gamma < 0.02) must engage fallback");
+        CHECK(rel_close(tail_out.lum_r2post, base_out.lum_r2post, 1e-10), "tail mask fallback should match base");
+        CHECK(rel_close(tail_out.gamma, base_out.gamma, 1e-10), "tail mask fallback gamma should match base");
+
+        // the same 8 x 96 stripe at the window centre holds a large share of the weight and is used
+        std::vector<uint8_t> mid_mask((size_t)W * H, 0);
+        for (int y = 16; y < 112; y++)
+            for (int x = 60; x < 68; x++) mid_mask[(size_t)y * W + x] = 1;
+        sharp_raw_gated_cross mid_out;
+        CHECK(sharp_raw_mosaic_gated_cross(&img, 0, black, ob_var, iso_val, &noise_tab, &zone, mid_mask.data(), W,
+                                           &mid_out) == IC_OK,
+              "mid mask call failed");
+        CHECK(mid_out.fallback == 0 && mid_out.gamma >= 0.02, "a central stripe must keep the mask (gamma %.4f)",
+              mid_out.gamma);
+    }
+
     if (fails == 0) {
         printf("rawcross_test passed all checks!\n");
         return 0;

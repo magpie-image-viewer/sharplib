@@ -57,7 +57,8 @@ MotionScratch &motion_scratch() { return t_motion_scratch; }
 /* the mean-free, Hann-windowed spectrum of A (w x h floats). pool (optional): the windowing and the transform run on
  * its workers; total (optional): the exact sum of A when the caller knows it (an exact sum does not depend on the
  * order of the additions, so it equals the sequential double sum below); slot (optional): scratch spectrum slot */
-Spectrum pc_spectrum(const float *A, int w, int h, ic::Pool *pool, const double *total, int slot)
+static Spectrum spectrum_core(const float *A, int w, int h, ic::Pool *pool, const double *total, int slot,
+                              std::complex<float> *dst)
 {
     MotionScratch &scr = motion_scratch();
     const size_t n_spatial = (size_t)w * h;
@@ -88,7 +89,7 @@ Spectrum pc_spectrum(const float *A, int w, int h, ic::Pool *pool, const double 
     Spectrum S;
     S.w = w;
     S.h = h;
-    S.F = scr.get_spec((size_t)h * wc, slot);
+    S.F = dst ? dst : scr.get_spec((size_t)h * wc, slot);
     shape_t sh{(size_t)h, (size_t)w};
     stride_t si{(ptrdiff_t)(w * sizeof(float)), (ptrdiff_t)sizeof(float)};
     stride_t so{(ptrdiff_t)(wc * sizeof(std::complex<float>)), (ptrdiff_t)sizeof(std::complex<float>)};
@@ -97,8 +98,15 @@ Spectrum pc_spectrum(const float *A, int w, int h, ic::Pool *pool, const double 
     return S;
 }
 
+Spectrum pc_spectrum(const float *A, int w, int h, ic::Pool *pool, const double *total, int slot)
+{ return spectrum_core(A, w, h, pool, total, slot, nullptr); }
+
 Spectrum pc_spectrum(const std::vector<float> &A, int w, int h, ic::Pool *pool, const double *total, int slot)
-{ return pc_spectrum(A.data(), w, h, pool, total, slot); }
+{ return spectrum_core(A.data(), w, h, pool, total, slot, nullptr); }
+
+Spectrum pc_spectrum_into(const std::vector<float> &A, int w, int h, ic::Pool *pool, const double *total,
+                          std::complex<float> *dst)
+{ return spectrum_core(A.data(), w, h, pool, total, -1, dst); }
 
 /* the phase-correlation surface of two spectra of one size: the cross spectrum B conj(A) divided by
  * |B conj(A)| + eps_abs + eps_rel max |B conj(A)|, inverse transformed (h x w floats). pool (optional): the loops
@@ -200,6 +208,7 @@ std::vector<Peak> pc_peaks(const std::vector<float> &A, const std::vector<float>
         for (int dy = -6; dy <= 6; dy++)
             for (int dx = -6; dx <= 6; dx++) c[(size_t)(((y + dy) % h + h) % h) * w + ((x + dx) % w + w) % w] = -1e30f;
     }
+    scr.trim(); // a large pair gives its memory back; a small one keeps the buffers for the next call
     return out;
 }
 

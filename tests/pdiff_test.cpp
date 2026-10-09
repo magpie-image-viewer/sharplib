@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 static int fails = 0;
@@ -505,6 +506,70 @@ int main()
         CHECK(sharp_pdiff_threads(de, 65) == IC_E_ARG, "threads 65");
         CHECK(sharp_pdiff_threads(nullptr, 1) == IC_E_ARG, "threads null");
         sharp_pdiff_close(de);
+    }
+
+    // sessions are independent: a session that other work on its thread interleaves with (a second session, a larger
+    // frame, a Block Vectors call that uses the same phase-correlation scratch, a push from another thread) gives the
+    // frames it gives alone, bit for bit
+    {
+        const std::vector<std::vector<uint8_t>> &a = fr;
+        const int w2 = 400, h2 = 300, ww2 = w2 + SX * 8, wh2 = h2 + SY * 8; // a larger second burst
+        const std::vector<uint8_t> wd2 = world(ww2, wh2);
+        std::vector<std::vector<uint8_t>> b;
+        for (int f = 0; f < NF; f++) b.push_back(frame(wd2, ww2, w2, h2, f, 150, 100, 48, pt, true));
+        std::vector<uint8_t> mh_a((size_t)256 * 256), mh_b((size_t)256 * 256);
+        for (size_t i = 0; i < mh_a.size(); i++) mh_a[i] = (uint8_t)urand(), mh_b[i] = (uint8_t)urand();
+
+        auto frames_of = [&](sharp_pdiff *d) {
+            sharp_pdiff_info in;
+            std::vector<sharp_pdiff_frame> out;
+            if (sharp_pdiff_finish(d, &in) == IC_OK) {
+                out.resize(in.frames);
+                sharp_pdiff_get(d, out.data(), nullptr, nullptr);
+            }
+            sharp_pdiff_close(d);
+            return out;
+        };
+        auto same = [](const std::vector<sharp_pdiff_frame> &x, const std::vector<sharp_pdiff_frame> &y) {
+            return !x.empty() && x.size() == y.size() && !memcmp(x.data(), y.data(), x.size() * sizeof x[0]);
+        };
+        auto open = [&](int w_, int h_) {
+            sharp_pdiff *d = nullptr;
+            sharp_pdiff_open(w_, h_, &p, &d);
+            sharp_pdiff_threads(d, 1);
+            return d;
+        };
+        auto alone = [&](const std::vector<std::vector<uint8_t>> &v, int w_, int h_) {
+            sharp_pdiff *d = open(w_, h_);
+            for (auto &f : v) t_pdiff_push(d, f.data(), w_, h_, w_, nullptr, nullptr, 0, 0, 0);
+            return frames_of(d);
+        };
+        const auto ref_a = alone(a, w, h), ref_b = alone(b, w2, h2);
+        CHECK(!ref_a.empty() && !ref_b.empty(), "solo sessions ran");
+
+        sharp_pdiff *x = open(w, h), *y = open(w2, h2); // two sessions, one thread, the second larger
+        sharp_mh_params mp;
+        sharp_mh_params_default(&mp);
+        sharp_mh_info mi;
+        memset(&mi, 0, sizeof mi);
+        t_motion_mh(mh_a.data(), mh_b.data(), 256, 256, 256, &mp, nullptr, nullptr, nullptr, nullptr, &mi);
+        std::vector<float> mvx((size_t)mi.nx * mi.ny), mvy(mvx.size()), mnc(mvx.size());
+        std::vector<int8_t> mhy(mvx.size());
+        for (int f = 0; f < NF; f++) {
+            t_pdiff_push(x, a[f].data(), w, h, w, nullptr, nullptr, 0, 0, 0);
+            t_pdiff_push(y, b[f].data(), w2, h2, w2, nullptr, nullptr, 0, 0, 0);
+            t_motion_mh(mh_a.data(), mh_b.data(), 256, 256, 256, &mp, mvx.data(), mvy.data(), mnc.data(), mhy.data(),
+                        &mi); // runs pc_peaks on this thread's scratch
+        }
+        CHECK(same(frames_of(x), ref_a), "interleaved session X (same thread) differs from alone");
+        CHECK(same(frames_of(y), ref_b), "interleaved session Y (larger frames) differs from alone");
+
+        sharp_pdiff *z = open(w, h); // one session, each push on a new thread, other work on this thread in between
+        for (int f = 0; f < NF; f++) {
+            std::thread([&] { t_pdiff_push(z, a[f].data(), w, h, w, nullptr, nullptr, 0, 0, 0); }).join();
+            alone(b, w2, h2);
+        }
+        CHECK(same(frames_of(z), ref_a), "session pushed from several threads differs from alone");
     }
 
     // time at 2048 x 1366

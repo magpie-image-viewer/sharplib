@@ -170,9 +170,15 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_gated_cross(const ic_image *win_
         job.stride_mask = stride_mask;
         job.scratch = scratch;
 
+        // the ISA is resolved per call, so sharp_set_isa takes effect (the lookup is a few instructions)
         RawCrossSums sums;
-        static const raw_cross_kernel_fn kernel_fn = cross_kernel_for_isa();
-        kernel_fn(job, sums);
+        try {
+            cross_kernel_for_isa()(job, sums);
+        } catch (...) {
+            t_cross_scratch.trim();
+            throw;
+        }
+        t_cross_scratch.trim(); // a large window gives its memory back; a small one keeps the buffer for the next call
 
         // 3. Noise scaling and detection SNRs
         double gamma = sums.sum_w4_mask / std::max(sums.w4, 1e-9);
