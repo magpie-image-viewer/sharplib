@@ -45,16 +45,16 @@ endif()
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
 set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/measure_mask.cpp src/api_measure.cpp src/grain.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject_finder.cpp src/subject_hybrid.cpp src/subject_run.cpp src/subject_dfx.cpp src/api_subject.cpp
-    src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawsteep.cpp src/rawcross.cpp src/rawfeat_scalar.cpp src/rawcross_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
+    src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawsteep.cpp src/rawcross.cpp src/rawedge.cpp src/rawfeat_scalar.cpp src/rawcross_scalar.cpp src/rawedge_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
     src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
     src/vecops_scalar.cpp src/ptrack_core.cpp src/api_ptrack.cpp src/ptrack_ops_scalar.cpp
     src/eye.cpp src/patch.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
 # vecops_<isa>.cpp: the image-map kernels (Defocus Map), bit-identical on every path (src/vecops.h)
 set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_avx2_mask.cpp src/kernels_avx2_mask_dbg.cpp
-    src/rawfeat_avx2.cpp src/rawcross_avx2.cpp src/denoise_avx2.cpp src/vecops_avx2.cpp src/ptrack_ops_avx2.cpp)
+    src/rawfeat_avx2.cpp src/rawcross_avx2.cpp src/rawedge_avx2.cpp src/denoise_avx2.cpp src/vecops_avx2.cpp src/ptrack_ops_avx2.cpp)
 set(SHARP_AVX512_UNITS src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp src/kernels_avx512_mask.cpp
-    src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp src/rawcross_avx512.cpp src/denoise_avx512.cpp src/vecops_avx512.cpp src/ptrack_ops_avx512.cpp)
+    src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp src/rawcross_avx512.cpp src/rawedge_avx512.cpp src/denoise_avx512.cpp src/vecops_avx512.cpp src/ptrack_ops_avx512.cpp)
 set(SHARP_NEON_UNITS src/vecops_neon.cpp)
 # The ISA units come after the baseline units. A function with external linkage that several units emit
 # (a COMDAT symbol: an inline function, or a template instantiation such as std::vector<float>::_M_default_append,
@@ -276,6 +276,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(rawcross_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME rawcross_test COMMAND rawcross_test)
+  # RAW Edge Width
+  add_executable(rawedge_test tests/rawedge_test.cpp)
+  target_link_libraries(rawedge_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(rawedge_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME rawedge_test COMMAND rawedge_test)
   # Bird Eye & Rigid Head Tracker
   add_executable(eye_test tests/eye_test.cpp)
   target_link_libraries(eye_test PRIVATE sharp)

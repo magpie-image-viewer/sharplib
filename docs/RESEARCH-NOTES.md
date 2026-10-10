@@ -1057,3 +1057,13 @@ The 0.02 floor is the old 2 % pixel share carried over, not fitted. R52_6487 sit
 the cached rows of 30 gated frames gamma is mostly 0.01 to 0.03 and 20 of 30 would fall back at
 0.02, so the floor is sensitive. Open: an out-of-fold evaluation of 0.01 / 0.02 / 0.05 against
 focus labels.
+
+## RAW Edge Width port
+
+`sharp_raw_mosaic_edge_width` is the C++ port of Magpie's `field/rawedge.py` (itself a bit-exact numpy port of the
+research prototype). No numeric change was intended: the taps are added in the numpy order, the filters, the
+pairwise sums and the interpolation follow numpy's arithmetic, and everything is double precision with FMA off.
+On 329 real windows (four shoots across the ISO range) the states agree on all frames, and the largest relative
+difference is 1.4e-13 for x_e, 3.5e-15 for s_hat and 5.2e-14 for se (the AVX2 and scalar paths gave the same
+numbers). The numpy version takes a median of about 6 ms per window, the C++ version about 1.1 ms on one thread.
+

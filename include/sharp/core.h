@@ -90,7 +90,8 @@ enum sharp_struct {
     SHARP_STRUCT_EYE_RESULT,   /* sharp_eye_result */
     SHARP_STRUCT_HEAD_STEP_RESULT, /* sharp_head_step_result */
     SHARP_STRUCT_PATCH_SALIENCY_RESULT, /* sharp_patch_saliency_result */
-    SHARP_STRUCT_PATCH_STEP_RESULT      /* sharp_patch_step_result */
+    SHARP_STRUCT_PATCH_STEP_RESULT,     /* sharp_patch_step_result */
+    SHARP_STRUCT_RAW_EDGE_WIDTH         /* sharp_raw_edge_width */
 };
 /* sizeof of one of the structures above as this library was built, in bytes; 0 for an unknown id. */
 SHARP_API int32_t sharp_struct_size(int32_t id);

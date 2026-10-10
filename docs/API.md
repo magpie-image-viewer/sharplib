@@ -205,6 +205,31 @@ ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, const double 
   `total_ms` and a status (`SHARP_NF_OK`, `SHARP_NF_FEW_TILES`, `SHARP_NF_FEW_BINS`; `a` is NaN unless OK). One
   thread; no table of cameras.
 
+## RAW Edge Width
+
+The blur of the edges inside a RAW Bayer window, read from its two green planes (`include/sharp/rawedge.h`).
+G1 and G2 see the same scene half a pixel apart with independent noise, so the cross products of their gradients
+at three scales hold only signal; the ratio of their energies gives the Gaussian-equivalent blur sigma of the edge.
+It is Magpie's `field/rawedge.py` (the numpy reference) in C++.
+
+```c
+ic_status sharp_raw_mosaic_edge_width(const ic_image *win, int32_t cfa, const double black[4], const double ob_var[4],
+                                      double a, double white, sharp_raw_edge_width *out);
+```
+
+- Inputs: a `uint16` mosaic (`IC_U16`), its CFA phase (as above), black level and read variance per plane
+  (R, G1, G2, B), the shot slope `a` (finite, > 0) and the white level. Every camera quantity comes from the caller.
+- Method: see the comment in `rawedge.h` (mask by noise-normalised gradient z, energy per 16 x 16 block at scales
+  0.6, 1.5 and 3.0 half px, table solve, block jackknife, empirical-Bayes shrink). Output `state` is `SHARP_EDGE_NONE`,
+  `TEXTURE`, `EDGE` or `LOWSNR`; `x_e`, `s_hat`, `se` and `p` are NaN unless the state is texture or edge.
+- Each plane is cut to (height / 2 - 1) x (width / 2 - 1) samples; a plane under 32 samples a side returns
+  `IC_E_SMALL`. Invalid arguments return `IC_E_ARG`. `sharp_struct_size(SHARP_STRUCT_RAW_EDGE_WIDTH)` is the
+  struct size; the export is new in ABI 4 and probed with `hasattr`.
+- Implementation: element-wise kernels (separable filters, products, classification) per ISA (scalar, AVX2,
+  AVX-512), no FMA, taps added in the numpy order; the sums use numpy's pairwise order, so results agree with
+  the numpy reference to about 1e-13 relative (double precision throughout). The result does not depend on the ISA
+  path. The call keeps no state; scratch is per thread and trimmed above 16 MB.
+
 ## RAW denoiser (display aid)
 
 A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image
