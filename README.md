@@ -147,6 +147,7 @@ test fails if the built library contains an FMA instruction.
 | `debug_test` | the debug API: same results as the normal call on every available path |
 | `subject_mode_test` | subject finder and mask-aware measurement |
 | `rawfeat_test` | RAW features against a direct full-resolution DFT on synthetic mosaics (all CFA phases, odd sizes, negative stride), ISA and thread agreement, optical-black variance, noise table, argument errors |
+| `rawedge_test` | RAW Edge Width: synthetic edges of known blur on all CFA phases, a pure-noise null, saturation exclusion, small windows, parity with golden values dumped from the numpy reference, ISA agreement, argument errors |
 | `denoise_test` | RAW denoiser: perfect reconstruction without a filter on all CFA phases, noise calibration on pure model noise, error against a clean scene, thread and ISA agreement, documented defaults, row strides, argument errors |
 | `motion_test` | Block Vectors: a known background shift and a held subject are recovered, flipped and wide row strides agree, odd sizes, argument errors, time per 2048 x 1366 pair |
 | `klt_test` | Point Trails and Motion Blobs: a large pan gives the pan as background step and no blob, a patch held still by the pan and a patch moving over a still background each come out as one blob with one id, argument errors, time per 2048 x 1366 frame |
@@ -157,7 +158,7 @@ test fails if the built library contains an FMA instruction.
 | `isa_symbols` | the linked library (GCC and Clang on x86-64, needs Python 3, `nm` and `objdump`): every function that units of several ISA levels define (inline functions, `std::` template instantiations) holds only instructions of the lowest of those levels, so a baseline caller never runs the AVX copy the linker might have kept; and no function holds an FMA instruction |
 | `debug_test_real` | only with `SHARP_TEST_MANIFEST`: the debug API on real CR3 frames |
 
-With turbojpeg and no manifest, that is 27 tests on x86-64 with GCC or Clang (`ctest -N` lists them). [CONTRIBUTING.md](CONTRIBUTING.md) shows how to run
+With turbojpeg and no manifest, that is 28 tests on x86-64 with GCC or Clang (`ctest -N` lists them). [CONTRIBUTING.md](CONTRIBUTING.md) shows how to run
 them under AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Using the library

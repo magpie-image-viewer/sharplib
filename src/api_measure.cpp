@@ -91,6 +91,7 @@ SHARP_API int32_t sharp_struct_size(int32_t id)
     case SHARP_STRUCT_KLT_RESULT: return (int32_t)sizeof(sharp_klt_blob);
     case SHARP_STRUCT_PDIFF_PARAMS: return (int32_t)sizeof(sharp_pdiff_params);
     case SHARP_STRUCT_PDIFF_RESULT: return (int32_t)sizeof(sharp_pdiff_blob);
+    case SHARP_STRUCT_RAW_EDGE_WIDTH: return (int32_t)sizeof(sharp_raw_edge_width);
     case SHARP_STRUCT_DEFOCUS_PARAMS: return (int32_t)sizeof(sharp_defocus_params);
     case SHARP_STRUCT_CRAWL: return (int32_t)sizeof(sharp_crawl_res);
     case SHARP_STRUCT_MODEL: return (int32_t)sizeof(sharp_model);
