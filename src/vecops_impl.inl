@@ -234,7 +234,8 @@ static void cols_pass(const float *key, const float *pay, int w, int h, size_t k
         ninf[i] = -INFINITY;
         zero[i] = 0.0f;
     }
-    const int CPRE = MX ? C_MAX : C_GE, CSUF = MX ? C_MAX : C_GT;
+    /* static constexpr: MSVC does not take a captured local const as a template argument inside the lambdas */
+    static constexpr int CPRE = MX ? C_MAX : C_GE, CSUF = MX ? C_MAX : C_GT;
     for (int xs = 0; xs < w; xs += S) {
         const int sw = imin(S, w - xs);
         auto K = [&](int j) -> const float * {
