@@ -260,6 +260,27 @@ ic_status sharp_raw_mosaic_green_detail(const ic_image *win, int32_t cfa, const 
 - Implementation: one plain double-precision unit (`src/greendetail.cpp`), no ISA variants, no FMA, the taps added in
   the numpy order; the result agrees with the numpy reference to about 1e-14 relative and does not depend on the CPU.
   The call keeps no state and is thread safe.
+## Part Match
+
+The template-in-search matcher of Burst Registration (`include/sharp/matchpart.h`): Magpie's `field/pairs.py`
+`match_part` in C++. Both planes are green planes in DN (black subtracted) as `double`.
+
+```c
+ic_status sharp_match_part(const double *T, int32_t th, int32_t tw, ptrdiff_t t_stride, const double *B,
+                           int32_t bh, int32_t bw, ptrdiff_t b_stride, const double nT[2], const double nB[2],
+                           double sigma, sharp_match_part_result *out);
+```
+
+- Method: both planes lose their mean and are low-passed (periodic Gaussian of `sigma` plane px, by FFT); the
+  zero-mean normalised correlation of the template with every position of the search plane that holds it picks the
+  first maximum; the noise the low-pass leaves (noise line `nT`, `nB` = (a, b), variance = a m + b) gives the ceiling
+  `ceil`, and `score` = `ncc` / `ceil`. The match is whole plane px (no sub-pixel step). `edge` is 1 when the best
+  match is on the border of the search.
+- Output `sharp_match_part_result`: `iy`, `ix` (top-left of the match in `B`), `edge`, `ncc`, `ceil`, `score`,
+  `total_ms`. Templates and search planes under 2 x 2, a search smaller than the template, a stride under the width
+  and a non-finite or non-positive `sigma` return `IC_E_ARG`.
+- `sharp_struct_size(SHARP_STRUCT_MATCH_PART)` is the struct size; the export is new in ABI 4 and probed with
+  `hasattr`. Double precision throughout, one code path for every ISA; agrees with the numpy reference to about 1e-14.
 
 ## RAW denoiser (display aid)
 

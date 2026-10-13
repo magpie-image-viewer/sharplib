@@ -94,6 +94,7 @@ SHARP_API int32_t sharp_struct_size(int32_t id)
     case SHARP_STRUCT_RAW_EDGE_WIDTH: return (int32_t)sizeof(sharp_raw_edge_width);
     case SHARP_STRUCT_RAW_GATED_CROSS: return (int32_t)sizeof(sharp_raw_gated_cross);
     case SHARP_STRUCT_RAW_GREEN_DETAIL: return (int32_t)sizeof(sharp_raw_green_detail);
+    case SHARP_STRUCT_MATCH_PART: return (int32_t)sizeof(sharp_match_part_result);
     case SHARP_STRUCT_DEFOCUS_PARAMS: return (int32_t)sizeof(sharp_defocus_params);
     case SHARP_STRUCT_CRAWL: return (int32_t)sizeof(sharp_crawl_res);
     case SHARP_STRUCT_MODEL: return (int32_t)sizeof(sharp_model);
