@@ -66,6 +66,8 @@ int main()
 {
     printf("running rawcross_test...\n");
 
+    CHECK(sharp_struct_size(SHARP_STRUCT_RAW_GATED_CROSS) == (int32_t)sizeof(sharp_raw_gated_cross), "struct size");
+
     const double iso_val = 1600.0;
     const double a_table = 1.25;
     sharp_raw_noise noise_tab = {1, &iso_val, &a_table};

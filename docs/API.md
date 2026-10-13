@@ -83,6 +83,8 @@ merged: the pixel type is in the image. The only calls that do not return a stat
 no per-module version functions: `sharp_abi_version()` is the one version, and `sharp_struct_size(id)` lets a
 caller check that its struct layouts match the library. Pixel boxes stay half-open integers; the crawl, pdiff
 and KLT calls and `sharp_defocus_cue.rect` keep float boxes.
+`sharp_raw_gated_cross` (the result of `sharp_raw_mosaic_gated_cross`) has the id `SHARP_STRUCT_RAW_GATED_CROSS`, appended
+after `SHARP_STRUCT_RAW_EDGE_WIDTH`; a library built before it returns 0 for that id. ABI stays 4.
 
 Return codes: `IC_OK` 0, `IC_E_ARG -1`, `IC_E_NOMEM -2`, `IC_E_SMALL -3` (box under 32 px a side after
 clipping), `IC_E_IO -4`, `IC_E_FORMAT -5` (not a CR3 with an embedded JPEG: unknown or damaged layout),
