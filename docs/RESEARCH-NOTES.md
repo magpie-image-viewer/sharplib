@@ -1067,3 +1067,12 @@ On 329 real windows (four shoots across the ISO range) the states agree on all f
 difference is 1.4e-13 for x_e, 3.5e-15 for s_hat and 5.2e-14 for se (the AVX2 and scalar paths gave the same
 numbers). The numpy version takes a median of about 6 ms per window, the C++ version about 1.1 ms on one thread.
 
+## Green Detail port
+
+`sharp_raw_mosaic_green_detail` is the C++ port of Magpie's `field/regdetail.py` `green_detail`. No numeric change was
+intended: the taps of the shift, the high-pass and the box mean are added in the numpy order, everything is double
+precision with FMA off. On the synthetic cases of the numpy self-test (five blur discs and a flat noise field, rounded to
+integer DN) and 35 real 480 px crops of registered frames the relative difference of gd_z, the energy, the noise power
+and the clean share is at most 1e-14 (the C++ and numpy readings of the real crops are within 3.6e-14 absolute). The
+numpy version takes a median of about 7.7 ms per crop, the C++ version about 3.3 ms on one core (544 x 544 sensor px
+window, 271 x 271 plane px).

@@ -232,6 +232,35 @@ ic_status sharp_raw_mosaic_edge_width(const ic_image *win, int32_t cfa, const do
   the numpy reference to about 1e-13 relative (double precision throughout). The result does not depend on the ISA
   path. The call keeps no state; scratch is per thread and trimmed above 16 MB.
 
+## Green Detail
+
+The noise-debiased in-band fine-detail power of the two green planes of a RAW Bayer window, in units of its own noise
+power (`include/sharp/greendetail.h`). It is a blur reading: blur lowers the in-band power of the scene while the noise
+power is known. It is Magpie's `field/regdetail.py` `green_detail` (the numpy reference) in C++.
+
+```c
+ic_status sharp_raw_mosaic_green_detail(const ic_image *win, int32_t cfa, const double black[4], double a, double b,
+                                        double white, int32_t margin, sharp_raw_green_detail *out);
+```
+
+- Inputs: a `uint16` mosaic (`IC_U16`), its CFA phase (as above), the black level per plane (R, G1, G2, B; G1 and G2
+  are subtracted per plane), the noise line `var = a m + b` (DN^2; `a` the shot slope, `b` the green read variance;
+  the caller's, no table), the white level (<= 0: no clipping rule) and `margin`, the plane px cut off every side after
+  filtering (the filters' reach: 16 for a window decoded 32 sensor px around a crop). Every camera quantity comes from
+  the caller.
+- Method: see the comment in `greendetail.h` (half-px Lanczos shift of G2 onto G1, S = G1 + G2, high-pass by a
+  sigma 1 Gaussian, noise variance of the high-pass from the model, 9 x 9 clipping rule, 16 x 16 tiles, at least
+  4 clean tiles). Output `state` is `SHARP_GD_OK`, `SHARP_GD_NO_MODEL` (a or b not finite, a < 0, or
+  1000 a + b <= 0: not an error, no reading) or `SHARP_GD_FEW_TILES`; `gd_z`, `e_s` and `var_hp` are NaN unless OK.
+  `tiles`, `tiles_total` and `ok_share` say how much of the interior counted.
+- Each plane is cut to (height / 2 - 1) x (width / 2 - 1) samples; a plane under 32 samples a side returns
+  `IC_E_SMALL`. Invalid arguments (including `2 margin` not under the plane size) return `IC_E_ARG`.
+  `sharp_struct_size(SHARP_STRUCT_RAW_GREEN_DETAIL)` (id 41) is the struct size; the export is new in ABI 4 and
+  probed with `hasattr`; `SHARP_GREENDETAIL_VERSION` (1) is in the struct.
+- Implementation: one plain double-precision unit (`src/greendetail.cpp`), no ISA variants, no FMA, the taps added in
+  the numpy order; the result agrees with the numpy reference to about 1e-14 relative and does not depend on the CPU.
+  The call keeps no state and is thread safe.
+
 ## RAW denoiser (display aid)
 
 A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image

@@ -148,6 +148,7 @@ test fails if the built library contains an FMA instruction.
 | `subject_mode_test` | subject finder and mask-aware measurement |
 | `rawfeat_test` | RAW features against a direct full-resolution DFT on synthetic mosaics (all CFA phases, odd sizes, negative stride), ISA and thread agreement, optical-black variance, noise table, argument errors |
 | `rawedge_test` | RAW Edge Width: synthetic edges of known blur on all CFA phases, a pure-noise null, saturation exclusion, small windows, parity with golden values dumped from the numpy reference, ISA agreement, argument errors |
+| `greendetail_test` | Green Detail: the reading falls with blur, the pure-noise null, the clipping rule, all CFA phases, strided and odd windows, a missing noise model is a state, thread agreement, parity with golden values dumped from the numpy reference, argument errors |
 | `denoise_test` | RAW denoiser: perfect reconstruction without a filter on all CFA phases, noise calibration on pure model noise, error against a clean scene, thread and ISA agreement, documented defaults, row strides, argument errors |
 | `motion_test` | Block Vectors: a known background shift and a held subject are recovered, flipped and wide row strides agree, odd sizes, argument errors, time per 2048 x 1366 pair |
 | `klt_test` | Point Trails and Motion Blobs: a large pan gives the pan as background step and no blob, a patch held still by the pan and a patch moving over a still background each come out as one blob with one id, argument errors, time per 2048 x 1366 frame |
