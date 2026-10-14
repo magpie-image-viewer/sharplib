@@ -1076,3 +1076,13 @@ integer DN) and 35 real 480 px crops of registered frames the relative differenc
 and the clean share is at most 1e-14 (the C++ and numpy readings of the real crops are within 3.6e-14 absolute). The
 numpy version takes a median of about 7.7 ms per crop, the C++ version about 3.3 ms on one core (544 x 544 sensor px
 window, 271 x 271 plane px).
+
+## Band Ladder port
+
+`sharp_raw_mosaic_band_ladder` is the C++ port of the zone features of Magpie's `field/bandladder.py`
+(`window_features`, `zone_features`): E (five octave mean squares), `mloc` and `m`. No numeric change was intended: the
+same operators (real FFTs, the Fourier shift with numpy's fftfreq / rfftfreq frequencies, circular Gaussian filtering by
+FFT, the cumulative-sum box mean), double precision, FMA off. Parity with the numpy reference: at most 3e-15 relative on
+the synthetic window of the numpy self-test (all four CFA phases) and at most 2.7e-13 on 18 real 544 px windows of four
+shoots. The numpy version takes a median of about 3.9 ms per window, the C++ version about 3.4 ms on one thread: both are
+bound by the same pocketfft transforms (three forward and seven inverse 272 x 272 real FFTs).

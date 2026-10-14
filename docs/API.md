@@ -282,6 +282,34 @@ ic_status sharp_match_part(const double *T, int32_t th, int32_t tw, ptrdiff_t t_
 - `sharp_struct_size(SHARP_STRUCT_MATCH_PART)` is the struct size; the export is new in ABI 4 and probed with
   `hasattr`. Double precision throughout, one code path for every ISA; agrees with the numpy reference to about 1e-14.
 
+## Band Ladder
+
+The zone features of Magpie's Band Ladder reading (`include/sharp/bandladder.h`): the five octave energies of the two
+green planes of a RAW Bayer window and the zone signal level. It is `field/bandladder.py` `window_features` /
+`zone_features` (the numpy reference) in C++; the calibration (`G_CAL`, `RELSD_CAL`) and the reading (`octave_x`,
+`burst_scores`) stay with the caller.
+
+```c
+ic_status sharp_raw_mosaic_band_ladder(const ic_image *win, int32_t cfa, const double black[4],
+                                       sharp_raw_band_ladder *out);
+```
+
+- Inputs: a `uint16` mosaic (`IC_U16`) of at least 544 x 544 sensor px (the top-left 544 x 544 are read: 272 x 272
+  samples per green plane, the zone being the middle 144 x 144 with 64 plane px of margin), its CFA phase (as above) and
+  the black level per plane (R, G1, G2, B; G1 and G2 are subtracted per plane). Every camera quantity comes from the
+  caller.
+- Method: see the comment in `bandladder.h` (G2 moved onto G1 by a half-px Fourier shift, row and column means
+  removed, six Gaussian levels of sigma 0.5 to 16 plane px by FFT, five difference octaves, mean squares over the zone,
+  the clipped 5 x 5 local mean and the mean of the signal). Output `sharp_raw_band_ladder`: `state`
+  (`SHARP_BL_OK`, or `SHARP_BL_TOO_SMALL` for a window under 544 px a side: not an error, no reading), `E[5]`
+  (DN^2), `mloc` and `m` (DN); the values are NaN unless OK.
+- Invalid arguments (null pointer, `cfa` outside 0..3, a non-finite black) return `IC_E_ARG`.
+  `sharp_struct_size(SHARP_STRUCT_RAW_BAND_LADDER)` (id 43) is the struct size; the export is new in ABI 4 and probed
+  with `hasattr`; `SHARP_BANDLADDER_VERSION` (1) is in the struct.
+- Implementation: one double-precision unit (`src/bandladder.cpp`) on the vendored pocketfft, no ISA variants, no FMA;
+  the result agrees with the numpy reference to about 1e-13 relative and does not depend on the CPU. The call keeps no
+  state and is thread safe.
+
 ## RAW denoiser (display aid)
 
 A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image
