@@ -676,6 +676,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             dc->block_range = gb.range;
             dc->block_grey = gb.mean;
             dc->block_used.assign(nbk, 0);
+            dc->block_ok.assign(nbk, 0);
+            for (size_t i = 0; i < nbk; i++) dc->block_ok[i] = gb.ok[i] ? 1 : 0;
             for (int k = 0; k < NOP_COUNT; k++) gb.measured[k] = gb.limit[k] = NAN; /* when not estimated below */
         }
 #endif
@@ -1376,12 +1378,24 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             for (const auto &rx : sx) {
                 tiles_total++;
                 const size_t nl = gather(cell_l, lk.data(), lv.data(), rx.first, rx.second, ry.first, ry.second);
+#if SHARP_KERNEL_DEBUG
+                /* debug: the offset-0 tile that feeds es_q50 / es_q75 / es_max, with its candidate counts and value */
+                const size_t lt_i = dc->legacy.size();
+                dc->legacy.push_back({x0 + rx.first * CS, y0 + ry.first * CS, std::min(x0 + rx.second * CS, x1),
+                                      std::min(y0 + ry.second * CS, y1), (int)nl, 0, NAN});
+#endif
                 if ((int)nl < P.min_cand) continue;
                 /* the strongest 10 % gradients: everything from the 90th-percentile position up */
                 top_values(tk.data(), tvv.data(), nl, sel);
+#if SHARP_KERNEL_DEBUG
+                dc->legacy[lt_i].nsel = (int)sel.size();
+#endif
                 if ((int)sel.size() < P.min_edge_px) continue;
                 f.edge_px += (int)sel.size();
                 tv.push_back(quantile_sorted(sel, 0.5));
+#if SHARP_KERNEL_DEBUG
+                dc->legacy[lt_i].value = tv.back();
+#endif
             }
         f.tiles = (int)tv.size();
         f.tiles_total = tiles_total;

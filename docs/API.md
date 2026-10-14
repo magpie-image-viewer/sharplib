@@ -310,6 +310,45 @@ ic_status sharp_raw_mosaic_band_ladder(const ic_image *win, int32_t cfa, const d
   the result agrees with the numpy reference to about 1e-13 relative and does not depend on the CPU. The call keeps no
   state and is thread safe.
 
+## Heat Box maps
+
+The tiles behind three scalar box readings, for a heat map drawn over the box (`include/sharp/heatbox.h`, struct ids
+44, 45, 46, `SHARP_HEATBOX_VERSION` 1). Each export runs the scored arithmetic on the same input and returns what the
+reading is made of in caller-owned buffers (capacity in elements, no allocation across the ABI). A buffer that is too
+small returns `IC_E_ARG`; the count field of the struct (`n_tiles`, `n_blocks`) is still set, so a call with capacity 0
+is a count query. Rectangles are half-open, in pixels of the input image. The new exports are probed with `hasattr`.
+
+```c
+ic_status sharp_heatbox_edge_map(const ic_image *img, const ic_box *box, float iso, sharp_heatbox_edges *out,
+                                 sharp_heatbox_edge_tile *tiles, int32_t capacity);
+ic_status sharp_heatbox_detail_map(const ic_image *win, int32_t cfa, const double black[4], const double ob_var[4],
+                                   double iso, const sharp_raw_noise *noise, int32_t tile_px,
+                                   sharp_heatbox_detail *out, sharp_heatbox_detail_tile *tiles, int32_t capacity);
+ic_status sharp_heatbox_noise_map(const ic_image *img, const ic_box *box, float iso, sharp_heatbox_noise *out,
+                                  sharp_heatbox_noise_block *blocks, int32_t capacity);
+```
+
+- AF Box Edges (`edge_map`): the input is that of `sharp_measure` (a grey `IC_U8` or `IC_F32` image, a box, the ISO).
+  The tiles are every tile of the offset-0 grid that feeds `es_q50` / `es_q75` / `es_max` (160 px tiles of 4 x 4
+  cells, from the box origin), with the candidate count, the top-10 % count and the tile value (NaN when the tile did not
+  qualify). The three quantiles are recomputed from the tile list with the scored quantile; they equal `sharp_measure`'s
+  bit for bit (the export runs the debug instantiation of the kernel, whose arithmetic is the scored one; the scored
+  scalars of the same call come in the struct). `es_n*` and `es_c*` average 16 shifted grids and are not these tiles.
+- RAW Detail (`detail_map`): `lum_features` is additive over the window. With `a(x)` and `c(x)` the zero-filled, windowed,
+  plane-mean-removed (G1 + G2) and (R + B) images, the band sum `S = sum over the band cells of Re[A conj C]` equals
+  `N sum_x a(x) c_band(x)` (Parseval; `c_band` is `c` filtered by the band mask). The export returns the pixel sum of
+  `N (a c_band + c a_band) / 2` over each `tile_px` tile for the REF and B2 bands; the tile sums add up to `S_REF` and
+  `S_B2`, and `lum_r2post` / `lum_z2_log10` of any set of tiles follow by the scored formulas. The struct carries the
+  totals, the cell counts, the plane noise power and the window energy needed to form `z` of a subset. The transforms
+  are double precision (the scored path is float32), so the sums agree with `sharp_raw_lum_features` to float32
+  rounding (relative 1e-7 in the tests), not bit for bit. The noise share of a tile (`w2_share`, its part of the
+  window energy) is only a heuristic for a tile-local `z`; the estimator itself is exact in the sums.
+- RAW Noise (`noise_map`): the 16 px blocks of the noise reading (high-pass sigma, mean local range, mean grey, the used
+  flag of the flattest quarter of the unclipped blocks, the clipped flag), the range threshold and `noise_sigma` (the
+  median of the used sigma over 0.62; the stored `rb_sn`), recomputed and as scored (equal bit for bit).
+- Implementation: `src/heatbox.cpp` (one unit, vendored pocketfft in its own namespace). The scored kernels are
+  unchanged apart from recording in the debug instantiation, so every scored scalar stays bit-identical.
+
 ## RAW denoiser (display aid)
 
 A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image

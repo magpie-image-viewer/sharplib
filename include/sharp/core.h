@@ -95,7 +95,10 @@ enum sharp_struct {
     SHARP_STRUCT_RAW_GATED_CROSS,       /* sharp_raw_gated_cross */
     SHARP_STRUCT_RAW_GREEN_DETAIL,      /* sharp_raw_green_detail */
     SHARP_STRUCT_MATCH_PART,            /* sharp_match_part_result */
-    SHARP_STRUCT_RAW_BAND_LADDER        /* sharp_raw_band_ladder */
+    SHARP_STRUCT_RAW_BAND_LADDER,       /* sharp_raw_band_ladder */
+    SHARP_STRUCT_HEATBOX_EDGES,         /* sharp_heatbox_edges (44) */
+    SHARP_STRUCT_HEATBOX_DETAIL,        /* sharp_heatbox_detail (45) */
+    SHARP_STRUCT_HEATBOX_NOISE          /* sharp_heatbox_noise (46) */
 };
 /* sizeof of one of the structures above as this library was built, in bytes; 0 for an unknown id. */
 SHARP_API int32_t sharp_struct_size(int32_t id);
