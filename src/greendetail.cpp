@@ -4,6 +4,7 @@
  * include/sharp/greendetail.h. Plain double loops (no FMA contraction, see CMakeLists.txt), the taps added in the
  * numpy order, so the reading agrees with the reference to double precision. */
 #include "api_util.h"
+#include "heat_internal.h"
 #include "internal.h"
 #include <chrono>
 #include <cmath>
@@ -132,9 +133,8 @@ void clean_mask(const std::vector<uint8_t> &sat, int H, int W, std::vector<uint8
 
 using namespace sharp;
 
-extern "C" SHARP_API ic_status sharp_raw_mosaic_green_detail(const ic_image *win_img, int32_t cfa,
-                                                             const double black[4], double a, double b, double white,
-                                                             int32_t margin, sharp_raw_green_detail *out)
+ic_status sharp::green_detail_traced(const ic_image *win_img, int32_t cfa, const double black[4], double a, double b,
+                                     double white, int32_t margin, sharp_raw_green_detail *out, GreenTrace *trace)
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(out && win_img && black && cfa >= 0 && cfa <= 3 && std::isfinite(black[0]) &&
@@ -164,6 +164,11 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_green_detail(const ic_image *win
 
         int pr[4], pc[4];
         plane_offsets(cfa, pr, pc);
+        if (trace) {
+            trace->pr1 = pr[1];
+            trace->pc1 = pc[1];
+            trace->margin = margin;
+        }
         const size_t N = (size_t)H * W;
         std::vector<double> G1(N), G2(N);
         for (int i = 0; i < H; i++) {
@@ -236,6 +241,13 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_green_detail(const ic_image *win
                 tv[t] += v;
                 tn[t] += 1.0;
             }
+        if (trace) {
+            trace->ny = ny;
+            trace->nx = nx;
+            trace->e = te;
+            trace->var = tv;
+            trace->n = tn;
+        }
         int kept = 0;
         double n_ok = 0.0, e_sum = 0.0, v_sum = 0.0;
         for (size_t t = 0; t < te.size(); t++) {
@@ -259,3 +271,8 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_green_detail(const ic_image *win
         return finish();
     });
 }
+
+extern "C" SHARP_API ic_status sharp_raw_mosaic_green_detail(const ic_image *win_img, int32_t cfa,
+                                                             const double black[4], double a, double b, double white,
+                                                             int32_t margin, sharp_raw_green_detail *out)
+{ return sharp::green_detail_traced(win_img, cfa, black, a, b, white, margin, out, nullptr); }

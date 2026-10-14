@@ -310,6 +310,52 @@ ic_status sharp_raw_mosaic_band_ladder(const ic_image *win, int32_t cfa, const d
   the result agrees with the numpy reference to about 1e-13 relative and does not depend on the CPU. The call keeps no
   state and is thread safe.
 
+## RAW Edge Width heat and Green Detail heat
+
+Two exports that keep what the scored scalars are made of, for per-row heatmaps (`include/sharp/heatedge.h`,
+`include/sharp/heatgreen.h`). Both run the scored code itself with a trace switched on (`src/heat_internal.h`;
+`sharp_raw_mosaic_edge_width` and `sharp_raw_mosaic_green_detail` call the same function with the trace off), so the
+scalars they report equal the scored ones bit for bit; the scored paths are unchanged.
+
+```c
+ic_status sharp_raw_mosaic_heat_edge(const ic_image *win, int32_t cfa, const double black[4], const double ob_var[4],
+                                     double a, double white, sharp_heat_edge_point *points, int32_t points_cap,
+                                     sharp_heat_edge_block *blocks, int32_t blocks_cap, sharp_heat_edge *out);
+ic_status sharp_raw_mosaic_heat_green(const ic_image *win, int32_t cfa, const double black[4], double a, double b,
+                                      double white, int32_t margin, sharp_heat_green_tile *tiles, int32_t tiles_cap,
+                                      sharp_heat_green *out);
+```
+
+- Buffers belong to the caller: a pointer and a capacity in elements, never allocated across the ABI. A null pointer
+  with capacity 0 only counts (read `core`, `blocks`, `tiles_total` from `out`, then allocate and call again). When
+  the capacity is short the first elements are stored and `points_written`, `blocks_written` or `tiles_written` say how
+  many. A null pointer with a capacity above 0, or a negative capacity, is `IC_E_ARG`; other arguments as the scored
+  reading.
+- Edge Width heat: `sharp_heat_edge_point` is a core edge px (the confirmed core at the chosen threshold) as the sensor
+  position (`x`, `y`) of its G1 sample in the window and the index `block` of the block that holds it;
+  `sharp_heat_edge_block` is a 16 x 16 plane-px block (32 x 32 sensor px) that holds band px: its origin `x0`, `y0`,
+  `band_px`, the three band energies `energy[3]` (cross-gradient products at 0.6, 1.5 and 3.0 half px), and the blur of
+  that block alone, `log2_s` in sensor px and the profile exponent `p`, `status` 1 (`NaN` values) when the block's
+  energies alone are out of order. The energies of the whole reading are the sums of the blocks' energies; the scalar
+  `x_e` is recomputed from them by solving the sums, the leave-one-block-out jackknife over the blocks and the
+  empirical-Bayes shrink. Each dot belongs to one block: the value of a block is the width of the block's mixed edges
+  (the band px weighted by their gradient energy), not a width per px, so a dot takes the value of its block. Points
+  and blocks exist once a band does; for state none from too few core px or no threshold passing both counts are 0.
+- Green Detail heat: `sharp_heat_green_tile` per 16 x 16 plane-px tile of the interior grid (row by row, `ny` x `nx`):
+  `e` (sum of hp(S)^2 minus the noise power over the clean px), `var` (sum of the noise power), `n` clean px,
+  `gd = e / var` (signed, in the tile's own noise power; `NaN` for a tile with no clean px) and `counted` (1 when more
+  than half the tile is clean: the scored reading uses it). `gd_z` of the whole reading is the sum of `e` over the
+  counted tiles divided by the sum of `var`. One call reads one window; call it for the frame and for its burst
+  reference with windows of the same size and the same margin and the two grids have the same shape, tile for tile
+  (the page draws frame minus reference per tile; each window keeps its own noise line). The tile (r, c) has its
+  top-left G1 sample at the window position (2 (margin + 16 c) + `origin_x`, 2 (margin + 16 r) + `origin_y`) and spans
+  32 sensor px.
+- `sharp_struct_size(SHARP_STRUCT_HEAT_EDGE)` (id 47) and `SHARP_STRUCT_HEAT_GREEN` (id 48); the exports are new and
+  probed with `hasattr`; `SHARP_HEATEDGE_VERSION` and `SHARP_HEATGREEN_VERSION` (1) are in the structs.
+- Parity: the scalars are bit-identical to the scored reading (tests `heatedge_test`, `heatgreen_test`); `gd_z` from
+  the summed tiles agrees with the scored one to 1e-12 relative or better (tested; the sums differ only in the order of
+  the final division). The cost of a heat call is that of the scored call plus the copy of the buffers.
+
 ## RAW denoiser (display aid)
 
 A cross-channel Wiener denoiser that turns a RAW Bayer window into a noise-reduced grey (luminance) image
