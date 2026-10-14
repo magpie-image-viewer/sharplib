@@ -265,6 +265,12 @@ struct DebugTile {
     int off, x0, y0, x1, y1, cand_c, cand_n;
     float es_c, es_n;
 };
+/* one tile of the offset-0 grid that feeds es_q50 / es_q75 / es_max (crop pixels, clipped to the box): the gated
+ * candidates, the strongest-10 % count, and the tile median (NaN when the tile did not qualify) */
+struct DebugLegacyTile {
+    int x0, y0, x1, y1, ncand, nsel;
+    float value;
+};
 struct DebugPoint {
     float x, y, sigma, weight, ratio, amp;
     int pass;
@@ -274,7 +280,7 @@ struct DebugCapture {
     int blocks_x = 0, blocks_y = 0;
     float range_thr = NAN;
     std::vector<float> block_sigma, block_range, block_grey;
-    std::vector<uint8_t> block_used;
+    std::vector<uint8_t> block_used, block_ok; /* block_ok: not clipped (counts toward the range threshold) */
     float nop[5] = {NAN, NAN, NAN, NAN, NAN}; /* grain energies per operator at relative variance 1 (as used) */
     float nop_measured[5] = {NAN, NAN, NAN, NAN, NAN}; /* the flat-block medians before the grain cap */
     float nop_limit[5] = {NAN, NAN, NAN, NAN, NAN}; /* the cap per operator (NaN: not capped) */
@@ -285,6 +291,7 @@ struct DebugCapture {
     float es_c50_off[SHARP_MAX_GRIDS], es_n50_off[SHARP_MAX_GRIDS];
     int tiles_c_off[SHARP_MAX_GRIDS] = {0}, tiles_n_off[SHARP_MAX_GRIDS] = {0};
     std::vector<DebugTile> tiles;
+    std::vector<DebugLegacyTile> legacy; /* the tiles of the legacy es_q* (grid offset 0): every tile of that grid */
     std::vector<uint8_t> edge_c, edge_n; /* W x H: 0, 1 candidate, 1 + k selected at k offsets */
     /* outline blur: every NMS candidate point with its blur estimate */
     std::vector<DebugPoint> points;

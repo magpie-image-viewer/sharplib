@@ -45,7 +45,7 @@ endif()
 # mask kernel (sharp_measure_mask_*), each in a unit of its own, so the normal kernel compiles exactly as without them
 set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/measure_mask.cpp src/api_measure.cpp src/grain.cpp src/jpeg_luma_core.cpp src/api_jpeg_luma.cpp src/kernels_scalar.cpp src/kernels_scalar_dbg.cpp
     src/kernels_scalar_mask.cpp src/kernels_scalar_mask_dbg.cpp src/subject_finder.cpp src/subject_hybrid.cpp src/subject_run.cpp src/subject_dfx.cpp src/api_subject.cpp
-    src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawsteep.cpp src/rawcross.cpp src/rawedge.cpp src/greendetail.cpp src/bandladder.cpp src/rawfeat_scalar.cpp src/rawcross_scalar.cpp src/rawedge_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
+    src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawsteep.cpp src/rawcross.cpp src/rawedge.cpp src/greendetail.cpp src/bandladder.cpp src/heatbox.cpp src/rawfeat_scalar.cpp src/rawcross_scalar.cpp src/rawedge_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
     src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
     src/vecops_scalar.cpp src/ptrack_core.cpp src/api_ptrack.cpp src/ptrack_ops_scalar.cpp
     src/eye.cpp src/patch.cpp
@@ -125,7 +125,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_property(SOURCE src/rawfeat_scalar.cpp src/rawfeat_avx2.cpp src/rawfeat_avx512.cpp
                src/rawcross_scalar.cpp src/rawcross_avx2.cpp src/rawcross_avx512.cpp
                src/denoise_scalar.cpp src/denoise_avx2.cpp src/denoise_avx512.cpp src/motion.cpp
-               src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp src/matchpart.cpp src/bandladder.cpp
+               src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp src/matchpart.cpp src/bandladder.cpp src/heatbox.cpp
                APPEND PROPERTY COMPILE_OPTIONS -Wno-maybe-uninitialized)
 endif()
 
@@ -305,6 +305,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(bandladder_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME bandladder_test COMMAND bandladder_test)
+  # Heat Box maps
+  add_executable(heatbox_test tests/heatbox_test.cpp)
+  target_link_libraries(heatbox_test PRIVATE sharp)
+  if(NOT MSVC)
+    target_compile_options(heatbox_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME heatbox_test COMMAND heatbox_test)
   # Bird Eye & Rigid Head Tracker
   add_executable(eye_test tests/eye_test.cpp)
   target_link_libraries(eye_test PRIVATE sharp)
