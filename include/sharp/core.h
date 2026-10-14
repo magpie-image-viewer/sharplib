@@ -98,7 +98,9 @@ enum sharp_struct {
     SHARP_STRUCT_RAW_BAND_LADDER,       /* sharp_raw_band_ladder */
     SHARP_STRUCT_HEATBOX_EDGES,         /* sharp_heatbox_edges (44) */
     SHARP_STRUCT_HEATBOX_DETAIL,        /* sharp_heatbox_detail (45) */
-    SHARP_STRUCT_HEATBOX_NOISE          /* sharp_heatbox_noise (46) */
+    SHARP_STRUCT_HEATBOX_NOISE,         /* sharp_heatbox_noise (46) */
+    SHARP_STRUCT_HEAT_EDGE = 47, /* sharp_heat_edge */
+    SHARP_STRUCT_HEAT_GREEN /* sharp_heat_green */
 };
 /* sizeof of one of the structures above as this library was built, in bytes; 0 for an unknown id. */
 SHARP_API int32_t sharp_struct_size(int32_t id);
@@ -112,9 +114,9 @@ SHARP_API const char *sharp_last_error(void);
  * blur. Outside the measurement: 9 JPEG crop decode, 10 reading the embedded JPEG from the CR3.
  * (Version 1 had stages 0-5 only; its stage 0 covered 6, 7, 8 and 0.) */
 SHARP_API ic_status sharp_profile_ms(double *out16, int32_t reset);
-SHARP_API const char *sharp_isa_name(int32_t isa);                   /* "?" for an unknown path */
-SHARP_API ic_status sharp_isa_available(int32_t isa, int32_t *out);  /* out = 1 when the CPU can run that path */
-SHARP_API ic_status sharp_get_isa(int32_t *out);                     /* the path in use */
+SHARP_API const char *sharp_isa_name(int32_t isa); /* "?" for an unknown path */
+SHARP_API ic_status sharp_isa_available(int32_t isa, int32_t *out); /* out = 1 when the CPU can run that path */
+SHARP_API ic_status sharp_get_isa(int32_t *out); /* the path in use */
 /* isa: -1 = auto, else a SHARP_ISA_*; IC_E_ARG if this CPU or build cannot run it. active (optional) receives the
  * path now in use. */
 SHARP_API ic_status sharp_set_isa(int32_t isa, int32_t *active);

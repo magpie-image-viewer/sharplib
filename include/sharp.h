@@ -36,6 +36,8 @@
 #include "sharp/greendetail.h"
 #include "sharp/bandladder.h"
 #include "sharp/heatbox.h"
+#include "sharp/heatedge.h"
+#include "sharp/heatgreen.h"
 #include "sharp/matchpart.h"
 #include "sharp/eye.h"
 #include "sharp/patch.h"

@@ -7,6 +7,7 @@
  * a few ulp. */
 #include "api_util.h"
 #include "internal.h"
+#include "heat_internal.h"
 #include "rawedge_internal.h"
 #include <algorithm>
 #include <chrono>
@@ -262,7 +263,7 @@ int reflect(int k, int n) { return k < 0 ? -k : (k >= n ? 2 * (n - 1) - k : k); 
 /* the whole reading; every pointer is valid and the plane is at least MIN_PLANE a side */
 void edge_width(const EdgeOps &ops, const uint16_t *win, ptrdiff_t stride, int H1, int W1, const int pr[4],
                 const int pc[4], const double black[4], const double ob_var[4], double a, double white,
-                sharp_raw_edge_width &o)
+                sharp_raw_edge_width &o, EdgeTrace *tr)
 {
     EdgeScratch &sc = t_edge_scratch;
     const int Hp = H1 + 2 * PAD, Wp = W1 + 2 * PAD;
@@ -401,6 +402,16 @@ void edge_width(const EdgeOps &ops, const uint16_t *win, ptrdiff_t stride, int H
         uint8_t *core = band; /* the core goes into the band buffer, then is replaced by its dilation */
         const uint8_t *cd = code;
         for (size_t i = 0; i < nzone; i++) core[i] = ((cd[i] & 48) == 16) & ((cd[i] & 15) >= lvl);
+        if (tr) {
+            tr->plane_h = H1;
+            tr->plane_w = W1;
+            for (int zi = 0; zi < zh; zi++)
+                for (int j = 0; j < zw; j++)
+                    if (core[(size_t)zi * zw + j]) {
+                        tr->core.push_back(ZONE_MARGIN + zi);
+                        tr->core.push_back(ZONE_MARGIN + j);
+                    }
+        }
         uint8_t *tmp = code; /* the codes are no longer needed */
         dilate(core, zh, zw, (double)BAND, tmp, cs);
         for (int zi = 0; zi < zh; zi++) {
@@ -444,10 +455,30 @@ void edge_width(const EdgeOps &ops, const uint16_t *win, ptrdiff_t stride, int H
         for (int bj = 0; bj < nbj; bj++) {
             if (cnt[bj] == 0) continue;
             for (int s = 0; s < 3; s++) Bs.push_back(pairwise(&vals[((size_t)s * nbj + bj) * BLOCK * BLOCK], cnt[bj]));
+            if (tr) {
+                EdgeTraceBlock tb;
+                tb.bi = i0 / BLOCK;
+                tb.bj = bj;
+                tb.band_px = cnt[bj];
+                for (int s = 0; s < 3; s++) tb.E[s] = Bs[(size_t)nb * 3 + s];
+                double yb, pb;
+                tb.status = solve(tb.E, yb, pb) ? 0 : 1;
+                tb.log2_s = tb.status ? std::numeric_limits<double>::quiet_NaN() : yb;
+                tb.p = tb.status ? std::numeric_limits<double>::quiet_NaN() : pb;
+                tr->blocks.push_back(tb);
+            }
             nb++;
         }
     }
     o.blocks = nb;
+    if (tr) {
+        const int nbi = (H1 + BLOCK - 1) / BLOCK;
+        std::vector<int32_t> bmap((size_t)nbi * nbj, -1);
+        for (size_t k = 0; k < tr->blocks.size(); k++)
+            bmap[(size_t)tr->blocks[k].bi * nbj + tr->blocks[k].bj] = (int32_t)k;
+        for (size_t k = 0; k + 1 < tr->core.size(); k += 2)
+            tr->core_block.push_back(bmap[(size_t)(tr->core[k] / BLOCK) * nbj + tr->core[k + 1] / BLOCK]);
+    }
     if (nb < MIN_BLOCKS) {
         o.state = SHARP_EDGE_NONE;
         return;
@@ -487,9 +518,8 @@ void edge_width(const EdgeOps &ops, const uint16_t *win, ptrdiff_t stride, int H
 
 using namespace sharp;
 
-extern "C" SHARP_API ic_status sharp_raw_mosaic_edge_width(const ic_image *win_img, int32_t cfa, const double black[4],
-                                                           const double ob_var[4], double a, double white,
-                                                           sharp_raw_edge_width *out)
+ic_status sharp::edge_width_traced(const ic_image *win_img, int32_t cfa, const double black[4], const double ob_var[4],
+                                   double a, double white, sharp_raw_edge_width *out, EdgeTrace *tr)
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(out && win_img && cfa >= 0 && cfa <= 3 && finite4(black) && finite4(ob_var) && std::isfinite(a) &&
@@ -510,8 +540,12 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_edge_width(const ic_image *win_i
         }
         int pr[4], pc[4];
         plane_offsets(cfa, pr, pc);
+        if (tr) {
+            tr->pr1 = pr[1];
+            tr->pc1 = pc[1];
+        }
         try {
-            edge_width(ops_for_isa(), wv.data, wv.stride, H1, W1, pr, pc, black, ob_var, a, white, o);
+            edge_width(ops_for_isa(), wv.data, wv.stride, H1, W1, pr, pc, black, ob_var, a, white, o, tr);
         } catch (...) {
             t_edge_scratch.trim();
             throw;
@@ -522,3 +556,8 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_edge_width(const ic_image *win_i
         return IC_OK;
     });
 }
+
+extern "C" SHARP_API ic_status sharp_raw_mosaic_edge_width(const ic_image *win_img, int32_t cfa, const double black[4],
+                                                           const double ob_var[4], double a, double white,
+                                                           sharp_raw_edge_width *out)
+{ return sharp::edge_width_traced(win_img, cfa, black, ob_var, a, white, out, nullptr); }
