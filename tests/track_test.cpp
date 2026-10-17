@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -76,6 +77,22 @@ int main()
         CHECK(rc == IC_OK && std::fabs(o8[0] - cx) <= 0.5f && std::fabs(o8[1] - cy) <= 0.5f && o8[3] > 0.999f,
               "match rc %d (%g, %g) score %g", rc, o8[0], o8[1], o8[3]);
         CHECK(rc != IC_OK || o8[4] < o8[3], "match second %g not below best %g", o8[4], o8[3]);
+    }
+    /* the thread count changes nothing: the same peaks for 1, 2, 4 and 8 threads as for the default */
+    {
+        ic_image ia = t_grey_u8(img.data(), W, H, W), it = t_grey_u8(tpl.data(), TW, TH, TW),
+                 iw = t_grey_u8(wgt.data(), TW, TH, TW);
+        float ref[4 * 6];
+        int32_t nref = 0;
+        CHECK(sharp_track_peaks(&ia, &it, &iw, cx + 9, cy - 7, 20, 20, s3, 3, 6, ref, &nref) == IC_OK && nref >= 1,
+              "track peaks reference");
+        for (int th : {1, 2, 4, 8}) {
+            float q[4 * 6];
+            int32_t nq = 0;
+            CHECK(sharp_track_peaks_mt(&ia, &it, &iw, cx + 9, cy - 7, 20, 20, s3, 3, 6, th, q, &nq) == IC_OK &&
+                      nq == nref && std::memcmp(q, ref, sizeof(float) * 4 * (size_t)nq) == 0,
+                  "track peaks with %d threads differ", th);
+        }
     }
     /* a window at the image edge, and a prediction far outside it: clipped, no out-of-bounds read */
     int n = t_track_peaks(img.data(), W, H, W, tpl.data(), TW, TH, TW, wgt.data(), TW, 0, 0, 30, 30, s3, 3, 6, pk);

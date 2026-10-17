@@ -16,6 +16,9 @@
 
 namespace sharp {
 
+/* the floats a caller keeps readable after the image of VecOps::ncc_block */
+#define SHARP_NCC_PAD 48
+
 struct VecOps {
     /* horizontal correlation out(x, y) = sum_j k[j] in(clamp(x + j - r), y), taps with k[j] == 0 skipped,
      * summed from +0 in the order of j. buf: w + 2 r floats. */
@@ -37,6 +40,15 @@ struct VecOps {
     void (*argmax2d)(const float *key, const float *pay, int w, int h, int r, float *okey, float *opay, float *mid,
                      float *mid_pay, float *scratch);
     size_t (*argmax_scratch)(int w, int h, int r);
+    /* weighted NCC sums of n windows side by side (burst tracker, src/track.cpp): window p has its top-left at
+     * img + p (rows istride apart), the template is th rows of tw columns (wt = w * (T - mT) and w, tw floats a
+     * row). For every row j: cc += wt[i] * v, s1 += w[i] * v, s2 += (w[i] * v) * v over the columns i in
+     * float from +0 (v = the image value), then c += cc, si += s1, si2 += s2 in double over the rows; c[p],
+     * si[p], si2[p] are those sums. Each window runs the same operations in the same order on every path, so
+     * the results are bit-identical. Vector paths read up to SHARP_NCC_PAD - 1 floats past the last window's last
+     * pixel (the lanes of a partial vector): the image buffer must have that many floats after its last row. */
+    void (*ncc_block)(const float *img, ptrdiff_t istride, const float *wt, const float *w, int tw, int th, int n,
+                      double *c, double *si, double *si2);
 };
 
 /* the table of the path in use (sharp_get_isa()), and of a given path (tests) */

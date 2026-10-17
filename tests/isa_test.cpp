@@ -349,6 +349,56 @@ static void check_kernels(const std::vector<Path> &P)
     printf("kernels: %d cases x %zu paths\n", cases, P.size());
 }
 
+/* the burst tracker's NCC sums (VecOps::ncc_block): every path against the scalar sequence of one window, bit for
+ * bit, for window counts around the vector widths and a few template sizes; the image keeps the padding */
+static void check_ncc(const std::vector<Path> &P)
+{
+    int cases = 0;
+    const int IW = 150, IH = 40;
+    for (int kind = 0; kind < 3; kind++) {
+        std::vector<float> img((size_t)IW * IH + SHARP_NCC_PAD);
+        fill(img, kind);
+        for (float &x : img) x = std::isfinite(x) ? x : 1.0f; /* NaN and inf would make every sum NaN */
+        for (int tw : {1, 4, 7, 16, 33})
+            for (int th : {1, 3, 9}) {
+                std::vector<float> wt((size_t)tw * th), w((size_t)tw * th);
+                fill(wt, kind == 2 ? 0 : kind);
+                fill(w, kind == 2 ? 0 : kind);
+                for (int n : {1, 2, 5, 7, 8, 9, 15, 16, 17, 23, 24, 25, 33, 47, 48, 49, 70}) {
+                    std::vector<double> r((size_t)3 * n);
+                    for (int p = 0; p < n; p++) {
+                        double dc = 0, d1 = 0, d2 = 0;
+                        for (int j = 0; j < th; j++) {
+                            float cc = 0, s1 = 0, s2 = 0;
+                            for (int i = 0; i < tw; i++) {
+                                const float v = img[(size_t)(j + 3) * IW + p + i];
+                                cc += wt[(size_t)j * tw + i] * v;
+                                const float wv = w[(size_t)j * tw + i] * v;
+                                s1 += wv;
+                                s2 += wv * v;
+                            }
+                            dc += cc;
+                            d1 += s1;
+                            d2 += s2;
+                        }
+                        r[p] = dc;
+                        r[n + p] = d1;
+                        r[2 * n + p] = d2;
+                    }
+                    for (const Path &p : P) {
+                        std::vector<double> o((size_t)3 * n, 0.0);
+                        p.ops->ncc_block(img.data() + (size_t)3 * IW, (ptrdiff_t)IW, wt.data(), w.data(), tw, th, n,
+                                         o.data(), o.data() + n, o.data() + 2 * n);
+                        CHECK(std::memcmp(r.data(), o.data(), r.size() * sizeof(double)) == 0,
+                              "ncc_block %s kind %d template %dx%d n %d", p.name, kind, tw, th, n);
+                        cases++;
+                    }
+                }
+            }
+    }
+    printf("ncc_block: %d cases\n", cases);
+}
+
 /* a grey test scene: blurred discs and bars of several blur levels, a texture, noise */
 static std::vector<uint8_t> scene(int W, int H)
 {
@@ -562,6 +612,7 @@ int main(int argc, char **argv)
         return bench(P, w, h, reps);
     }
     check_kernels(P);
+    check_ncc(P);
     check_rawcross(P);
     {
         const int W = 640, H = 480;
