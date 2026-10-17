@@ -282,6 +282,35 @@ ic_status sharp_match_part(const double *T, int32_t th, int32_t tw, ptrdiff_t t_
 - `sharp_struct_size(SHARP_STRUCT_MATCH_PART)` is the struct size; the export is new in ABI 4 and probed with
   `hasattr`. Double precision throughout, one code path for every ISA; agrees with the numpy reference to about 1e-14.
 
+## Subject Measure kernels
+
+The hot loops of Magpie's AF-box-mode subject stage (`include/sharp/submeasure.h`, `SHARP_SUBMEASURE_VERSION` 1):
+`focus_abs.tile_values`, `focus_abs.outline_points` and the cell grid of `subject_cpu.pack_mask` in C++, so that the
+calls run without Python's global interpreter lock and a burst's frames are measured on several threads at once.
+
+```c
+ic_status sharp_sm_tile_values(const float *y, int32_t h, int32_t w, ptrdiff_t stride, const int32_t box[4],
+                               const uint8_t *sel, ptrdiff_t sel_stride, const double *k, int32_t r, int32_t tile,
+                               int32_t floor_, int32_t min_edge_px, double coh, int32_t k_range, int32_t margin,
+                               int32_t cap, int32_t *tx, int32_t *ty, double *val, int32_t *n);
+ic_status sharp_sm_outline_points(..., sharp_sm_points **out, int64_t *n);  /* then take or free */
+ic_status sharp_sm_points_take(sharp_sm_points *p, int64_t *ey, int64_t *ex, double *nx, double *ny, double *sb,
+                               double *w, uint8_t *keep);
+void      sharp_sm_points_free(sharp_sm_points *p);
+ic_status sharp_sm_mask_cells(const uint8_t *mask, int32_t h, int32_t w, int32_t gw, int32_t gh, uint8_t *out);
+```
+
+- Each function is the numpy reference operation for operation (float32 gradients and range, double Gaussians and
+  outline arithmetic, the same summation order, `nearbyint` for `np.round`, linear float32 quantiles) and returns the
+  same numbers bit for bit; Magpie's equality harness compares them on synthetic and real frames. No FMA.
+- The Gaussian taps and the constants are arguments: Python makes the taps with `np.exp`, which the C library cannot
+  match, so the caller passes them. The window cut (32 px margin, even origin) is done inside.
+- `tile_values` writes up to `cap` tiles; a smaller `cap` returns `IC_E_ARG` with `n` set to the tiles needed.
+  `outline_points` returns the points as an opaque handle (`*n` = 0 and `*out` = NULL when the reference returns
+  None); `sharp_sm_points_take` copies them into caller arrays and frees the handle. A box outside the image, a
+  non-positive size or radius and NULL pointers return `IC_E_ARG`.
+- Exports are new and probed with `hasattr`; a caller falls back to its numpy code when they are absent.
+
 ## Band Ladder
 
 The zone features of Magpie's Band Ladder reading (`include/sharp/bandladder.h`): the five octave energies of the two

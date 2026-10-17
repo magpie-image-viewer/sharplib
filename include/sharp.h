@@ -41,5 +41,6 @@
 #include "sharp/matchpart.h"
 #include "sharp/eye.h"
 #include "sharp/patch.h"
+#include "sharp/submeasure.h"
 
 #endif

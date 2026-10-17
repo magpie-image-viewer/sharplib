@@ -150,6 +150,7 @@ test fails if the built library contains an FMA instruction.
 | `rawedge_test` | RAW Edge Width: synthetic edges of known blur on all CFA phases, a pure-noise null, saturation exclusion, small windows, parity with golden values dumped from the numpy reference, ISA agreement, argument errors |
 | `greendetail_test` | Green Detail: the reading falls with blur, the pure-noise null, the clipping rule, all CFA phases, strided and odd windows, a missing noise model is a state, thread agreement, parity with golden values dumped from the numpy reference, argument errors |
 | `matchpart_test` | Part Match (Burst Registration matcher): a texture cut found at its offset, the edge flag, noise, strides, argument errors, parity with golden values from the numpy reference |
+| `submeasure_test` | Subject Measure kernels: the mask cell grid against a naive count, tile steepness on a synthetic stripe image (sharper reads steeper, an empty selection gives none), the capacity contract, bit-equal values when the image is cut at another even offset, outline points (repeatable, the blur near the one made, too few points give none), thread determinism, argument errors |
 | `bandladder_test` | Band Ladder: the white-noise gains of the octaves and the signal level on pure noise, the fine octaves fall with blur, all CFA phases, strided and larger windows, the too-small state, thread agreement, parity with golden values dumped from the numpy reference, argument errors |
 | `heatbox_test` | Heat Box maps: struct ids, the edge tile list gives the scored es_q75 bit for bit, the noise blocks give the scored noise_sigma bit for bit, the RAW Detail tile sums add up to the scored band sums (all CFA phases, odd sides), capacity and argument errors |
 | `heatedge_test` | RAW Edge Width heat: the scalars equal the scored reading bit for bit, core px lie in their blocks, block band px and energies are consistent, truncation and count-only calls, strided windows, all CFA phases, argument errors |
@@ -297,6 +298,7 @@ src/maxflow.h              Boykov-Kolmogorov max-flow used by the subject finder
 src/rawfeat.cpp            RAW luminance features: entry points, noise model, optical-black variance
 src/rawfeat_impl.inl       RAW features: per-plane transforms and band sums, compiled once per path
 src/denoise.cpp            RAW denoiser: entry points, argument checks, per-ISA dispatch
+src/submeasure.cpp         Subject Measure kernels: tile steepness, outline blur points, mask cells (bit-equal to numpy)
 src/denoise_impl.inl       RAW denoiser: tile statistics and the Wiener filter, compiled once per path
 src/motion.cpp             Block Vectors: multi-hypothesis block matching of two burst frames (sharp_motion_mh)
 src/klt.cpp                Point Trails and Motion Blobs: multi-frame KLT tracker, RANSAC background, blob grouping (sharp_klt_*)
