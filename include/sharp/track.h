@@ -29,6 +29,12 @@ SHARP_API ic_status sharp_track_peaks(const ic_image *img, const ic_image *tmpl,
                                       float cy, float rx, float ry, const float *scales, int32_t nscales, int32_t k,
                                       float *peaks, int32_t *n_out);
 
+/* sharp_track_peaks with a thread count: threads <= 0 (what sharp_track_peaks uses) is min(hardware threads, 8),
+ * otherwise min(threads, 64). The peaks are the same for every thread count and every ISA path. */
+SHARP_API ic_status sharp_track_peaks_mt(const ic_image *img, const ic_image *tmpl, const ic_image *weight, float cx,
+                                         float cy, float rx, float ry, const float *scales, int32_t nscales, int32_t k,
+                                         int32_t threads, float *peaks, int32_t *n_out);
+
 #ifdef __cplusplus
 }
 #endif

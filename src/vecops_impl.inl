@@ -407,9 +407,114 @@ static void v_argmax2d(const float *key, const float *pay, int w, int h, int r, 
     }
 }
 
+/* ------------------------------------------------------------------ weighted NCC sums (burst tracker) */
+
+#if SHARP_ISA_LEVEL == 0
+/* the scalar path: the sums of one window at a time, in the tracker's original order */
+static void v_ncc_block(const float *img, ptrdiff_t istride, const float *wt, const float *w, int tw, int th, int n,
+                        double *c, double *si, double *si2)
+{
+    for (int p = 0; p < n; p++) {
+        double dc = 0, ds1 = 0, ds2 = 0;
+        for (int j = 0; j < th; j++) {
+            const float *ir = img + (ptrdiff_t)j * istride + p, *wr = w + (ptrdiff_t)j * tw,
+                        *tr = wt + (ptrdiff_t)j * tw;
+            float cc = 0, s1 = 0, s2 = 0;
+            for (int i = 0; i < tw; i++) {
+                float v = ir[i];
+                cc += tr[i] * v;
+                float wv = wr[i] * v;
+                s1 += wv;
+                s2 += wv * v;
+            }
+            dc += cc;
+            ds1 += s1;
+            ds2 += s2;
+        }
+        c[p] = dc;
+        si[p] = ds1;
+        si2[p] = ds2;
+    }
+}
+#else
+/* One vector lane is one window: lane l holds the sums of the window at column p + l and runs exactly the
+ * scalar sequence (the row sums cc, s1, s2 in float, in the order of the template columns, then added to the
+ * double sums row by row), so the results equal the scalar path's bit for bit. NB vectors of windows go through
+ * the template together, to hide the latency of the add chains. The lanes past the last window read the
+ * padding of the image (SHARP_NCC_PAD floats) and are dropped. */
+template <int NB>
+static inline void ncc_vec(const float *img, ptrdiff_t istride, const float *wt, const float *w, int tw, int th, int n,
+                           double *c, double *si, double *si2)
+{
+    const int L = NB * VN;
+    double ac[L], as1[L], as2[L];
+    for (int l = 0; l < L; l++) ac[l] = as1[l] = as2[l] = 0;
+    for (int j = 0; j < th; j++) {
+        const float *ir = img + (ptrdiff_t)j * istride, *wr = w + (ptrdiff_t)j * tw, *tr = wt + (ptrdiff_t)j * tw;
+        VF cc[NB], s1[NB], s2[NB];
+        for (int u = 0; u < NB; u++) cc[u] = s1[u] = s2[u] = VF::zero();
+        for (int i = 0; i < tw; i++) {
+            const VF t = VF::set1(tr[i]), wv0 = VF::set1(wr[i]);
+            for (int u = 0; u < NB; u++) {
+                const VF v = VF::load(ir + i + u * VN);
+                cc[u] = cc[u] + t * v;
+                const VF wv = wv0 * v;
+                s1[u] = s1[u] + wv;
+                s2[u] = s2[u] + wv * v;
+            }
+        }
+        float fc[L], f1[L], f2[L];
+        for (int u = 0; u < NB; u++) {
+            cc[u].store(fc + u * VN);
+            s1[u].store(f1 + u * VN);
+            s2[u].store(f2 + u * VN);
+        }
+        for (int l = 0; l < L; l++) {
+            ac[l] += fc[l];
+            as1[l] += f1[l];
+            as2[l] += f2[l];
+        }
+    }
+    for (int l = 0; l < n; l++) {
+        c[l] = ac[l];
+        si[l] = as1[l];
+        si2[l] = as2[l];
+    }
+}
+
+#ifndef SHARP_NCC_NB
+#define SHARP_NCC_NB 3
+#endif
+static void v_ncc_block(const float *img, ptrdiff_t istride, const float *wt, const float *w, int tw, int th, int n,
+                        double *c, double *si, double *si2)
+{
+    static_assert(SHARP_NCC_NB >= 1 && SHARP_NCC_NB <= 3 && 3 * VN <= SHARP_NCC_PAD, "see SHARP_NCC_PAD");
+    const int B = SHARP_NCC_NB * VN;
+    int p = 0;
+    for (; p + B <= n; p += B) ncc_vec<SHARP_NCC_NB>(img + p, istride, wt, w, tw, th, B, c + p, si + p, si2 + p);
+    /* the rest, fewer than NB vectors: as many vectors as it needs (the lanes past n read the padding) */
+    const int r = n - p;
+    if (r <= 0) return;
+#if SHARP_NCC_NB >= 3
+    if (r > 2 * VN) {
+        ncc_vec<3>(img + p, istride, wt, w, tw, th, r, c + p, si + p, si2 + p);
+        return;
+    }
+#endif
+#if SHARP_NCC_NB >= 2
+    if (r > VN) {
+        ncc_vec<2>(img + p, istride, wt, w, tw, th, r, c + p, si + p, si2 + p);
+        return;
+    }
+#endif
+    ncc_vec<1>(img + p, istride, wt, w, tw, th, r, c + p, si + p, si2 + p);
+}
+#endif
+
 const VecOps &vecops_table()
 {
-    static const VecOps t = {&v_conv_h, &v_conv_v, &v_sqsum2, &v_neg, &v_rr_select, &v_argmax2d, &v_argmax_scratch};
+    static const VecOps t = {&v_conv_h,    &v_conv_v,   &v_sqsum2,         &v_neg,
+                             &v_rr_select, &v_argmax2d, &v_argmax_scratch, &v_ncc_block};
     return t;
 }
 

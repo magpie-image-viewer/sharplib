@@ -14,10 +14,15 @@
  *   distractor measure (sharp_track_match).
  *
  * Weighted NCC at offset p: sum w (T - mT)(I - mI) / sqrt(sum w (T - mT)^2 * sum w (I - mI)^2), with
- * the weighted means over the template footprint. Scalar C++; the inner loops are contiguous and
- * vectorise. Prototype: not bit-identity critical (no model features depend on it). */
+ * the weighted means over the template footprint. The window sums come from the per-ISA kernel
+ * VecOps::ncc_block (vecops.h): one vector lane a window, each lane in the scalar order of operations, so the
+ * scores are bit-identical on every ISA path. The coarse map rows and the fine searches of the peaks run on
+ * threads (ic::parallel_for), each output written by one task: the same result for every thread count. */
 #include "sharp.h"
 #include "api_util.h"
+#include "vecops.h"
+
+#include <imgcore/pool.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -101,27 +106,18 @@ Tpl prepare(const Img &t, const Img &w)
     return o;
 }
 
-/* weighted NCC with the template's top-left at (x, y) of img (fully inside) */
-float ncc_at(const Img &img, const Tpl &t, int x, int y)
+/* weighted NCC of the template with its top-left at (x .. x + n - 1, y) of img (every window fully inside), the
+ * n scores into out. The sums come from the per-ISA kernel (vecops.h: one window a lane, the scalar operation
+ * order of the window), the rest is the same scalar code for every path. */
+void ncc_row(const sharp::VecOps &V, const Img &img, const Tpl &t, int x, int y, int n, float *out)
 {
-    double c = 0, si = 0, si2 = 0;
-    for (int j = 0; j < t.w.h; j++) {
-        const float *ir = img.row(y + j) + x, *wr = t.w.row(j), *tr = t.wt.row(j);
-        float cc = 0, s1 = 0, s2 = 0;
-        for (int i = 0; i < t.w.w; i++) {
-            float v = ir[i];
-            cc += tr[i] * v;
-            float wv = wr[i] * v;
-            s1 += wv;
-            s2 += wv * v;
-        }
-        c += cc;
-        si += s1;
-        si2 += s2;
+    std::vector<double> sums((size_t)3 * n);
+    double *c = sums.data(), *si = c + n, *si2 = si + n;
+    V.ncc_block(img.row(y) + x, (ptrdiff_t)img.w, t.wt.p.data(), t.w.p.data(), t.w.w, t.w.h, n, c, si, si2);
+    for (int p = 0; p < n; p++) {
+        double vi = si2[p] - si[p] * si[p] / t.sw;
+        out[p] = (vi <= 1e-6 || t.st2 <= 1e-6) ? -1.f : (float)(c[p] / std::sqrt(vi * t.st2));
     }
-    double vi = si2 - si * si / t.sw;
-    if (vi <= 1e-6 || t.st2 <= 1e-6) return -1.f;
-    return (float)(c / std::sqrt(vi * t.st2));
 }
 
 struct Peak {
@@ -137,7 +133,7 @@ int ceil_in(float v, int lo, int hi) { return (int)std::fmin((float)hi, std::fma
 /* the search; peaks (k x 4: cx, cy, scale, score) of up to k separated peaks, best first; -> count or < 0 */
 int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tmpl, int tw, int th, ptrdiff_t tstride,
            const uint8_t *weight, ptrdiff_t wstride, float cx, float cy, float rx, float ry, const float *scales,
-           int nscales, int k, float *peaks)
+           int nscales, int k, int threads, float *peaks)
 {
     if (!img || !tmpl || !peaks || k < 1 || w < 8 || h < 8 || tw < 4 || th < 4 || nscales < 1 || !scales ||
         stride < w || tstride < tw || (weight && wstride < tw) || !std::isfinite(cx) || !std::isfinite(cy) ||
@@ -148,7 +144,7 @@ int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tm
     Img I;
     I.w = w;
     I.h = h;
-    I.p.resize((size_t)w * h);
+    I.p.resize((size_t)w * h + SHARP_NCC_PAD); /* + the padding the NCC kernel may read (vecops.h) */
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) I.row(y)[x] = img[y * stride + x];
     Img T0;
@@ -162,6 +158,9 @@ int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tm
             W0.row(y)[x] = weight ? weight[y * wstride + x] / 255.f : 1.f;
         }
     Img Ih = half(I);
+    Ih.p.resize(Ih.p.size() + SHARP_NCC_PAD);
+    const sharp::VecOps &V = sharp::vecops();
+    const int nt = ic::resolve_threads(threads, 8);
     struct Hit {
         float score, cx, cy, s;
     };
@@ -184,8 +183,8 @@ int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tm
         if (x1 < x0 || y1 < y0) continue;
         int gw = x1 - x0 + 1, gh = y1 - y0 + 1;
         std::vector<float> map((size_t)gw * gh);
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++) map[(size_t)(y - y0) * gw + (x - x0)] = ncc_at(Ih, tc, x, y);
+        /* every map row on its own task: each row has one writer, so the map is the same for any thread count */
+        ic::parallel_for(nt, gh, [&](int r, int) { ncc_row(V, Ih, tc, x0, y0 + r, gw, map.data() + (size_t)r * gw); });
         /* top peaks, non-maximum suppressed over half the coarse template */
         std::vector<Peak> pk;
         int sup = std::max(2, std::min(Th.w, Th.h) / 2);
@@ -198,22 +197,36 @@ int search(const uint8_t *img, int w, int h, ptrdiff_t stride, const uint8_t *tm
                 for (int xx = std::max(0, px - sup); xx <= std::min(gw - 1, px + sup); xx++)
                     map[(size_t)yy * gw + xx] = -2.f;
         }
-        for (const Peak &p : pk) {
-            float fb = -2.f;
+        /* fine: every peak on its own task; its 6 x 6 offsets are scored row by row, then picked in the scalar
+         * order (dy, dx; the first of equal scores wins) */
+        std::vector<Hit> fine(pk.size());
+        std::vector<char> ok(pk.size(), 0);
+        ic::parallel_for(nt, (int)pk.size(), [&](int i, int) {
+            const Peak &p = pk[(size_t)i];
+            float fb = -2.f, sc[6];
             int fx = 0, fy = 0;
-            for (int dy = -2; dy <= 3; dy++)
-                for (int dx = -2; dx <= 3; dx++) {
-                    int x = 2 * p.x + dx, y = 2 * p.y + dy;
-                    if (x < 0 || y < 0 || x + sw > w || y + sh > h) continue;
-                    float v = ncc_at(I, tf, x, y);
-                    if (v > fb) {
-                        fb = v;
-                        fx = x;
+            for (int dy = -2; dy <= 3; dy++) {
+                const int y = 2 * p.y + dy;
+                if (y < 0 || y + sh > h) continue;
+                int lo = -2, hi = 3;
+                while (lo <= hi && 2 * p.x + lo < 0) lo++;
+                while (hi >= lo && 2 * p.x + hi + sw > w) hi--;
+                if (lo > hi) continue;
+                ncc_row(V, I, tf, 2 * p.x + lo, y, hi - lo + 1, sc);
+                for (int dx = lo; dx <= hi; dx++)
+                    if (sc[dx - lo] > fb) {
+                        fb = sc[dx - lo];
+                        fx = 2 * p.x + dx;
                         fy = y;
                     }
-                }
-            if (fb > -1.5f) hits.push_back({fb, fx + sw / 2.f, fy + sh / 2.f, s});
-        }
+            }
+            if (fb > -1.5f) {
+                fine[(size_t)i] = {fb, fx + sw / 2.f, fy + sh / 2.f, s};
+                ok[(size_t)i] = 1;
+            }
+        });
+        for (size_t i = 0; i < pk.size(); i++)
+            if (ok[i]) hits.push_back(fine[i]);
     }
     if (hits.empty()) return SHARP_E_SMALL;
     std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
@@ -256,9 +269,10 @@ struct TrackViews {
     }
 };
 
-extern "C" SHARP_API ic_status sharp_track_peaks(const ic_image *img, const ic_image *tmpl, const ic_image *weight,
-                                                 float cx, float cy, float rx, float ry, const float *scales,
-                                                 int32_t nscales, int32_t k, float *peaks, int32_t *n_out)
+extern "C" SHARP_API ic_status sharp_track_peaks_mt(const ic_image *img, const ic_image *tmpl, const ic_image *weight,
+                                                    float cx, float cy, float rx, float ry, const float *scales,
+                                                    int32_t nscales, int32_t k, int32_t threads, float *peaks,
+                                                    int32_t *n_out)
 {
     if (n_out) *n_out = 0;
     return ic::api_guard([&]() -> ic_status {
@@ -266,12 +280,17 @@ extern "C" SHARP_API ic_status sharp_track_peaks(const ic_image *img, const ic_i
         TrackViews t(img, tmpl, weight);
         const int n = search(t.img.data, t.img.width, t.img.height, t.img.stride, t.tmpl.data, t.tmpl.width,
                              t.tmpl.height, t.tmpl.stride, t.has_weight ? t.wgt.data : nullptr,
-                             t.has_weight ? t.wgt.stride : 0, cx, cy, rx, ry, scales, nscales, k, peaks);
+                             t.has_weight ? t.wgt.stride : 0, cx, cy, rx, ry, scales, nscales, k, threads, peaks);
         if (n < 0) return sharp::to_status(n);
         *n_out = n;
         return IC_OK;
     });
 }
+
+extern "C" SHARP_API ic_status sharp_track_peaks(const ic_image *img, const ic_image *tmpl, const ic_image *weight,
+                                                 float cx, float cy, float rx, float ry, const float *scales,
+                                                 int32_t nscales, int32_t k, float *peaks, int32_t *n_out)
+{ return sharp_track_peaks_mt(img, tmpl, weight, cx, cy, rx, ry, scales, nscales, k, 0, peaks, n_out); }
 
 extern "C" SHARP_API ic_status sharp_track_match(const ic_image *img, const ic_image *tmpl, const ic_image *weight,
                                                  float cx, float cy, float rx, float ry, const float *scales,
@@ -283,7 +302,7 @@ extern "C" SHARP_API ic_status sharp_track_match(const ic_image *img, const ic_i
         float pk[8];
         const int n = search(t.img.data, t.img.width, t.img.height, t.img.stride, t.tmpl.data, t.tmpl.width,
                              t.tmpl.height, t.tmpl.stride, t.has_weight ? t.wgt.data : nullptr,
-                             t.has_weight ? t.wgt.stride : 0, cx, cy, rx, ry, scales, nscales, 2, pk);
+                             t.has_weight ? t.wgt.stride : 0, cx, cy, rx, ry, scales, nscales, 2, 0, pk);
         if (n < 1) return sharp::to_status(n < 0 ? n : SHARP_E_SMALL);
         out8[0] = pk[0];
         out8[1] = pk[1];
