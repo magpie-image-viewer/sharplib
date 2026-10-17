@@ -48,7 +48,7 @@ set(SHARP_SOURCES src/measure.cpp src/model.cpp src/cr3.cpp src/jpeg.cpp src/mea
     src/occluder.cpp src/rawfeat.cpp src/rawnoise.cpp src/rawsteep.cpp src/rawcross.cpp src/rawedge.cpp src/greendetail.cpp src/bandladder.cpp src/heatbox.cpp src/heatedge.cpp src/heatgreen.cpp src/rawfeat_scalar.cpp src/rawcross_scalar.cpp src/rawedge_scalar.cpp src/denoise.cpp src/denoise_scalar.cpp
     src/track.cpp src/crawl.cpp src/defocus.cpp src/motion.cpp src/klt_core.cpp src/api_klt.cpp src/pdiff_core.cpp src/api_pdiff.cpp src/pdiff_assoc.cpp
     src/vecops_scalar.cpp src/ptrack_core.cpp src/api_ptrack.cpp src/ptrack_ops_scalar.cpp
-    src/eye.cpp src/patch.cpp
+    src/eye.cpp src/patch.cpp src/submeasure.cpp
     src/matchpart.cpp)
 # rawfeat_<isa>.cpp: the RAW luminance features' transforms (vendored pocketfft, src/third_party/pocketfft)
 # vecops_<isa>.cpp: the image-map kernels (Defocus Map), bit-identical on every path (src/vecops.h)
@@ -335,6 +335,13 @@ if(SHARP_BUILD_TESTS)
     target_compile_options(patch_test PRIVATE -O2 -Wall)
   endif()
   add_test(NAME patch_test COMMAND patch_test)
+  # Subject Measure kernels (include/sharp/submeasure.h)
+  add_executable(submeasure_test tests/submeasure_test.cpp)
+  target_link_libraries(submeasure_test PRIVATE sharp Threads::Threads)
+  if(NOT MSVC)
+    target_compile_options(submeasure_test PRIVATE -O2 -Wall)
+  endif()
+  add_test(NAME submeasure_test COMMAND submeasure_test)
   # image-map kernels (src/vecops.h) on every ISA path against the scalar code, bit for bit; `isa_test bench`
   # times them. The kernels are internal, so the test compiles the library's vecops units itself (the source
   # properties above give them the same per-unit options).
