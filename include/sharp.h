@@ -34,6 +34,7 @@
 #include "sharp/rawcross.h"
 #include "sharp/rawedge.h"
 #include "sharp/greendetail.h"
+#include "sharp/rawcutoff.h"
 #include "sharp/bandladder.h"
 #include "sharp/heatbox.h"
 #include "sharp/heatedge.h"
