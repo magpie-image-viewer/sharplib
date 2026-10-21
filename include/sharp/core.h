@@ -104,7 +104,8 @@ enum sharp_struct {
     SHARP_STRUCT_RAW_CUTOFF, /* sharp_raw_cutoff_result (49) */
     SHARP_STRUCT_FUSION_INPUT,   /* sharp_fusion_input (50) */
     SHARP_STRUCT_FUSION_RESULT,  /* sharp_fusion_result (51) */
-    SHARP_STRUCT_FUSION_USER     /* sharp_fusion_user (52) */
+    SHARP_STRUCT_FUSION_USER,    /* sharp_fusion_user (52) */
+    SHARP_STRUCT_FUSION_BURST_CACHE /* sharp_fusion_burst_cache (53) */
 };
 /* sizeof of one of the structures above as this library was built, in bytes; 0 for an unknown id. */
 SHARP_API int32_t sharp_struct_size(int32_t id);

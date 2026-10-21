@@ -640,6 +640,17 @@ class SharpFusionUser(ctypes.Structure):
         return 'SharpFusionUser(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
 
 
+class SharpFusionBurstCache(ctypes.Structure):
+    _fields_ = [
+        ('count', ctypes.c_int32),
+        ('main_count', ctypes.c_int32),
+        ('max_reg', ctypes.c_double),
+        ('med', ctypes.c_double * 12),
+        ('w_base', ctypes.c_double * 12),
+        ('internal', ctypes.c_void_p),
+    ]
+
+
 # the ids of sharp_struct_size and the structures they size; load() compares them with the classes above
 _STRUCT_IDS = (
     (1, 'Features'),
@@ -823,6 +834,15 @@ def load():
         )
     if hasattr(lib, 'sharp_fusion_weight_at'):
         _bind(lib, 'sharp_fusion_weight_at', [i32, f64, f64, P(f64)])
+    if hasattr(lib, 'sharp_fusion_burst_cache_create'):
+        _bind(lib, 'sharp_fusion_burst_cache_create', [P(SharpFusionInput), i32, f64, P(P(SharpFusionBurstCache))])
+    if hasattr(lib, 'sharp_fusion_score_burst_cached'):
+        _bind(
+            lib, 'sharp_fusion_score_burst_cached', [P(SharpFusionBurstCache), P(SharpFusionUser), P(SharpFusionResult)]
+        )
+    if hasattr(lib, 'sharp_fusion_burst_cache_free'):
+        lib.sharp_fusion_burst_cache_free.argtypes = [P(SharpFusionBurstCache)]
+        lib.sharp_fusion_burst_cache_free.restype = None
     _lib = lib
     return lib
 
@@ -1732,6 +1752,60 @@ def fusion_weight_at(input_index_or_name, ln, max_reg=None):
     rc = lib.sharp_fusion_weight_at(idx, float(ln), mr, ctypes.byref(out_w))
     _check(rc)
     return out_w.value
+
+
+class FusionBurstCache:
+    """Precomputed burst cache for rapid Fusion Score re-evaluation when sliders change.
+
+    Usage:
+        with FusionBurstCache(inputs, max_reg) as cache:
+            results1 = cache.score(user_overlay_1)
+            results2 = cache.score(user_overlay_2)
+    """
+
+    def __init__(self, inputs, max_reg=None):
+        lib = load()
+        if not hasattr(lib, 'sharp_fusion_burst_cache_create'):
+            raise SharpError('this libsharp has no sharp_fusion_burst_cache_create')
+        self._lib = lib
+        n = len(inputs)
+        self.count = n
+        if n == 0:
+            self._handle = None
+            return
+        in_arr = (SharpFusionInput * n)(*[_make_fusion_input(f) for f in inputs])
+        mr = float(max_reg) if (max_reg is not None and not math.isnan(max_reg)) else float('nan')
+        handle = ctypes.POINTER(SharpFusionBurstCache)()
+        rc = lib.sharp_fusion_burst_cache_create(in_arr, n, mr, ctypes.byref(handle))
+        _check(rc)
+        self._handle = handle
+
+    def score(self, user=None):
+        if self._handle is None or self.count == 0:
+            return []
+        usr = _make_fusion_user(user)
+        out_arr = (SharpFusionResult * self.count)()
+        rc = self._lib.sharp_fusion_score_burst_cached(
+            self._handle,
+            None if usr is None else ctypes.byref(usr),
+            out_arr,
+        )
+        _check(rc)
+        return list(out_arr)
+
+    def close(self):
+        if getattr(self, '_handle', None) is not None:
+            self._lib.sharp_fusion_burst_cache_free(self._handle)
+            self._handle = None
+
+    def __del__(self):
+        self.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
 
 
 if __name__ == '__main__':

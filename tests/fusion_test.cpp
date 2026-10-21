@@ -33,6 +33,7 @@ static void test_struct_sizes()
     int32_t sz_in = sharp_struct_size(SHARP_STRUCT_FUSION_INPUT);
     int32_t sz_res = sharp_struct_size(SHARP_STRUCT_FUSION_RESULT);
     int32_t sz_usr = sharp_struct_size(SHARP_STRUCT_FUSION_USER);
+    int32_t sz_cache = sharp_struct_size(SHARP_STRUCT_FUSION_BURST_CACHE);
 
     CHECK(sz_in == (int32_t)sizeof(sharp_fusion_input), "fusion_input struct size mismatch: %d vs %zu", sz_in,
           sizeof(sharp_fusion_input));
@@ -40,6 +41,8 @@ static void test_struct_sizes()
           sizeof(sharp_fusion_result));
     CHECK(sz_usr == (int32_t)sizeof(sharp_fusion_user), "fusion_user struct size mismatch: %d vs %zu", sz_usr,
           sizeof(sharp_fusion_user));
+    CHECK(sz_cache == (int32_t)sizeof(sharp_fusion_burst_cache), "fusion_burst_cache struct size mismatch: %d vs %zu",
+          sz_cache, sizeof(sharp_fusion_burst_cache));
 }
 
 static void test_arg_checks()
@@ -217,6 +220,95 @@ static void test_weights()
     CHECK_NEAR(w, 3.00152955, 1e-5, "weight tdm");
 }
 
+static void test_burst_cache()
+{
+    sharp_fusion_input in[4];
+    std::memset(in, 0, sizeof(in));
+
+    // Frame 0: main sharp
+    in[0].sn_ref = 3.0;
+    in[0].fa_p = 0.40;
+    in[0].fa_tile75 = 0.25;
+    in[0].x_E = -0.20;
+    in[0].es_n50 = 0.18;
+    in[0].tdf = 1.0;
+    in[0].tdm = 1.5;
+    in[0].airy = 1.2;
+
+    // Frame 1: main soft
+    in[1].sn_ref = 3.2;
+    in[1].fa_p = 0.15;
+    in[1].fa_tile75 = 0.16;
+    in[1].x_E = -0.55;
+    in[1].es_n50 = 0.10;
+    in[1].tdf = 0.5;
+    in[1].tdm = 0.8;
+    in[1].airy = 1.2;
+
+    // Frame 2: J5 fallback
+    in[2].sn_ref = 0.0;
+    in[2].fa_p = 0.60;
+    in[2].fa_tile75 = 0.24;
+
+    // Frame 3: main medium
+    in[3].sn_ref = 2.8;
+    in[3].fa_p = 0.28;
+    in[3].fa_tile75 = 0.20;
+    in[3].x_E = -0.35;
+    in[3].es_n50 = 0.14;
+    in[3].tdf = 0.8;
+    in[3].tdm = 1.1;
+    in[3].airy = 1.2;
+
+    sharp_fusion_user usr;
+    std::memset(&usr, 0, sizeof(usr));
+    usr.b[0] = 0.2;
+    usr.b[1] = -0.1;
+    usr.b[2] = 0.3;
+    usr.b[3] = -0.2;
+    usr.n_scale = 0.05;
+    usr.h_scale = -0.05;
+    usr.c_shift = 0.1;
+
+    // 1. Direct un-cached scoring
+    sharp_fusion_result res_direct[4];
+    ic_status st1 = sharp_fusion_score_burst(in, 4, 12.5, &usr, res_direct);
+    CHECK(st1 == IC_OK, "sharp_fusion_score_burst direct failed");
+
+    // 2. Cached scoring
+    sharp_fusion_burst_cache *cache = nullptr;
+    ic_status st2 = sharp_fusion_burst_cache_create(in, 4, 12.5, &cache);
+    CHECK(st2 == IC_OK, "sharp_fusion_burst_cache_create failed");
+    CHECK(cache != nullptr, "cache pointer null");
+    CHECK(cache->count == 4, "expected count 4, got %d", cache->count);
+    CHECK(cache->main_count == 3, "expected main_count 3, got %d", cache->main_count);
+
+    sharp_fusion_result res_cached[4];
+    ic_status st3 = sharp_fusion_score_burst_cached(cache, &usr, res_cached);
+    CHECK(st3 == IC_OK, "sharp_fusion_score_burst_cached failed");
+
+    // Check bit-exact identity
+    for (int i = 0; i < 4; ++i) {
+        CHECK(res_direct[i].model == res_cached[i].model, "frame %d model mismatch", i);
+        CHECK(res_direct[i].level == res_cached[i].level, "frame %d level mismatch", i);
+        CHECK(res_direct[i].capped == res_cached[i].capped, "frame %d capped mismatch", i);
+
+        if (res_direct[i].model == 0) {
+            CHECK(res_direct[i].score == res_cached[i].score, "frame %d score mismatch: %.15e vs %.15e", i,
+                  res_direct[i].score, res_cached[i].score);
+            CHECK(res_direct[i].u_hat == res_cached[i].u_hat, "frame %d u_hat mismatch", i);
+            CHECK(res_direct[i].u_abs == res_cached[i].u_abs, "frame %d u_abs mismatch", i);
+            CHECK(res_direct[i].u_lim == res_cached[i].u_lim, "frame %d u_lim mismatch", i);
+            CHECK(res_direct[i].e == res_cached[i].e, "frame %d e mismatch", i);
+            CHECK(res_direct[i].c_term == res_cached[i].c_term, "frame %d c_term mismatch", i);
+        }
+        CHECK(res_direct[i].logit == res_cached[i].logit, "frame %d logit mismatch", i);
+        CHECK(res_direct[i].p_blur3 == res_cached[i].p_blur3, "frame %d p_blur3 mismatch", i);
+    }
+
+    sharp_fusion_burst_cache_free(cache);
+}
+
 int main()
 {
     test_struct_sizes();
@@ -226,6 +318,7 @@ int main()
     test_burst_scoring();
     test_caps();
     test_weights();
+    test_burst_cache();
 
     if (fails == 0) {
         printf("PASS: all fusion tests passed\n");

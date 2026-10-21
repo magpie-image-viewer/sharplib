@@ -104,6 +104,7 @@ SHARP_API int32_t sharp_struct_size(int32_t id)
     case SHARP_STRUCT_FUSION_INPUT: return (int32_t)sizeof(sharp_fusion_input);
     case SHARP_STRUCT_FUSION_RESULT: return (int32_t)sizeof(sharp_fusion_result);
     case SHARP_STRUCT_FUSION_USER: return (int32_t)sizeof(sharp_fusion_user);
+    case SHARP_STRUCT_FUSION_BURST_CACHE: return (int32_t)sizeof(sharp_fusion_burst_cache);
     case SHARP_STRUCT_MATCH_PART: return (int32_t)sizeof(sharp_match_part_result);
     case SHARP_STRUCT_DEFOCUS_PARAMS: return (int32_t)sizeof(sharp_defocus_params);
     case SHARP_STRUCT_CRAWL: return (int32_t)sizeof(sharp_crawl_res);

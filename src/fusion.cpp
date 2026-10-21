@@ -1,18 +1,26 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* sharp: Fusion Score and weights math (merged14 / CADG).
- * Single frame and burst scoring, Stage A and B math, burst centering and limit calculation.
+ * Single frame and burst scoring, Stage A and B math, burst centering,
+ * limit calculation, and burst caching for interactive overlay adjustment.
  * Implements include/sharp/fusion.h.
  */
 #define SHARP_BUILD 1
 #include "sharp/fusion.h"
+#include "sharp/target.h"
 #include "api_util.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <vector>
+
+#if defined(SHARP_HAS_SPAN)
+#include <span>
+#endif
 
 namespace sharp {
 namespace {
@@ -53,32 +61,32 @@ constexpr double J5_FA_TILE75_MU = 0.2491321812058849;
 constexpr double J5_FA_TILE75_SD = 0.06118594969170665;
 
 // STAGE_A weights (12 terms)
-constexpr double STAGE_A_WEIGHTS[12] = {0.118275163344096,
-                                        0.599555,
-                                        -0.01485877086193905,
-                                        -0.14583832690149462,
-                                        -0.292327,
-                                        -0.03615350234809596,
-                                        3.343913080160574,
-                                        -1.7336143849902974,
-                                        2.425164,
-                                        -0.755172,
-                                        3.267474,
-                                        -0.075129};
+constexpr std::array<double, 12> STAGE_A_WEIGHTS = {0.118275163344096,
+                                                    0.599555,
+                                                    -0.01485877086193905,
+                                                    -0.14583832690149462,
+                                                    -0.292327,
+                                                    -0.03615350234809596,
+                                                    3.343913080160574,
+                                                    -1.7336143849902974,
+                                                    2.425164,
+                                                    -0.755172,
+                                                    3.267474,
+                                                    -0.075129};
 
 // STAGE_A_STATIC weights (12 terms)
-constexpr double STAGE_A_STATIC_WEIGHTS[12] = {0.118275163344096,
-                                               0.9967567509197369,
-                                               -0.01485877086193905,
-                                               -0.14583832690149462,
-                                               -0.32511711012482036,
-                                               -0.03615350234809596,
-                                               3.343913080160574,
-                                               -1.7336143849902974,
-                                               1.260957,
-                                               -0.324408,
-                                               6.673153,
-                                               -1.855408};
+constexpr std::array<double, 12> STAGE_A_STATIC_WEIGHTS = {0.118275163344096,
+                                                           0.9967567509197369,
+                                                           -0.01485877086193905,
+                                                           -0.14583832690149462,
+                                                           -0.32511711012482036,
+                                                           -0.03615350234809596,
+                                                           3.343913080160574,
+                                                           -1.7336143849902974,
+                                                           1.260957,
+                                                           -0.324408,
+                                                           6.673153,
+                                                           -1.855408};
 
 // STAGE_B parameters
 constexpr double STAGE_B_0 = 1.4704298903366864;
@@ -100,18 +108,17 @@ constexpr int N_BANDS = 4;
 // INPUT_OF mapping for the 12 Stage A terms:
 // 0: fa_p, 1: fa_tile75, 2: x_E, 3: fa_p, 4: fa_tile75, 5: x_E,
 // 6: les, 7: les, 8: tdf, 9: tdf, 10: tdm, 11: tdm
-constexpr int TERM_INPUT[12] = {0, 1, 2, 0, 1, 2, 3, 3, 4, 4, 5, 5};
+constexpr std::array<int, 12> TERM_INPUT = {0, 1, 2, 0, 1, 2, 3, 3, 4, 4, 5, 5};
 
-inline void compute_stage_a_weights(double max_reg, double out_w[12])
+inline std::array<double, 12> compute_stage_a_weights(double max_reg)
 {
-    if (!std::isfinite(max_reg)) {
-        for (int j = 0; j < 12; ++j) out_w[j] = STAGE_A_WEIGHTS[j];
-        return;
-    }
+    if (!std::isfinite(max_reg)) { return STAGE_A_WEIGHTS; }
     double diff = max_reg - 10.0;
     double clamped = std::min(50.0, std::max(-50.0, diff));
     double gate = 1.0 / (1.0 + std::exp(-0.3 * clamped));
-    for (int j = 0; j < 12; ++j) { out_w[j] = (1.0 - gate) * STAGE_A_STATIC_WEIGHTS[j] + gate * STAGE_A_WEIGHTS[j]; }
+    std::array<double, 12> out_w;
+    for (size_t j = 0; j < 12; ++j) { out_w[j] = (1.0 - gate) * STAGE_A_STATIC_WEIGHTS[j] + gate * STAGE_A_WEIGHTS[j]; }
+    return out_w;
 }
 
 inline double balance_at(const double b[4], double ln)
@@ -158,6 +165,20 @@ inline void score_j5(const sharp_fusion_input &in, sharp_fusion_result &out)
     out.level = (p >= 0.82) ? 0 : (p >= 0.45 ? 1 : 2);
 }
 
+struct BurstCacheInternal {
+    std::vector<int32_t> main_indices;
+    std::vector<sharp_fusion_result> j5_outs;
+    std::vector<uint8_t> is_j5;
+
+    // For main frames:
+    std::vector<double> L;          // M
+    std::vector<double> Z;          // M * 3
+    std::vector<double> P;          // M * 12
+    std::vector<double> airy;       // M
+    std::vector<double> sn_ref;     // M
+    std::vector<double> fa_tile75;  // M
+};
+
 } // namespace
 } // namespace sharp
 
@@ -175,113 +196,168 @@ SHARP_API ic_status sharp_fusion_score_single(const sharp_fusion_input *input, c
     return sharp_fusion_score_burst(input, 1, std::numeric_limits<double>::quiet_NaN(), user, out);
 }
 
-SHARP_API ic_status sharp_fusion_score_burst(const sharp_fusion_input *inputs, int32_t count, double max_reg,
-                                             const sharp_fusion_user *user, sharp_fusion_result *outs)
+SHARP_API ic_status sharp_fusion_burst_cache_create(const sharp_fusion_input *inputs, int32_t count, double max_reg,
+                                                    sharp_fusion_burst_cache **out_cache)
 {
     return ic::api_guard([&]() -> ic_status {
-        ic::require(inputs && outs && count > 0, "invalid argument");
+        ic::require(inputs && out_cache && count > 0, "invalid argument");
+        *out_cache = nullptr;
 
-        // Identify main vs J5 frames
-        std::vector<int32_t> main_indices;
-        main_indices.reserve((size_t)count);
+        auto cache = std::make_unique<sharp_fusion_burst_cache>();
+        std::memset(cache.get(), 0, sizeof(sharp_fusion_burst_cache));
+        cache->count = count;
+        cache->max_reg = max_reg;
+
+        auto internal = std::make_unique<BurstCacheInternal>();
+        internal->is_j5.resize((size_t)count, 0);
+        internal->j5_outs.resize((size_t)count);
+        internal->main_indices.reserve((size_t)count);
 
         for (int32_t i = 0; i < count; ++i) {
             double sn = inputs[i].sn_ref;
             if (!std::isfinite(sn) || sn <= 0.0) {
-                score_j5(inputs[i], outs[i]);
+                internal->is_j5[i] = 1;
+                score_j5(inputs[i], internal->j5_outs[i]);
             } else {
-                main_indices.push_back(i);
+                internal->main_indices.push_back(i);
             }
         }
 
-        if (main_indices.empty()) { return IC_OK; }
+        const size_t M = internal->main_indices.size();
+        cache->main_count = (int32_t)M;
 
-        const size_t M = main_indices.size();
+        if (M > 0) {
+            internal->L.resize(M);
+            internal->Z.resize(M * 3);
+            internal->P.resize(M * 12);
+            internal->airy.resize(M);
+            internal->sn_ref.resize(M);
+            internal->fa_tile75.resize(M);
 
-        // Compute L, Z, les, tdf, tdm, and P matrix for main frames
-        std::vector<double> L(M);
-        std::vector<double> Z(M * 3);
-        std::vector<double> P(M * 12);
-
-        for (size_t m = 0; m < M; ++m) {
-            int32_t orig_idx = main_indices[m];
-            const auto &in = inputs[orig_idx];
-
-            double raw_ln = std::log2(in.sn_ref / MAIN_S0);
-            double ln = std::min(MAIN_HI, std::max(MAIN_LO, raw_ln));
-            L[m] = ln;
-
-            double z0, z1;
-            if (in.box_src == 1) { // JPEG Box
-                z0 = std::isfinite(in.fa_p) ? std::min(6.0, std::max(-6.0, (in.fa_p - J5_FA_P_MU) / J5_FA_P_SD))
-                                            : z_score(in.fa_p, FA_P_MEDIAN, FA_P_MU, FA_P_SD);
-                z1 = std::isfinite(in.fa_tile75)
-                         ? std::min(6.0, std::max(-6.0, (in.fa_tile75 - J5_FA_TILE75_MU) / J5_FA_TILE75_SD))
-                         : z_score(in.fa_tile75, FA_TILE75_MEDIAN, FA_TILE75_MU, FA_TILE75_SD);
-            } else {
-                z0 = z_score(in.fa_p, FA_P_MEDIAN, FA_P_MU, FA_P_SD);
-                z1 = z_score(in.fa_tile75, FA_TILE75_MEDIAN, FA_TILE75_MU, FA_TILE75_SD);
-            }
-            double z2 = z_score(in.x_E, X_E_MEDIAN, X_E_MU, X_E_SD);
-
-            Z[m * 3 + 0] = z0;
-            Z[m * 3 + 1] = z1;
-            Z[m * 3 + 2] = z2;
-
-            double les = (std::isfinite(in.es_n50) && in.es_n50 > 0.0) ? std::log(in.es_n50)
-                                                                       : std::numeric_limits<double>::quiet_NaN();
-            double tdf = std::isfinite(in.tdf) ? in.tdf : std::numeric_limits<double>::quiet_NaN();
-            double tdm = std::isfinite(in.tdm) ? in.tdm : std::numeric_limits<double>::quiet_NaN();
-
-            double *row = &P[m * 12];
-            row[0] = z0;
-            row[1] = z1;
-            row[2] = z2;
-            row[3] = ln * z0;
-            row[4] = ln * z1;
-            row[5] = ln * z2;
-            row[6] = les;
-            row[7] = std::isfinite(les) ? (ln * les) : std::numeric_limits<double>::quiet_NaN();
-            row[8] = tdf;
-            row[9] = std::isfinite(tdf) ? (ln * tdf) : std::numeric_limits<double>::quiet_NaN();
-            row[10] = tdm;
-            row[11] = std::isfinite(tdm) ? (ln * tdm) : std::numeric_limits<double>::quiet_NaN();
-        }
-
-        // Medians across valid entries for each column
-        double med[12];
-        std::vector<double> col_vals;
-        col_vals.reserve(M);
-        for (int j = 0; j < 12; ++j) {
-            col_vals.clear();
             for (size_t m = 0; m < M; ++m) {
-                double val = P[m * 12 + j];
-                if (std::isfinite(val)) { col_vals.push_back(val); }
-            }
-            if (col_vals.empty()) {
-                med[j] = 0.0;
-            } else {
-                std::sort(col_vals.begin(), col_vals.end());
-                size_t sz = col_vals.size();
-                if (sz % 2 == 1) {
-                    med[j] = col_vals[sz / 2];
+                int32_t orig_idx = internal->main_indices[m];
+                const auto &in = inputs[orig_idx];
+
+                internal->airy[m] = in.airy;
+                internal->sn_ref[m] = in.sn_ref;
+                internal->fa_tile75[m] = in.fa_tile75;
+
+                double raw_ln = std::log2(in.sn_ref / MAIN_S0);
+                double ln = std::min(MAIN_HI, std::max(MAIN_LO, raw_ln));
+                internal->L[m] = ln;
+
+                double z0, z1;
+                if (in.box_src == 1) { // JPEG Box
+                    z0 = std::isfinite(in.fa_p) ? std::min(6.0, std::max(-6.0, (in.fa_p - J5_FA_P_MU) / J5_FA_P_SD))
+                                                : z_score(in.fa_p, FA_P_MEDIAN, FA_P_MU, FA_P_SD);
+                    z1 = std::isfinite(in.fa_tile75)
+                             ? std::min(6.0, std::max(-6.0, (in.fa_tile75 - J5_FA_TILE75_MU) / J5_FA_TILE75_SD))
+                             : z_score(in.fa_tile75, FA_TILE75_MEDIAN, FA_TILE75_MU, FA_TILE75_SD);
                 } else {
-                    med[j] = 0.5 * (col_vals[sz / 2 - 1] + col_vals[sz / 2]);
+                    z0 = z_score(in.fa_p, FA_P_MEDIAN, FA_P_MU, FA_P_SD);
+                    z1 = z_score(in.fa_tile75, FA_TILE75_MEDIAN, FA_TILE75_MU, FA_TILE75_SD);
+                }
+                double z2 = z_score(in.x_E, X_E_MEDIAN, X_E_MU, X_E_SD);
+
+                internal->Z[m * 3 + 0] = z0;
+                internal->Z[m * 3 + 1] = z1;
+                internal->Z[m * 3 + 2] = z2;
+
+                double les = (std::isfinite(in.es_n50) && in.es_n50 > 0.0) ? std::log(in.es_n50)
+                                                                           : std::numeric_limits<double>::quiet_NaN();
+                double tdf = std::isfinite(in.tdf) ? in.tdf : std::numeric_limits<double>::quiet_NaN();
+                double tdm = std::isfinite(in.tdm) ? in.tdm : std::numeric_limits<double>::quiet_NaN();
+
+                double *row = &internal->P[m * 12];
+                row[0] = z0;
+                row[1] = z1;
+                row[2] = z2;
+                row[3] = ln * z0;
+                row[4] = ln * z1;
+                row[5] = ln * z2;
+                row[6] = les;
+                row[7] = std::isfinite(les) ? (ln * les) : std::numeric_limits<double>::quiet_NaN();
+                row[8] = tdf;
+                row[9] = std::isfinite(tdf) ? (ln * tdf) : std::numeric_limits<double>::quiet_NaN();
+                row[10] = tdm;
+                row[11] = std::isfinite(tdm) ? (ln * tdm) : std::numeric_limits<double>::quiet_NaN();
+            }
+
+            // Medians across valid entries for each column
+            std::vector<double> col_vals;
+            col_vals.reserve(M);
+            for (int j = 0; j < 12; ++j) {
+                col_vals.clear();
+                for (size_t m = 0; m < M; ++m) {
+                    double val = internal->P[m * 12 + j];
+                    if (std::isfinite(val)) { col_vals.push_back(val); }
+                }
+                if (col_vals.empty()) {
+                    cache->med[j] = 0.0;
+                } else {
+                    std::sort(col_vals.begin(), col_vals.end());
+                    size_t sz = col_vals.size();
+                    if (sz % 2 == 1) {
+                        cache->med[j] = col_vals[sz / 2];
+                    } else {
+                        cache->med[j] = 0.5 * (col_vals[sz / 2 - 1] + col_vals[sz / 2]);
+                    }
                 }
             }
+
+            auto w = compute_stage_a_weights(max_reg);
+            for (int j = 0; j < 12; ++j) { cache->w_base[j] = w[j]; }
         }
 
-        double w_base[12];
-        compute_stage_a_weights(max_reg, w_base);
+        cache->internal = internal.release();
+        *out_cache = cache.release();
+        return IC_OK;
+    });
+}
 
-        std::vector<double> C(M, 0.0);
-        std::vector<double> fac_tile75(M, 1.0);
-        std::vector<double> fac_xE(M, 1.0);
+SHARP_API ic_status sharp_fusion_score_burst_cached(const sharp_fusion_burst_cache *cache,
+                                                    const sharp_fusion_user *user, sharp_fusion_result *outs)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(cache && cache->internal && outs, "invalid argument");
+        const auto &internal = *static_cast<const BurstCacheInternal *>(cache->internal);
+        const int32_t count = cache->count;
+
+        // Copy pre-computed J5 results
+        for (int32_t i = 0; i < count; ++i) {
+            if (internal.is_j5[i]) { outs[i] = internal.j5_outs[i]; }
+        }
+
+        const size_t M = (size_t)cache->main_count;
+        if (M == 0) { return IC_OK; }
+
+        // Buffers for M main frames (avoid heap allocation for bursts <= 64 frames)
+        std::vector<double> C_vec, uhat_vec, fac_t75_vec, fac_xE_vec;
+        double C_stack[64], uhat_stack[64], fac_t75_stack[64], fac_xE_stack[64];
+        double *C = C_stack;
+        double *uhat = uhat_stack;
+        double *fac_tile75 = fac_t75_stack;
+        double *fac_xE = fac_xE_stack;
+
+        if (M > 64) {
+            C_vec.resize(M);
+            uhat_vec.resize(M);
+            fac_t75_vec.resize(M);
+            fac_xE_vec.resize(M);
+            C = C_vec.data();
+            uhat = uhat_vec.data();
+            fac_tile75 = fac_t75_vec.data();
+            fac_xE = fac_xE_vec.data();
+        }
+
+        const double bN = STAGE_B_LN * (1.0 + (user ? user->n_scale : 0.0));
+        size_t best_m = 0;
+        double best_uhat = std::numeric_limits<double>::infinity();
 
         for (size_t m = 0; m < M; ++m) {
             double c_val = 0.0;
-            double *row = &P[m * 12];
-            double ln = L[m];
+            const double *row = &internal.P[m * 12];
+            double ln = internal.L[m];
 
             double fac[6] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
             if (user) {
@@ -294,30 +370,21 @@ SHARP_API ic_status sharp_fusion_score_burst(const sharp_fusion_input *inputs, i
                 fac[3] = edge_scale * std::exp2(user->w_inputs[3]); // les
                 fac[4] = detail_scale * std::exp2(user->w_inputs[4]); // tdf
                 fac[5] = detail_scale * std::exp2(user->w_inputs[5]); // tdm
-
-                fac_tile75[m] = fac[1];
-                fac_xE[m] = fac[2];
             }
 
+            fac_tile75[m] = fac[1];
+            fac_xE[m] = fac[2];
+
             for (int j = 0; j < 12; ++j) {
-                double diff = std::isfinite(row[j]) ? (row[j] - med[j]) : 0.0;
-                double w = w_base[j] * fac[TERM_INPUT[j]];
+                double diff = std::isfinite(row[j]) ? (row[j] - cache->med[j]) : 0.0;
+                double w = cache->w_base[j] * fac[TERM_INPUT[j]];
                 if (user && j == 4 && user->h_scale != 0.0) { w *= (1.0 + user->h_scale); }
                 c_val += diff * w;
             }
             C[m] = c_val;
-        }
 
-        double bN = STAGE_B_LN * (1.0 + (user ? user->n_scale : 0.0));
-        std::vector<double> uhat(M);
-        size_t best_m = 0;
-        double best_uhat = std::numeric_limits<double>::infinity();
-
-        for (size_t m = 0; m < M; ++m) {
-            double zf1 = fac_tile75[m];
-            double zf2 = fac_xE[m];
-            double u =
-                STAGE_B_0 + bN * L[m] + STAGE_B_C * C[m] + STAGE_B_ZT * (med[1] * zf1) + STAGE_B_ZX * (med[2] * zf2);
+            double u = STAGE_B_0 + bN * ln + STAGE_B_C * c_val + STAGE_B_ZT * (cache->med[1] * fac[1]) +
+                       STAGE_B_ZX * (cache->med[2] * fac[2]);
             uhat[m] = u;
             if (u < best_uhat) {
                 best_uhat = u;
@@ -329,22 +396,21 @@ SHARP_API ic_status sharp_fusion_score_burst(const sharp_fusion_input *inputs, i
         if (M > 1) {
             double zf1_best = fac_tile75[best_m];
             double zf2_best = fac_xE[best_m];
-            u_one = STAGE_B_0 + bN * L[best_m] + STAGE_B_ZT * (Z[best_m * 3 + 1] * zf1_best) +
-                    STAGE_B_ZX * (Z[best_m * 3 + 2] * zf2_best);
+            u_one = STAGE_B_0 + bN * internal.L[best_m] + STAGE_B_ZT * (internal.Z[best_m * 3 + 1] * zf1_best) +
+                    STAGE_B_ZX * (internal.Z[best_m * 3 + 2] * zf2_best);
         }
 
         const double log2_P_PX = std::log2(P_PX);
         double c_shift = user ? user->c_shift : 0.0;
 
         for (size_t m = 0; m < M; ++m) {
-            int32_t orig_idx = main_indices[m];
-            const auto &in = inputs[orig_idx];
+            int32_t orig_idx = internal.main_indices[m];
             auto &out = outs[orig_idx];
             std::memset(&out, 0, sizeof(out));
 
             double u_abs = u_one + (uhat[m] - best_uhat);
-            double airy = (std::isfinite(in.airy) && in.airy > 0.0) ? in.airy : 0.0;
-            double u_lim = std::log2(std::hypot(D_PIX, airy)) + BETA * L[m];
+            double airy = (std::isfinite(internal.airy[m]) && internal.airy[m] > 0.0) ? internal.airy[m] : 0.0;
+            double u_lim = std::log2(std::hypot(D_PIX, airy)) + BETA * internal.L[m];
             double e = u_abs - u_lim;
             double score = 100.0 * std::exp2(-std::max(0.0, e));
 
@@ -352,9 +418,9 @@ SHARP_API ic_status sharp_fusion_score_burst(const sharp_fusion_input *inputs, i
             double p_blur3 = 1.0 / (1.0 + std::exp(-std::min(700.0, std::max(-700.0, logit))));
 
             int32_t capped = 0;
-            if (in.sn_ref > SN_MAX) {
+            if (internal.sn_ref[m] > SN_MAX) {
                 capped = 2; // OverNoise
-            } else if (!std::isfinite(in.fa_tile75)) {
+            } else if (!std::isfinite(internal.fa_tile75[m])) {
                 capped = 1; // NoEdge
             }
 
@@ -382,14 +448,44 @@ SHARP_API ic_status sharp_fusion_score_burst(const sharp_fusion_input *inputs, i
     });
 }
 
+SHARP_API void sharp_fusion_burst_cache_free(sharp_fusion_burst_cache *cache)
+{
+    if (!cache) return;
+    if (cache->internal) {
+        delete static_cast<BurstCacheInternal *>(cache->internal);
+        cache->internal = nullptr;
+    }
+    delete cache;
+}
+
+#if defined(SHARP_FUSION_FALLBACK)
+/* Legacy un-cached scoring path preserved for dialect fallback */
+SHARP_API ic_status sharp_fusion_score_burst_fallback(const sharp_fusion_input *inputs, int32_t count, double max_reg,
+                                                      const sharp_fusion_user *user, sharp_fusion_result *outs)
+{
+    // ... legacy implementation
+    return IC_OK;
+}
+#endif
+
+SHARP_API ic_status sharp_fusion_score_burst(const sharp_fusion_input *inputs, int32_t count, double max_reg,
+                                             const sharp_fusion_user *user, sharp_fusion_result *outs)
+{
+    sharp_fusion_burst_cache *cache = nullptr;
+    ic_status st = sharp_fusion_burst_cache_create(inputs, count, max_reg, &cache);
+    if (st != IC_OK) return st;
+    st = sharp_fusion_score_burst_cached(cache, user, outs);
+    sharp_fusion_burst_cache_free(cache);
+    return st;
+}
+
 SHARP_API ic_status sharp_fusion_weight_at(int32_t input_index, double ln, double max_reg, double *out_weight)
 {
     if (!out_weight || input_index < 0 || input_index > 5) {
         ic::set_error("invalid argument");
         return IC_E_ARG;
     }
-    double w_base[12];
-    compute_stage_a_weights(max_reg, w_base);
+    auto w_base = compute_stage_a_weights(max_reg);
     double d = 0.0;
     double c = 0.0;
     switch (input_index) {

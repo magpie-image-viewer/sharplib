@@ -63,6 +63,27 @@ sharp_fusion_weight_at(int32_t input_index,             /* 0: fa_p, 1: fa_tile75
                        double ln, double max_reg, /* max registration displacement (px); NaN for unadjusted */
                        double *out_weight);
 
+/* Burst cache for fast re-scoring when user overlay parameters (sliders) change */
+typedef struct sharp_fusion_burst_cache {
+    int32_t count;          /* Total frame count */
+    int32_t main_count;     /* Number of main (non-J5) frames */
+    double max_reg;         /* max registration displacement (px) */
+    double med[12];         /* 12 feature medians across main frames */
+    double w_base[12];      /* Stage A base weights */
+    void *internal;         /* Internal precomputed frame arrays and J5 cache */
+} sharp_fusion_burst_cache;
+
+/* Create and initialize a burst cache from inputs. Free with sharp_fusion_burst_cache_free. */
+SHARP_API ic_status sharp_fusion_burst_cache_create(const sharp_fusion_input *inputs, int32_t count, double max_reg,
+                                                    sharp_fusion_burst_cache **out_cache);
+
+/* Rapidly score burst using precomputed cache and user overlay parameters. */
+SHARP_API ic_status sharp_fusion_score_burst_cached(const sharp_fusion_burst_cache *cache,
+                                                    const sharp_fusion_user *user, sharp_fusion_result *outs);
+
+/* Free resources allocated by sharp_fusion_burst_cache_create. */
+SHARP_API void sharp_fusion_burst_cache_free(sharp_fusion_burst_cache *cache);
+
 #ifdef __cplusplus
 }
 #endif

@@ -6,6 +6,7 @@
 #include "internal.h"
 #include "rawfeat.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -55,8 +56,9 @@ struct Plane {
     const uint16_t *row(int i) const { return p + (ptrdiff_t)(2 * i + r) * stride + c; }
 };
 
-/* the largest code of a plane and whether it holds a pile-up above half of white (design: clip_mask) */
-void scan_plane(Plane &pl, int h, int w, double white)
+#if defined(SHARP_RAWNOISE_FALLBACK)
+/* Legacy unoptimized scan_plane preserved for dialect fallback */
+void scan_plane_fallback(Plane &pl, int h, int w, double white)
 {
     uint16_t mx = 0;
     size_t cnt = 0;
@@ -71,9 +73,35 @@ void scan_plane(Plane &pl, int h, int w, double white)
             if (v == mx) cnt++;
         }
     }
-    /* a pixel is clipped at or above white (codes are integers: code < white is code <= ceil(white) - 1), and at a
-     * pile-up of the band's maximum code above half of white, where the code before it is dropped too */
     const bool pile = (double)mx >= 0.5 * white && (double)cnt / ((double)h * (double)w) > kPileFrac;
+    double lim = std::ceil(white) - 1;
+    if (pile) lim = std::min(lim, (double)mx - 2);
+    pl.max_ok = (int)std::max(-1.0, std::min(lim, 65535.0));
+}
+#endif
+
+/* Optimized scan_plane: branchless autovectorized max, with gated pile-up counting */
+void scan_plane(Plane &pl, int h, int w, double white)
+{
+    uint16_t mx = 0;
+    for (int i = 0; i < h; i++) {
+        const uint16_t *row = pl.p + (ptrdiff_t)(2 * i + pl.r) * pl.stride + pl.c;
+        for (int j = 0; j < w; j++) {
+            const uint16_t v = row[2 * j];
+            if (v > mx) mx = v;
+        }
+    }
+    bool pile = false;
+    if ((double)mx >= 0.5 * white) {
+        size_t cnt = 0;
+        for (int i = 0; i < h; i++) {
+            const uint16_t *row = pl.p + (ptrdiff_t)(2 * i + pl.r) * pl.stride + pl.c;
+            for (int j = 0; j < w; j++) {
+                if (row[2 * j] == mx) cnt++;
+            }
+        }
+        pile = (double)cnt / ((double)h * (double)w) > kPileFrac;
+    }
     double lim = std::ceil(white) - 1;
     if (pile) lim = std::min(lim, (double)mx - 2);
     pl.max_ok = (int)std::max(-1.0, std::min(lim, 65535.0));
@@ -135,7 +163,7 @@ extern "C" SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band_img, i
         std::vector<double> tm, tv; /* usable tiles: mean of G1 above black, noise variance */
         tm.reserve((size_t)nI * nJ);
         tv.reserve((size_t)nI * nJ);
-        std::vector<double> dbuf((size_t)kTile * kTile);
+        std::array<double, (size_t)kTile * kTile> dbuf;
         int n_used = 0;
         for (int ti = 0; ti < nI; ti++) {
             for (int tj = 0; tj < nJ; tj++) {
