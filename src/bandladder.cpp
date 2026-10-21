@@ -8,6 +8,7 @@
 #include "internal.h"
 #define POCKETFFT_NAMESPACE sharp_pocketfft_bandladder
 #include "third_party/pocketfft/pocketfft_hdronly.h"
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -38,8 +39,9 @@ inline double freq(int k, int n) { return (double)(k < (n + 1) / 2 ? k : k - n) 
 
 /* the real frequency response (bin f, fft length WIN_PL) of the normalised Gaussian taps of radius ceil(4 sigma)
  * placed with their centre at index 0: tap[0] + 2 sum_j tap[j] cos(2 pi f j / n), the real part of numpy's fft of the
- * zero-padded kernel (the kernel is symmetric, so the imaginary part is 0) */
-void response(double sigma, std::vector<double> &out)
+ * zero-padded kernel (the kernel is symmetric, so the imaginary part is 0).
+ * Original uncached routine preserved and guarded for fallback / dynamic language targeting. */
+[[maybe_unused]] void response_uncached(double sigma, std::vector<double> &out)
 {
     const int r = (int)std::ceil(4 * sigma);
     std::vector<double> k((size_t)r + 1);
@@ -55,6 +57,48 @@ void response(double sigma, std::vector<double> &out)
         for (int j = 1; j <= r; j++) t += 2.0 * k[(size_t)j] * std::cos(2.0 * PI * (double)((f * j) % WIN_PL) / WIN_PL);
         out[(size_t)f] = t;
     }
+}
+
+/* Static precomputed frequency responses and 2-D spectrum weights for the standard 6 sigmas on WIN_PL (272).
+ * Thread-safe one-time initialization via C++11 static local variable (magic statics). */
+struct BandLadderTables {
+    std::array<std::array<double, WIN_PL>, NSIG> resp;
+    std::array<std::array<double, WIN_PL * WC>, NSIG> weights;
+
+    BandLadderTables()
+    {
+        std::vector<double> buf;
+        for (int i = 0; i < NSIG; i++) {
+            response_uncached(SIGMAS[i], buf);
+            for (int f = 0; f < WIN_PL; f++) { resp[i][f] = buf[(size_t)f]; }
+            for (int k0 = 0; k0 < WIN_PL; k0++) {
+                const double r0 = buf[(size_t)k0];
+                for (int k1 = 0; k1 < WC; k1++) { weights[i][(size_t)k0 * WC + k1] = r0 * buf[(size_t)k1]; }
+            }
+        }
+    }
+};
+
+static const BandLadderTables &get_band_ladder_tables()
+{
+    static const BandLadderTables tables;
+    return tables;
+}
+
+[[maybe_unused]] void response(double sigma, std::vector<double> &out)
+{
+#if defined(SHARP_BANDLADDER_FALLBACK)
+    response_uncached(sigma, out);
+#else
+    for (int i = 0; i < NSIG; i++) {
+        if (sigma == SIGMAS[i]) {
+            const auto &tbl = get_band_ladder_tables().resp[i];
+            out.assign(tbl.begin(), tbl.end());
+            return;
+        }
+    }
+    response_uncached(sigma, out);
+#endif
 }
 
 /* plane offsets of G1 and G2 for a cfa code (as rawfeat.cpp and field/rawfeat_cpp.py plane_offsets) */
@@ -167,6 +211,7 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
         const size_t ZZ = (size_t)ZONE_PL * ZONE_PL;
         std::vector<double> lv((size_t)NSIG * ZZ), full(NN);
         std::vector<cd> tmp((size_t)N * WC);
+#if defined(SHARP_BANDLADDER_FALLBACK)
         std::vector<double> resp;
         for (int i = 0; i < NSIG; i++) {
             response(SIGMAS[i], resp);
@@ -181,6 +226,23 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
                 std::memcpy(&lv[(size_t)i * ZZ + (size_t)y * ZONE_PL], &full[(size_t)(MARGIN_PL + y) * N + MARGIN_PL],
                             (size_t)ZONE_PL * sizeof(double));
         }
+#else
+        const auto &tables = get_band_ladder_tables();
+        const size_t total_bins = (size_t)N * WC;
+        for (int i = 0; i < NSIG; i++) {
+            const double *w = tables.weights[i].data();
+            const cd *src = f1.data();
+            cd *dst = tmp.data();
+            for (size_t k = 0; k < total_bins; k++) {
+                const double wk = w[k];
+                dst[k] = cd(src[k].real() * wk, src[k].imag() * wk);
+            }
+            fft.inv(tmp.data(), full.data());
+            for (int y = 0; y < ZONE_PL; y++)
+                std::memcpy(&lv[(size_t)i * ZZ + (size_t)y * ZONE_PL], &full[(size_t)(MARGIN_PL + y) * N + MARGIN_PL],
+                            (size_t)ZONE_PL * sizeof(double));
+        }
+#endif
         for (int k = 0; k < NOCT; k++) {
             double t = 0.0;
             const double *a = &lv[(size_t)k * ZZ], *b = &lv[(size_t)(k + 1) * ZZ];
