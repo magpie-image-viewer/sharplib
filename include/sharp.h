@@ -43,5 +43,6 @@
 #include "sharp/eye.h"
 #include "sharp/patch.h"
 #include "sharp/submeasure.h"
+#include "sharp/fusion.h"
 
 #endif

@@ -18,7 +18,7 @@ The library is looked up in SHARP_LIB (a full path), then next to this file, in 
 ../build/Release, and on the system path.
 """
 
-import ctypes, ctypes.util, os, sys
+import ctypes, ctypes.util, math, os, sys
 
 _FIELDS = [
     ('version', ctypes.c_int),
@@ -575,6 +575,71 @@ class SharpPatchStepResult(ctypes.Structure):
         return 'SharpPatchStepResult(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
 
 
+class SharpFusionInput(ctypes.Structure):
+    _fields_ = [
+        ('sn_ref', ctypes.c_double),
+        ('fa_p', ctypes.c_double),
+        ('fa_tile75', ctypes.c_double),
+        ('x_E', ctypes.c_double),
+        ('es_n50', ctypes.c_double),
+        ('tdf', ctypes.c_double),
+        ('tdm', ctypes.c_double),
+        ('airy', ctypes.c_double),
+        ('box_src', ctypes.c_int32),
+        ('reserved', ctypes.c_int32),
+    ]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_ if n != 'reserved'}
+
+    def __repr__(self):
+        return 'SharpFusionInput(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
+class SharpFusionResult(ctypes.Structure):
+    _fields_ = [
+        ('model', ctypes.c_int32),
+        ('score', ctypes.c_double),
+        ('level', ctypes.c_int32),
+        ('capped', ctypes.c_int32),
+        ('u_hat', ctypes.c_double),
+        ('u_abs', ctypes.c_double),
+        ('u_lim', ctypes.c_double),
+        ('e', ctypes.c_double),
+        ('p_blur3', ctypes.c_double),
+        ('logit', ctypes.c_double),
+        ('c_term', ctypes.c_double),
+    ]
+
+    def as_dict(self):
+        return {n: getattr(self, n) for n, _ in self._fields_}
+
+    def __repr__(self):
+        return 'SharpFusionResult(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
+class SharpFusionUser(ctypes.Structure):
+    _fields_ = [
+        ('b', ctypes.c_double * 4),
+        ('w_inputs', ctypes.c_double * 6),
+        ('c_shift', ctypes.c_double),
+        ('n_scale', ctypes.c_double),
+        ('h_scale', ctypes.c_double),
+    ]
+
+    def as_dict(self):
+        return {
+            'b': tuple(self.b),
+            'w_inputs': tuple(self.w_inputs),
+            'c_shift': self.c_shift,
+            'n_scale': self.n_scale,
+            'h_scale': self.h_scale,
+        }
+
+    def __repr__(self):
+        return 'SharpFusionUser(%s)' % ', '.join('%s=%r' % kv for kv in self.as_dict().items())
+
+
 # the ids of sharp_struct_size and the structures they size; load() compares them with the classes above
 _STRUCT_IDS = (
     (1, 'Features'),
@@ -596,6 +661,9 @@ _STRUCT_IDS = (
     (36, 'SharpHeadStepResult'),
     (37, 'SharpPatchSaliencyResult'),
     (38, 'SharpPatchStepResult'),
+    (50, 'SharpFusionInput'),
+    (51, 'SharpFusionResult'),
+    (52, 'SharpFusionUser'),
 )
 
 
@@ -747,6 +815,14 @@ def load():
         _bind(lib, 'sharp_patch_saliency', [img, P(SharpPatchSaliencyResult)])
     if hasattr(lib, 'sharp_patch_step'):
         _bind(lib, 'sharp_patch_step', [img, img, f32, P(SharpPatchStepResult)])
+    if hasattr(lib, 'sharp_fusion_score_single'):
+        _bind(lib, 'sharp_fusion_score_single', [P(SharpFusionInput), P(SharpFusionUser), P(SharpFusionResult)])
+    if hasattr(lib, 'sharp_fusion_score_burst'):
+        _bind(
+            lib, 'sharp_fusion_score_burst', [P(SharpFusionInput), i32, f64, P(SharpFusionUser), P(SharpFusionResult)]
+        )
+    if hasattr(lib, 'sharp_fusion_weight_at'):
+        _bind(lib, 'sharp_fusion_weight_at', [i32, f64, f64, P(f64)])
     _lib = lib
     return lib
 
@@ -1537,6 +1613,125 @@ def patch_step(ref_patch_u8, cur_crop_u8, search_radius=16.0):
     )
     _check(rc)
     return res
+
+
+def _make_fusion_input(d):
+    if isinstance(d, SharpFusionInput):
+        return d
+    nan = float('nan')
+    inp = SharpFusionInput()
+    inp.sn_ref = float(d.get('sn_ref', 0.0) if d.get('sn_ref') is not None else 0.0)
+    inp.fa_p = float(d.get('fa_p', nan) if d.get('fa_p') is not None else nan)
+    inp.fa_tile75 = float(d.get('fa_tile75', nan) if d.get('fa_tile75') is not None else nan)
+    inp.x_E = float(d.get('x_E', nan) if d.get('x_E') is not None else nan)
+    inp.es_n50 = float(d.get('es_n50', nan) if d.get('es_n50') is not None else nan)
+    inp.tdf = float(d.get('tdf', nan) if d.get('tdf') is not None else nan)
+    inp.tdm = float(d.get('tdm', nan) if d.get('tdm') is not None else nan)
+    inp.airy = float(d.get('airy', 0.0) if d.get('airy') is not None else 0.0)
+    inp.box_src = 1 if (d.get('box_src') == 'jpeg' or d.get('box_src') == 1) else 0
+    return inp
+
+
+def _make_fusion_user(u):
+    if u is None:
+        return None
+    if isinstance(u, SharpFusionUser):
+        return u
+    usr = SharpFusionUser()
+    inputs = ('fa_p', 'fa_tile75', 'x_E', 'les', 'tdf', 'tdm')
+    if isinstance(u, (tuple, list)):
+        for i in range(min(4, len(u))):
+            usr.b[i] = float(u[i])
+        w = getattr(u, 'w', {}) or {}
+        for i, name in enumerate(inputs):
+            usr.w_inputs[i] = float(w.get(name, 0.0))
+        usr.c_shift = float(getattr(u, 'c', 0.0) or 0.0)
+        usr.n_scale = float(getattr(u, 'n', 0.0) or 0.0)
+        usr.h_scale = float(getattr(u, 'h', 0.0) or 0.0)
+    elif isinstance(u, dict):
+        b = u.get('b', (0.0, 0.0, 0.0, 0.0))
+        for i in range(min(4, len(b))):
+            usr.b[i] = float(b[i])
+        w = u.get('w', {}) or {}
+        for i, name in enumerate(inputs):
+            usr.w_inputs[i] = float(w.get(name, 0.0))
+        usr.c_shift = float(u.get('c_shift', u.get('c', 0.0)))
+        usr.n_scale = float(u.get('n_scale', u.get('n', 0.0)))
+        usr.h_scale = float(u.get('h_scale', u.get('h', 0.0)))
+    return usr
+
+
+def fusion_score_single(input_dict_or_struct, user=None):
+    """Compute Fusion Score for a single frame (sharp_fusion_score_single).
+    input_dict_or_struct: dict with sn_ref, fa_p, fa_tile75, x_E, es_n50, tdf, tdm, airy, box_src
+    user: optional user weights (WSet, tuple of 4 balances, or SharpFusionUser)
+    -> SharpFusionResult
+    """
+    lib = load()
+    if not hasattr(lib, 'sharp_fusion_score_single'):
+        raise SharpError('this libsharp has no sharp_fusion_score_single')
+    inp = _make_fusion_input(input_dict_or_struct)
+    usr = _make_fusion_user(user)
+    res = SharpFusionResult()
+    rc = lib.sharp_fusion_score_single(
+        ctypes.byref(inp),
+        None if usr is None else ctypes.byref(usr),
+        ctypes.byref(res),
+    )
+    _check(rc)
+    return res
+
+
+def fusion_score_burst(inputs, max_reg=None, user=None):
+    """Compute Fusion Score for a burst of frames (sharp_fusion_score_burst).
+    inputs: list of feature dicts or SharpFusionInput
+    max_reg: optional max registration displacement (px)
+    user: optional user weights (WSet, tuple of 4 balances, or SharpFusionUser)
+    -> list of SharpFusionResult
+    """
+    lib = load()
+    if not hasattr(lib, 'sharp_fusion_score_burst'):
+        raise SharpError('this libsharp has no sharp_fusion_score_burst')
+    n = len(inputs)
+    if n == 0:
+        return []
+    in_arr = (SharpFusionInput * n)(*[_make_fusion_input(f) for f in inputs])
+    out_arr = (SharpFusionResult * n)()
+    usr = _make_fusion_user(user)
+    mr = float(max_reg) if (max_reg is not None and not math.isnan(max_reg)) else float('nan')
+    rc = lib.sharp_fusion_score_burst(
+        in_arr,
+        n,
+        mr,
+        None if usr is None else ctypes.byref(usr),
+        out_arr,
+    )
+    _check(rc)
+    return list(out_arr)
+
+
+def fusion_weight_at(input_index_or_name, ln, max_reg=None):
+    """Compute linear total weight of an input at noise level ln (sharp_fusion_weight_at).
+    input_index_or_name: 0..5 or 'fa_p', 'fa_tile75', 'x_E', 'les', 'tdf', 'tdm'
+    ln: noise level
+    max_reg: optional max registration displacement
+    -> float
+    """
+    lib = load()
+    if not hasattr(lib, 'sharp_fusion_weight_at'):
+        raise SharpError('this libsharp has no sharp_fusion_weight_at')
+    names = ('fa_p', 'fa_tile75', 'x_E', 'les', 'tdf', 'tdm')
+    if isinstance(input_index_or_name, str):
+        if input_index_or_name not in names:
+            raise ValueError(f'unknown input name: {input_index_or_name}')
+        idx = names.index(input_index_or_name)
+    else:
+        idx = int(input_index_or_name)
+    mr = float(max_reg) if (max_reg is not None and not math.isnan(max_reg)) else float('nan')
+    out_w = ctypes.c_double()
+    rc = lib.sharp_fusion_weight_at(idx, float(ln), mr, ctypes.byref(out_w))
+    _check(rc)
+    return out_w.value
 
 
 if __name__ == '__main__':
