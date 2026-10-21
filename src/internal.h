@@ -215,6 +215,7 @@ struct GrainBlocks {
     std::vector<float> range, mean, e[NOP_COUNT];
     std::vector<uint8_t> ok;
     float measured[NOP_COUNT], limit[NOP_COUNT]; /* grain_estimate: the medians; the cap (always NaN: no cap) */
+    std::vector<float> scratch;
 };
 
 /* intermediate values of the texture measure, filled by the kernel and finished by texture_finish() in

@@ -71,11 +71,42 @@ struct ShiftTaps {
     }
 };
 
+/* per-thread scratch buffers to eliminate heap allocations in green_detail */
+struct GreenScratch {
+    std::vector<double> G1, G2, t1, t2, pad, S, blur, tmp, half_s, box;
+    std::vector<uint8_t> ok, sat, rows;
+    std::vector<double> te, tv, tn;
+
+    void ensure(size_t N, size_t W, int nt, size_t ntiles)
+    {
+        if (G1.size() < N) {
+            G1.resize(N);
+            G2.resize(N);
+            t1.resize(N);
+            t2.resize(N);
+            S.resize(N);
+            blur.resize(N);
+            tmp.resize(N);
+            half_s.resize(N);
+            box.resize(N);
+            ok.resize(N);
+            sat.resize(N);
+            rows.resize(N);
+        }
+        if (pad.size() < W + (size_t)nt) pad.resize(W + (size_t)nt);
+        if (te.size() < ntiles) {
+            te.resize(ntiles);
+            tv.resize(ntiles);
+            tn.resize(ntiles);
+        }
+    }
+};
+thread_local GreenScratch t_gs;
+
 /* out[i, j] = sum_k taps[k] x[reflect(i + k - left), j], the taps added in order of k (rows) */
-void filter_rows(const std::vector<double> &x, int H, int W, const double *taps, int nt, int left,
-                 std::vector<double> &out)
+void filter_rows(const double *x, int H, int W, const double *taps, int nt, int left, double *out)
 {
-    out.assign((size_t)H * W, 0.0);
+    std::memset(out, 0, sizeof(double) * (size_t)H * W);
     for (int k = 0; k < nt; k++) {
         const double c = taps[k];
         for (int i = 0; i < H; i++) {
@@ -88,29 +119,26 @@ void filter_rows(const std::vector<double> &x, int H, int W, const double *taps,
 
 /* out[i, j] = sum_k taps[k] x[i, reflect(j + k - left)], the taps added in order of k (columns): each row is copied
  * with its reflected border so the tap loop runs on contiguous memory */
-void filter_cols(const std::vector<double> &x, int H, int W, const double *taps, int nt, int left,
-                 std::vector<double> &out)
+void filter_cols(const double *x, int H, int W, const double *taps, int nt, int left, double *out, double *pad)
 {
-    out.assign((size_t)H * W, 0.0);
-    std::vector<double> pad((size_t)W + nt - 1);
+    std::memset(out, 0, sizeof(double) * (size_t)H * W);
     for (int i = 0; i < H; i++) {
         const double *src = &x[(size_t)i * W];
         for (int q = 0; q < W + nt - 1; q++) pad[(size_t)q] = src[reflect(q - left, W)];
         double *__restrict dst = &out[(size_t)i * W];
-        const double *__restrict pp = pad.data();
         for (int k = 0; k < nt; k++) {
             const double c = taps[k];
-            for (int j = 0; j < W; j++) dst[j] += c * pp[j + k];
+            for (int j = 0; j < W; j++) dst[j] += c * pad[(size_t)(j + k)];
         }
     }
 }
 
 /* mark[i, j] = 1 when no clipped px lies within CLIP_R of (i, j); the window is cut at the borders: a reflected px
  * is never farther from the centre than an in-window one, so this equals the reflect-padded box mean being 0 */
-void clean_mask(const std::vector<uint8_t> &sat, int H, int W, std::vector<uint8_t> &ok)
+void clean_mask(const uint8_t *sat, int H, int W, uint8_t *ok, uint8_t *rows)
 {
-    std::vector<uint8_t> rows((size_t)H * W, 0);
-    ok.assign((size_t)H * W, 1);
+    std::memset(rows, 0, (size_t)H * W);
+    std::memset(ok, 1, (size_t)H * W);
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++) {
             uint8_t any = 0;
@@ -170,7 +198,13 @@ ic_status sharp::green_detail_traced(const ic_image *win_img, int32_t cfa, const
             trace->margin = margin;
         }
         const size_t N = (size_t)H * W;
-        std::vector<double> G1(N), G2(N);
+        const int Hi = H - 2 * margin, Wi = W - 2 * margin;
+        const int ny = Hi / TILE, nx = Wi / TILE;
+        const size_t ntiles = (size_t)ny * nx;
+        t_gs.ensure(N, (size_t)W, 2 * SHIFT_N, ntiles);
+
+        double *const G1 = t_gs.G1.data();
+        double *const G2 = t_gs.G2.data();
         for (int i = 0; i < H; i++) {
             const uint16_t *r1 = wv.data + (ptrdiff_t)(2 * i + pr[1]) * wv.stride + pc[1];
             const uint16_t *r2 = wv.data + (ptrdiff_t)(2 * i + pr[2]) * wv.stride + pc[2];
@@ -181,11 +215,13 @@ ic_status sharp::green_detail_traced(const ic_image *win_img, int32_t cfa, const
         }
         /* G1 sample (i, j) sits at G2 index (i - off_r, j - off_c); off = ((pr2 - pr1) / 2, (pc2 - pc1) / 2) */
         const double off_r = (pr[2] - pr[1]) / 2.0, off_c = (pc[2] - pc[1]) / 2.0;
-        std::vector<double> t1, t2;
+        double *const t1 = t_gs.t1.data();
+        double *const t2 = t_gs.t2.data();
+        double *const pad = t_gs.pad.data();
         const ShiftTaps tr(-off_r), tc(-off_c);
         filter_rows(G2, H, W, tr.h, 2 * SHIFT_N, SHIFT_N - 1, t1);
-        filter_cols(t1, H, W, tc.h, 2 * SHIFT_N, SHIFT_N - 1, t2); /* t2: G2 on the G1 positions */
-        std::vector<double> S(N);
+        filter_cols(t1, H, W, tc.h, 2 * SHIFT_N, SHIFT_N - 1, t2, pad); /* t2: G2 on the G1 positions */
+        double *const S = t_gs.S.data();
         for (size_t k = 0; k < N; k++) S[k] = G1[k] + t2[k];
 
         double g[2 * HP_R + 1], gsum = 0.0;
@@ -206,28 +242,34 @@ ic_status sharp::green_detail_traced(const ic_image *win_img, int32_t cfa, const
         const double gs = hs2 * hs2; /* variance gain of the 2-D half-px shift */
         const double gain = (1.0 + gs) * g_hp;
 
-        std::vector<double> blur, tmp;
+        double *const blur = t_gs.blur.data();
+        double *const tmp = t_gs.tmp.data();
         filter_rows(S, H, W, g, 2 * HP_R + 1, HP_R, tmp);
-        filter_cols(tmp, H, W, g, 2 * HP_R + 1, HP_R, blur);
-        std::vector<double> half_s(N), box;
+        filter_cols(tmp, H, W, g, 2 * HP_R + 1, HP_R, blur, pad);
+        double *const half_s = t_gs.half_s.data();
+        double *const box = t_gs.box.data();
         for (size_t k = 0; k < N; k++) half_s[k] = S[k] / 2;
         const double ones[2 * SIGNAL_R + 1] = {1.0, 1.0, 1.0, 1.0, 1.0};
         filter_rows(half_s, H, W, ones, 2 * SIGNAL_R + 1, SIGNAL_R, tmp);
-        filter_cols(tmp, H, W, ones, 2 * SIGNAL_R + 1, SIGNAL_R, box);
+        filter_cols(tmp, H, W, ones, 2 * SIGNAL_R + 1, SIGNAL_R, box, pad);
         const double nbox = (double)((2 * SIGNAL_R + 1) * (2 * SIGNAL_R + 1));
 
-        std::vector<uint8_t> ok(N, 1);
+        uint8_t *const ok = t_gs.ok.data();
+        std::memset(ok, 1, N);
         if (white > 0) {
             const double thr = SAT * (white - std::fmax(std::fmax(black[0], black[1]), std::fmax(black[2], black[3])));
-            std::vector<uint8_t> sat(N);
+            uint8_t *const sat = t_gs.sat.data();
             for (size_t k = 0; k < N; k++) sat[k] = (G1[k] > thr || G2[k] > thr) ? 1 : 0;
-            clean_mask(sat, H, W, ok);
+            clean_mask(sat, H, W, ok, t_gs.rows.data());
         }
 
-        const int Hi = H - 2 * margin, Wi = W - 2 * margin;
-        const int ny = Hi / TILE, nx = Wi / TILE;
         o.tiles_total = ny * nx;
-        std::vector<double> te((size_t)ny * nx, 0.0), tv((size_t)ny * nx, 0.0), tn((size_t)ny * nx, 0.0);
+        double *const te = t_gs.te.data();
+        double *const tv = t_gs.tv.data();
+        double *const tn = t_gs.tn.data();
+        std::memset(te, 0, sizeof(double) * ntiles);
+        std::memset(tv, 0, sizeof(double) * ntiles);
+        std::memset(tn, 0, sizeof(double) * ntiles);
         for (int i = 0; i < ny * TILE; i++)
             for (int j = 0; j < nx * TILE; j++) {
                 const size_t k = (size_t)(i + margin) * W + (j + margin);
@@ -244,13 +286,13 @@ ic_status sharp::green_detail_traced(const ic_image *win_img, int32_t cfa, const
         if (trace) {
             trace->ny = ny;
             trace->nx = nx;
-            trace->e = te;
-            trace->var = tv;
-            trace->n = tn;
+            trace->e.assign(te, te + ntiles);
+            trace->var.assign(tv, tv + ntiles);
+            trace->n.assign(tn, tn + ntiles);
         }
         int kept = 0;
         double n_ok = 0.0, e_sum = 0.0, v_sum = 0.0;
-        for (size_t t = 0; t < te.size(); t++) {
+        for (size_t t = 0; t < ntiles; t++) {
             if (!(tn[t] > 0.5 * TILE * TILE)) continue; /* a tile counts when more than half of it is clean */
             kept++;
             n_ok += tn[t];

@@ -46,31 +46,58 @@ void plane_offsets(int cfa, int r[4], int c[4])
     c[3] = 1 - rc;
 }
 
+/* per-thread scratch buffers to eliminate heap allocations in rawcutoff */
+struct CutoffScratch {
+    std::vector<double> wgt, ty, tx, m, blur, box_blur_t, G1, G2, fy, fx, rs, cs;
+    std::vector<std::complex<double>> Z;
+
+    void ensure(size_t N, int H, int W)
+    {
+        if (wgt.size() < N) {
+            wgt.resize(N);
+            m.resize(N);
+            blur.resize(N);
+            box_blur_t.resize(N);
+            G1.resize(N);
+            G2.resize(N);
+            Z.resize(N);
+        }
+        if (ty.size() < (size_t)H) {
+            ty.resize((size_t)H);
+            fy.resize((size_t)H);
+            rs.resize((size_t)H);
+        }
+        if (tx.size() < (size_t)W) {
+            tx.resize((size_t)W);
+            fx.resize((size_t)W);
+            cs.resize((size_t)W);
+        }
+    }
+};
+thread_local CutoffScratch t_cs;
+
 /* 1-D Tukey window of n samples (field/emptytarget.py _tukey) */
-std::vector<double> tukey(int n, double alpha)
+void tukey(int n, double alpha, double *w)
 {
-    std::vector<double> w((size_t)n, 1.0);
     const double t = alpha / 2.0, den = (double)std::max(n - 1, 1);
     for (int i = 0; i < n; i++) {
         const double x = (double)i / den;
-        if (x < t) w[(size_t)i] = 0.5 * (1.0 - std::cos(PI * x / t));
-        else if (x > 1.0 - t) w[(size_t)i] = 0.5 * (1.0 - std::cos(PI * (1.0 - x) / t));
+        if (x < t) w[i] = 0.5 * (1.0 - std::cos(PI * x / t));
+        else if (x > 1.0 - t) w[i] = 0.5 * (1.0 - std::cos(PI * (1.0 - x) / t));
+        else w[i] = 1.0;
     }
-    return w;
 }
 
 /* mean of the 0/1 image m over a k x k box, edges clamped (field/emptytarget.py _box_blur: k // 2 before, the rest after) */
-void box_blur(const std::vector<double> &m, int H, int W, int k, std::vector<double> &out)
+void box_blur(const double *m, int H, int W, int k, double *out, double *t)
 {
     const int a = k / 2, b = k - k / 2 - 1;
-    std::vector<double> t((size_t)H * W);
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++) {
             double s = 0.0;
             for (int d = -a; d <= b; d++) s += m[(size_t)i * W + (size_t)std::min(std::max(j + d, 0), W - 1)];
             t[(size_t)i * W + j] = s;
         }
-    out.assign((size_t)H * W, 0.0);
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++) {
             double s = 0.0;
@@ -80,15 +107,16 @@ void box_blur(const std::vector<double> &m, int H, int W, int k, std::vector<dou
 }
 
 /* P minus its least-squares plane (closed form, centred coordinates; field/emptytarget.py _detrend) */
-void detrend(std::vector<double> &P, int H, int W)
+void detrend(double *P, int H, int W, double *rs, double *cs)
 {
-    std::vector<double> rs((size_t)H, 0.0), cs((size_t)W, 0.0);
+    std::memset(rs, 0, sizeof(double) * (size_t)H);
+    std::memset(cs, 0, sizeof(double) * (size_t)W);
     double mean = 0.0;
     for (int i = 0; i < H; i++)
         for (int j = 0; j < W; j++) {
             const double v = P[(size_t)i * W + j];
-            rs[(size_t)i] += v;
-            cs[(size_t)j] += v;
+            rs[i] += v;
+            cs[j] += v;
             mean += v;
         }
     mean /= (double)H * W;
@@ -96,12 +124,12 @@ void detrend(std::vector<double> &P, int H, int W)
     for (int i = 0; i < H; i++) {
         const double y = i - (H - 1) / 2.0;
         yy += y * y;
-        sy += rs[(size_t)i] * y;
+        sy += rs[i] * y;
     }
     for (int j = 0; j < W; j++) {
         const double x = j - (W - 1) / 2.0;
         xx += x * x;
-        sx += cs[(size_t)j] * x;
+        sx += cs[j] * x;
     }
     const double cy = H > 1 ? sy / ((double)W * yy) : 0.0, cx = W > 1 ? sx / ((double)H * xx) : 0.0;
     for (int i = 0; i < H; i++) {
@@ -111,7 +139,7 @@ void detrend(std::vector<double> &P, int H, int W)
 }
 
 /* P minus its w-weighted least-squares plane (field/emptytarget.py _detrend_w); a singular system leaves the weighted mean */
-void detrend_w(std::vector<double> &P, const std::vector<double> &w, int H, int W)
+void detrend_w(double *P, const double *w, int H, int W)
 {
     double A[3][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}};
     for (int i = 0; i < H; i++) {
@@ -200,15 +228,20 @@ extern "C" SHARP_API ic_status sharp_raw_cutoff(const ic_image *win_img, int32_t
         const int H = (wv.height & ~1) / 2, W = (wv.width & ~1) / 2;
         if (H < MIN_PLANE || W < MIN_PLANE) return finish();
         const size_t N = (size_t)H * W;
+        t_cs.ensure(N, H, W);
 
-        std::vector<double> wgt(N);
-        {
-            const std::vector<double> ty = tukey(H, TUKEY_ALPHA), tx = tukey(W, TUKEY_ALPHA);
-            for (int i = 0; i < H; i++)
-                for (int j = 0; j < W; j++) wgt[(size_t)i * W + j] = ty[(size_t)i] * tx[(size_t)j];
-        }
+        double *const wgt = t_cs.wgt.data();
+        double *const ty = t_cs.ty.data();
+        double *const tx = t_cs.tx.data();
+        tukey(H, TUKEY_ALPHA, ty);
+        tukey(W, TUKEY_ALPHA, tx);
+        for (int i = 0; i < H; i++)
+            for (int j = 0; j < W; j++) wgt[(size_t)i * W + j] = ty[i] * tx[j];
+
         if (mask) {
-            std::vector<double> m(N), blur;
+            double *const m = t_cs.m.data();
+            double *const blur = t_cs.blur.data();
+            double *const box_t = t_cs.box_blur_t.data();
             int64_t cover = 0;
             for (int i = 0; i < H; i++)
                 for (int j = 0; j < W; j++) {
@@ -217,13 +250,14 @@ extern "C" SHARP_API ic_status sharp_raw_cutoff(const ic_image *win_img, int32_t
                     cover += on;
                 }
             if (cover < (int64_t)MIN_PLANE * MIN_PLANE) return finish();
-            box_blur(m, H, W, MASK_BLUR, blur);
+            box_blur(m, H, W, MASK_BLUR, blur, box_t);
             for (size_t k = 0; k < N; k++) wgt[k] *= blur[k];
         }
 
         int pr[4], pc[4];
         plane_offsets(cfa, pr, pc);
-        std::vector<double> G1(N), G2(N);
+        double *const G1 = t_cs.G1.data();
+        double *const G2 = t_cs.G2.data();
         for (int i = 0; i < H; i++) {
             const uint16_t *r1 = wv.data + (ptrdiff_t)(2 * i + pr[1]) * wv.stride + pc[1];
             const uint16_t *r2 = wv.data + (ptrdiff_t)(2 * i + pr[2]) * wv.stride + pc[2];
@@ -237,22 +271,23 @@ extern "C" SHARP_API ic_status sharp_raw_cutoff(const ic_image *win_img, int32_t
             detrend_w(G1, wgt, H, W);
             detrend_w(G2, wgt, H, W);
         } else {
-            detrend(G1, H, W);
-            detrend(G2, H, W);
+            detrend(G1, H, W, t_cs.rs.data(), t_cs.cs.data());
+            detrend(G2, H, W, t_cs.rs.data(), t_cs.cs.data());
         }
 
         /* Z = d1 w + i d2 w; one FFT, then F1 = (Z[k] + conj Z[-k]) / 2, F2 = (Z[k] - conj Z[-k]) / 2i */
-        std::vector<std::complex<double>> Z(N);
+        std::complex<double> *const Z = t_cs.Z.data();
         for (size_t k = 0; k < N; k++) Z[k] = std::complex<double>(G1[k] * wgt[k], G2[k] * wgt[k]);
         namespace pf = sharp_pocketfft_cutoff;
         const pf::shape_t shape{(size_t)H, (size_t)W};
         const pf::stride_t str{(ptrdiff_t)(W * sizeof(std::complex<double>)), (ptrdiff_t)sizeof(std::complex<double>)};
         const pf::shape_t axes{0, 1};
-        pf::c2c<double>(shape, str, str, axes, true, Z.data(), Z.data(), 1.0, 1);
+        pf::c2c<double>(shape, str, str, axes, true, Z, Z, 1.0, 1);
 
-        std::vector<double> fy((size_t)H), fx((size_t)W);
-        for (int i = 0; i < H; i++) fy[(size_t)i] = fftfreq(i, H);
-        for (int j = 0; j < W; j++) fx[(size_t)j] = fftfreq(j, W);
+        double *const fy = t_cs.fy.data();
+        double *const fx = t_cs.fx.data();
+        for (int i = 0; i < H; i++) fy[i] = fftfreq(i, H);
+        for (int j = 0; j < W; j++) fx[j] = fftfreq(j, W);
         const int NB = SHARP_CUT_BINS;
         double S[SHARP_CUT_BINS], V[SHARP_CUT_BINS];
         int32_t cnt[SHARP_CUT_BINS];

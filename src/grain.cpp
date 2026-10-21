@@ -59,8 +59,8 @@ bool grain_all_blocks() { return dump_file() != nullptr; }
 void grain_estimate(GrainBlocks &b, float thr, int W, int H, const int box[4], float Nop[NOP_COUNT])
 {
     const size_t nbk = b.range.size();
-    std::vector<float> v;
-    v.reserve(nbk);
+    std::vector<float> &v = b.scratch;
+    if (v.capacity() < nbk) v.reserve(nbk);
     for (int k = 0; k < NOP_COUNT; k++) {
         v.clear();
         for (size_t i = 0; i < nbk; i++)

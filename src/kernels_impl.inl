@@ -478,16 +478,18 @@ static void local_range_half(const float *b, int w, int h, int kb, float *rng, f
 
 /* ------------------------------------------------------------------ statistics helpers */
 
-static float quantile_sorted(std::vector<float> &v, double q)
+static float quantile_sorted(float *v, size_t n, double q)
 {
-    if (v.empty()) return NAN;
-    std::sort(v.begin(), v.end());
-    double pos = q * (double)(v.size() - 1);
+    if (n == 0) return NAN;
+    std::sort(v, v + n);
+    double pos = q * (double)(n - 1);
     size_t lo = (size_t)pos;
     double f = pos - (double)lo;
-    if (lo + 1 >= v.size()) return v[lo];
+    if (lo + 1 >= n) return v[lo];
     return (float)((1.0 - f) * v[lo] + f * v[lo + 1]);
 }
+
+static float quantile_sorted(std::vector<float> &v, double q) { return quantile_sorted(v.data(), v.size(), q); }
 
 /* weighted quantile: value at which the cumulative weight reaches q of the total */
 static float weighted_quantile(std::vector<std::pair<float, float>> &sw, double q)
@@ -630,8 +632,10 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         gblur3(gs, W, H, gk, gd, ring, pad3);
     }
     sw_.mark(8);
-    std::vector<int> tx_blocks; /* the flat blocks (index by * nb_x + bx) and their nlf2, for b3's grain */
-    std::vector<float> tx_s2;
+    const size_t max_blocks = (size_t)(W / 16) * (size_t)(H / 16);
+    int *const tx_blocks = ws.tbuf<int>(8, max_blocks);
+    float *const tx_s2 = ws.buf(43, max_blocks);
+    size_t n_tx = 0;
     const int tx_nbx = W / 16;
     {
         int nb_y = H / 16, nb_x = W / 16;
@@ -643,7 +647,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         gb.mean.resize(nbk);
         gb.ok.resize(nbk);
         for (int k = 0; k < NOP_COUNT; k++) gb.e[k].assign(nbk, NAN);
-        std::vector<float> hb(nbk);
+        float *const hb = ws.buf(44, nbk);
         for (int by = 0; by < nb_y; by++)
             for (int bx = 0; bx < nb_x; bx++) {
                 float sr = 0.0f, sm = 0.0f;
@@ -672,7 +676,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         {
             dc->blocks_x = nb_x;
             dc->blocks_y = nb_y;
-            dc->block_sigma = hb;
+            dc->block_sigma.assign(hb, hb + nbk);
             dc->block_range = gb.range;
             dc->block_grey = gb.mean;
             dc->block_used.assign(nbk, 0);
@@ -685,19 +689,22 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         if (nb_y >= 2 && nb_x >= 2) {
             /* the flattest quarter of the unclipped blocks: clipped ones neither enter it nor move thr
              * (every block clipped: thr NaN, no block is flat, noise_sigma and Nop stay NaN) */
-            std::vector<float> rs;
-            rs.reserve(nbk);
+            float *const rs = ws.buf(45, nbk);
+            size_t n_rs = 0;
             for (size_t i = 0; i < nbk; i++)
-                if (gb.ok[i]) rs.push_back(gb.range[i]);
-            float thr = quantile_sorted(rs, 0.25);
+                if (gb.ok[i]) rs[n_rs++] = gb.range[i];
+            float thr = quantile_sorted(rs, n_rs, 0.25);
 #if SHARP_KERNEL_DEBUG
             dc->range_thr = thr;
 #endif
             const bool all = grain_all_blocks();
-            std::vector<float> sel, ev_t2, ev_t0;
+            float *const sel = ws.buf(46, nbk);
+            float *const ev_t2 = ws.buf(47, nbk);
+            float *const ev_t0 = ws.buf(48, nbk);
+            size_t n_sel = 0, n_evt2 = 0, n_evt0 = 0;
             for (size_t i = 0; i < nbk; i++) {
                 const bool flat = gb.ok[i] && gb.range[i] <= thr;
-                if (flat) sel.push_back(hb[i]);
+                if (flat) sel[n_sel++] = hb[i];
 #if SHARP_KERNEL_DEBUG
                 if (flat) dc->block_used[i] = 1;
 #endif
@@ -709,14 +716,14 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                 strip_diff_stats(B2 + bx * 16, B1 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
                 gb.e[NOP_DOG][i] = (float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2);
                 if (flat) { /* texture measure: grain of b2 = G1 - G2 and b0 = Y - G0.5 in the flat blocks */
-                    tx_blocks.push_back((int)i);
-                    tx_s2.push_back((float)s2);
+                    tx_blocks[n_tx] = (int)i;
+                    tx_s2[n_tx++] = (float)s2;
                     d1 = d2 = 0.0;
                     strip_diff_stats(B1 + bx * 16, B3 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
-                    ev_t2.push_back((float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2));
+                    ev_t2[n_evt2++] = (float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2);
                     d1 = d2 = 0.0;
                     strip_diff_stats(Y + bx * 16, B2 + bx * 16, W, by * 16, by * 16 + 16, d1, d2);
-                    ev_t0.push_back((float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2));
+                    ev_t0[n_evt0++] = (float)((d2 / 256.0 - (d1 / 256.0) * (d1 / 256.0)) / s2);
                 }
                 /* gradient energy (central differences, factor 0.5), interior blocks only */
                 const int xs = bx * 16, ya = std::max(by * 16, 1), yb = std::min(by * 16 + 16, H - 1);
@@ -734,12 +741,12 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                 }
             }
             grain_estimate(gb, thr, W, H, box, Nop);
-            if (!ev_t2.empty()) {
-                tex.k2 = std::max(quantile_sorted(ev_t2, 0.5), 0.0f);
-                tex.k0 = std::max(quantile_sorted(ev_t0, 0.5), 0.0f);
+            if (n_evt2 > 0) {
+                tex.k2 = std::max(quantile_sorted(ev_t2, n_evt2, 0.5), 0.0f);
+                tex.k0 = std::max(quantile_sorted(ev_t0, n_evt0, 0.5), 0.0f);
             }
-            if (!sel.empty()) {
-                float med = quantile_sorted(sel, 0.5);
+            if (n_sel > 0) {
+                float med = quantile_sorted(sel, n_sel, 0.5);
                 float s = med / 0.62f;
                 f.noise_sigma = s > 0.0f ? s : NAN;
             }
@@ -807,9 +814,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         }
         tex.nhist = (uint32_t)(std::max(hx1 - hx0, 0) * std::max(hy1 - hy0, 0));
         tex.E3 = tex.nhist ? e3 / tex.nhist : 0.0;
-        std::vector<float> ev3;
-        ev3.reserve(tx_blocks.size());
-        for (size_t j = 0; j < tx_blocks.size(); j++) {
+        float *const ev3 = ws.buf(49, n_tx);
+        size_t n_ev3 = 0;
+        for (size_t j = 0; j < n_tx; j++) {
             const int by = tx_blocks[j] / tx_nbx, bx = tx_blocks[j] % tx_nbx;
             double d1 = 0.0, d2 = 0.0;
             for (int yy = by * 8; yy < by * 8 + 8; yy++) {
@@ -820,9 +827,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                     d2 += (double)d * d;
                 }
             }
-            ev3.push_back((float)((d2 / 64.0 - (d1 / 64.0) * (d1 / 64.0)) / tx_s2[j]));
+            ev3[n_ev3++] = (float)((d2 / 64.0 - (d1 / 64.0) * (d1 / 64.0)) / tx_s2[j]);
         }
-        if (!ev3.empty()) tex.k3 = std::max(quantile_sorted(ev3, 0.5), 0.0f);
+        if (n_ev3 > 0) tex.k3 = std::max(quantile_sorted(ev3, n_ev3, 0.5), 0.0f);
     }
     grads(HB, w, h, 0.25f, HCX, HCY); /* d/dx_full = 0.5 d/dx_half, central diff 0.5 */
     hypot_map(HCX, HCY, nh, HP); /* HP = coarse |grad| */
@@ -853,6 +860,9 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
      *              es_n / es_c by 5-14 % at ISO 12800-25600 (README, "Method"). */
     {
         std::vector<float> tv, tvn, tvc;
+        tv.reserve(256);
+        tvn.reserve(256);
+        tvc.reserve(256);
         const float n_g05 = std::isfinite(Nop[NOP_G05]) ? Nop[NOP_G05] : 0.0f;
         /* Per tile, one fused pass collects the gated (key, value) pairs of the three measures:
          *   legacy: key |grad Y| (MG) where HA >= coh and RG >= floor; value |grad Y| / RG
@@ -885,8 +895,12 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         const Tab ck{ws.buf(26, rcap)}, cv{ws.buf(27, rcap)};
         float *const tmp = ws.buf(31, tcap);
         std::vector<float> sel;
+        sel.reserve(tcap);
         const Tab tk{ws.buf(32, tcap)}, tvv{ws.buf(33, tcap)}; /* one assembled tile */
-        std::vector<size_t> cell_l((size_t)ncx * ncy + 1), cell_n(cell_l.size()), cell_c(cell_l.size());
+        const size_t ncell_sz = (size_t)ncx * ncy + 1;
+        size_t *const cell_l = ws.tbuf<size_t>(9, ncell_sz);
+        size_t *const cell_n = ws.tbuf<size_t>(10, ncell_sz);
+        size_t *const cell_c = ws.tbuf<size_t>(11, ncell_sz);
         /* debug: crop pixel index (exact in float below 2^24) of every es_n / es_c candidate, parallel to nk / ck */
 #if SHARP_KERNEL_DEBUG
         float *const ixn = ws.buf(38, rcap), *const ixc = ws.buf(39, rcap), *const ixd = ws.buf(40, rcap);
@@ -1000,14 +1014,14 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
          * linear histogram (keys >= 0, 2048 bins up to the tile maximum) and a partial sort of only the
          * keys in the bin that holds rank k; same threshold as a full nth_element, a fraction of the cost. */
         const int NBIN = 2048;
-        std::vector<uint32_t> hist(NBIN);
+        alignas(64) uint32_t hist[NBIN];
         uint16_t *const bin = ws.tbuf<uint16_t>(1, tcap);
         auto top_values = [&](const float *dk, const float *dv, size_t c, std::vector<float> &out) {
             const size_t k = (size_t)(0.9 * (double)(c - 1));
             float mx = 0.0f;
             for (size_t i = 0; i < c; i++) mx = std::max(mx, dk[i]);
             const float sc = mx > 0.0f ? (float)(NBIN - 1) / mx : 0.0f;
-            std::fill(hist.begin(), hist.end(), 0u);
+            std::memset(hist, 0, sizeof(hist));
             for (size_t i = 0; i < c; i++) {
                 const int bi = bin_top(dk[i] * sc, NBIN - 1); /* a NaN key goes to the top bin */
                 bin[i] = (uint16_t)bi;
@@ -1051,8 +1065,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
 #endif
         }
         /* gather the candidates of cells [cx0, cx1) x [cy0, cy1) of one set into tk / tvv */
-        auto gather = [&](const std::vector<size_t> &cs, const float *dk, const float *dv, int cx0, int cx1, int cy0,
-                          int cy1) {
+        auto gather = [&](const size_t *cs, const float *dk, const float *dv, int cx0, int cx1, int cy0, int cy1) {
             size_t c = 0;
             for (int cy = cy0; cy < cy1; cy++)
                 for (int cx = cx0; cx < cx1; cx++) {
@@ -1087,7 +1100,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             float *sk, *sv;
         };   /* workspace storage */
 #endif
-        auto prep = [&](const float *dk, const float *dv, const std::vector<size_t> &cs, SetIdx &si) {
+        auto prep = [&](const float *dk, const float *dv, const size_t *cs, SetIdx &si) {
             const size_t ncell = (size_t)ncx * ncy, total = cs[ncell];
             VF vmx = VF::zero(); /* keys >= 0, so the zero padding of loadn is harmless */
             size_t i0 = 0;
@@ -1157,7 +1170,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
 #if SHARP_KERNEL_DEBUG
         uint8_t *mark_to = nullptr; /* the edge map that rms_tile marks its selection in */
 #endif
-        auto rms_tile = [&](const SetIdx &si, const std::vector<size_t> &cs, int cx0, int cx1, int cy0, int cy1,
+        auto rms_tile = [&](const SetIdx &si, const size_t *cs, int cx0, int cx1, int cy0, int cy1,
                             std::vector<float> &tvx) {
             size_t cell[64];
             int nce = 0;
