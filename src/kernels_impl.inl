@@ -1423,32 +1423,47 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             if (!tvc.empty()) dc->es_c50_off[oi] = quantile_sorted(tvc, 0.5); /* the same median again */
 #endif
         }
-        /* legacy es_q50 / es_q75 / es_max: the tiles of grid offset 0 only (the fa4 equivalence rests on them) */
-        spans(ncx, x1 - x0, 0, sx);
-        spans(ncy, y1 - y0, 0, sy);
-        for (const auto &ry : sy)
-            for (const auto &rx : sx) {
-                tiles_total++;
-                const size_t nl = gather(cell_l, lk.data(), lv.data(), rx.first, rx.second, ry.first, ry.second);
+        /* legacy es_q50 / es_q75 / es_max: sample across overlapping grids */
+        struct LTileRec {
+            int x0, y0, x1, y1, ncand, nsel;
+            float val;
+        };
+        std::vector<LTileRec> all_l_tiles;
+        for (int oi = 0; oi < n_grid; oi++) {
+            const int kx = grid_k[oi][0], ky = grid_k[oi][1];
+            spans(ncx, x1 - x0, kx, sx);
+            spans(ncy, y1 - y0, ky, sy);
+            for (const auto &ry : sy)
+                for (const auto &rx : sx) {
+                    tiles_total++;
+                    const size_t nl = gather(cell_l, lk.data(), lv.data(), rx.first, rx.second, ry.first, ry.second);
+                    LTileRec rec{x0 + rx.first * CS,
+                                 y0 + ry.first * CS,
+                                 std::min(x0 + rx.second * CS, x1),
+                                 std::min(y0 + ry.second * CS, y1),
+                                 (int)nl,
+                                 0,
+                                 NAN};
+                    if ((int)nl >= P.min_cand) {
+                        top_values(tk.data(), tvv.data(), nl, sel);
+                        rec.nsel = (int)sel.size();
+                        if (rec.nsel >= P.min_edge_px) { rec.val = quantile_sorted(sel, 0.5); }
+                    }
+                    all_l_tiles.push_back(rec);
+                }
+        }
 #if SHARP_KERNEL_DEBUG
-                /* debug: the offset-0 tile that feeds es_q50 / es_q75 / es_max, with its candidate counts and value */
-                const size_t lt_i = dc->legacy.size();
-                dc->legacy.push_back({x0 + rx.first * CS, y0 + ry.first * CS, std::min(x0 + rx.second * CS, x1),
-                                      std::min(y0 + ry.second * CS, y1), (int)nl, 0, NAN});
+        for (size_t i = 0; i < all_l_tiles.size(); i++) {
+            const auto &rec = all_l_tiles[i];
+            dc->legacy.push_back({rec.x0, rec.y0, rec.x1, rec.y1, rec.ncand, rec.nsel, rec.val});
+        }
 #endif
-                if ((int)nl < P.min_cand) continue;
-                /* the strongest 10 % gradients: everything from the 90th-percentile position up */
-                top_values(tk.data(), tvv.data(), nl, sel);
-#if SHARP_KERNEL_DEBUG
-                dc->legacy[lt_i].nsel = (int)sel.size();
-#endif
-                if ((int)sel.size() < P.min_edge_px) continue;
-                f.edge_px += (int)sel.size();
-                tv.push_back(quantile_sorted(sel, 0.5));
-#if SHARP_KERNEL_DEBUG
-                dc->legacy[lt_i].value = tv.back();
-#endif
+        for (const auto &rec : all_l_tiles) {
+            if (std::isfinite(rec.val)) {
+                tv.push_back(rec.val);
+                f.edge_px += rec.nsel;
             }
+        }
         f.tiles = (int)tv.size();
         f.tiles_total = tiles_total;
         if (tv.empty()) {
