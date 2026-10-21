@@ -121,6 +121,36 @@ struct Fft2 {
     { pf::c2r<double>(shape, sc, sr, axes, false, in, out, 1.0 / ((double)WIN_PL * (double)WIN_PL), 1); }
 };
 
+/* Reusable thread-local scratch buffers for bandladder calculations to eliminate per-call heap churn */
+struct BandLadderScratch {
+    std::vector<double> g1, g2, s, full, half, c, rm, cm;
+    std::vector<cd> f1, f2, tmp;
+    std::vector<double> lv;
+
+    BandLadderScratch()
+    {
+        const size_t NN = (size_t)WIN_PL * WIN_PL;
+        const size_t F_SZ = (size_t)WIN_PL * WC;
+        const size_t ZZ = (size_t)ZONE_PL * ZONE_PL;
+        const int P = ZONE_PL + 1;
+
+        g1.resize(NN);
+        g2.resize(NN);
+        s.resize(NN);
+        full.resize(NN);
+        rm.resize((size_t)WIN_PL);
+        cm.resize((size_t)WIN_PL);
+        f1.resize(F_SZ);
+        f2.resize(F_SZ);
+        tmp.resize(F_SZ);
+        lv.resize((size_t)NSIG * ZZ);
+        half.resize(ZZ);
+        c.resize((size_t)P * P);
+    }
+};
+
+static thread_local BandLadderScratch tl_bl_scratch;
+
 } // namespace
 } // namespace sharp
 
@@ -153,7 +183,9 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
         int r1, c1, r2, c2;
         green_offsets(cfa, r1, c1, r2, c2);
         const size_t NN = (size_t)N * N;
-        std::vector<double> g1(NN), g2(NN);
+        BandLadderScratch &sc_bl = tl_bl_scratch;
+        double *g1 = sc_bl.g1.data();
+        double *g2 = sc_bl.g2.data();
         for (int i = 0; i < N; i++) {
             const uint16_t *p1 = wv.data + (ptrdiff_t)(2 * i + r1) * wv.stride + c1;
             const uint16_t *p2 = wv.data + (ptrdiff_t)(2 * i + r2) * wv.stride + c2;
@@ -166,9 +198,10 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
         /* S = G1 + G2 shifted by the Fourier shift (rows: d0, columns: d1) */
         const double d0 = (r2 - r1) / 2.0, d1 = (c2 - c1) / 2.0;
         Fft2 fft;
-        std::vector<cd> f1((size_t)N * WC), f2((size_t)N * WC);
-        fft.fwd(g1.data(), f1.data());
-        fft.fwd(g2.data(), f2.data());
+        cd *f1 = sc_bl.f1.data();
+        cd *f2 = sc_bl.f2.data();
+        fft.fwd(g1, f1);
+        fft.fwd(g2, f2);
         for (int k0 = 0; k0 < N; k0++) {
             const double u0 = freq(k0, N);
             for (int k1 = 0; k1 < WC; k1++) {
@@ -180,12 +213,15 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
                 a = cd(a.real() + (b.real() * pr - b.imag() * pi), a.imag() + (b.real() * pi + b.imag() * pr));
             }
         }
-        std::vector<double> s(NN);
-        fft.inv(f1.data(), s.data());
+        double *s = sc_bl.s.data();
+        fft.inv(f1, s);
 
         /* remove the row and column means, keep twice the overall mean */
         {
-            std::vector<double> rm((size_t)N, 0.0), cm((size_t)N, 0.0);
+            double *rm = sc_bl.rm.data();
+            double *cm = sc_bl.cm.data();
+            std::fill(sc_bl.rm.begin(), sc_bl.rm.end(), 0.0);
+            std::fill(sc_bl.cm.begin(), sc_bl.cm.end(), 0.0);
             double tot = 0.0;
             for (int i = 0; i < N; i++) {
                 double t = 0.0;
@@ -198,7 +234,7 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
                 tot += t;
             }
             const double mu = tot / (double)NN;
-            for (auto &v : cm) v /= N;
+            for (int j = 0; j < N; j++) cm[(size_t)j] /= N;
             for (int i = 0; i < N; i++)
                 for (int j = 0; j < N; j++) {
                     double &v = s[(size_t)i * N + j];
@@ -207,10 +243,11 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
         }
 
         /* six Gaussian levels, cut to the zone */
-        fft.fwd(s.data(), f1.data());
+        fft.fwd(s, f1);
         const size_t ZZ = (size_t)ZONE_PL * ZONE_PL;
-        std::vector<double> lv((size_t)NSIG * ZZ), full(NN);
-        std::vector<cd> tmp((size_t)N * WC);
+        double *lv = sc_bl.lv.data();
+        double *full = sc_bl.full.data();
+        cd *tmp = sc_bl.tmp.data();
 #if defined(SHARP_BANDLADDER_FALLBACK)
         std::vector<double> resp;
         for (int i = 0; i < NSIG; i++) {
@@ -221,7 +258,7 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
                     const cd &a = f1[(size_t)k0 * WC + k1];
                     tmp[(size_t)k0 * WC + k1] = cd(a.real() * w, a.imag() * w);
                 }
-            fft.inv(tmp.data(), full.data());
+            fft.inv(tmp, full);
             for (int y = 0; y < ZONE_PL; y++)
                 std::memcpy(&lv[(size_t)i * ZZ + (size_t)y * ZONE_PL], &full[(size_t)(MARGIN_PL + y) * N + MARGIN_PL],
                             (size_t)ZONE_PL * sizeof(double));
@@ -231,13 +268,13 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
         const size_t total_bins = (size_t)N * WC;
         for (int i = 0; i < NSIG; i++) {
             const double *w = tables.weights[i].data();
-            const cd *src = f1.data();
-            cd *dst = tmp.data();
+            const cd *src = f1;
+            cd *dst = tmp;
             for (size_t k = 0; k < total_bins; k++) {
                 const double wk = w[k];
                 dst[k] = cd(src[k].real() * wk, src[k].imag() * wk);
             }
-            fft.inv(tmp.data(), full.data());
+            fft.inv(tmp, full);
             for (int y = 0; y < ZONE_PL; y++)
                 std::memcpy(&lv[(size_t)i * ZZ + (size_t)y * ZONE_PL], &full[(size_t)(MARGIN_PL + y) * N + MARGIN_PL],
                             (size_t)ZONE_PL * sizeof(double));
@@ -255,7 +292,7 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
 
         /* signal level of the zone: m = mean(S) / 2; mloc = mean of max(box mean of S / 2, 0), the box mean by
          * cumulative sums as numpy (cumsum over rows, then columns, of the zero-padded array) */
-        std::vector<double> half(ZZ);
+        double *half = sc_bl.half.data();
         double sz = 0.0;
         for (int y = 0; y < ZONE_PL; y++)
             for (int x = 0; x < ZONE_PL; x++) {
@@ -265,7 +302,8 @@ extern "C" SHARP_API ic_status sharp_raw_mosaic_band_ladder(const ic_image *win_
             }
         o.m = sz / (double)ZZ / 2.0;
         const int P = ZONE_PL + 1;
-        std::vector<double> c((size_t)P * P, 0.0);
+        double *c = sc_bl.c.data();
+        std::fill(sc_bl.c.begin(), sc_bl.c.end(), 0.0);
         for (int y = 1; y < P; y++)
             for (int x = 1; x < P; x++) c[(size_t)y * P + x] = half[(size_t)(y - 1) * ZONE_PL + (x - 1)];
         for (int y = 1; y < P; y++)

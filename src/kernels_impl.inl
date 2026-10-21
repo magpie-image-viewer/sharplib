@@ -492,19 +492,56 @@ static float quantile_sorted(float *v, size_t n, double q)
 static float quantile_sorted(std::vector<float> &v, double q) { return quantile_sorted(v.data(), v.size(), q); }
 
 /* weighted quantile: value at which the cumulative weight reaches q of the total */
-static float weighted_quantile(std::vector<std::pair<float, float>> &sw, double q)
+[[maybe_unused]] static float weighted_quantile(std::pair<float, float> *sw, size_t n, double q)
 {
-    if (sw.empty()) return NAN;
-    std::sort(sw.begin(), sw.end(),
+    if (n == 0) return NAN;
+    std::sort(sw, sw + n,
               [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
     double tot = 0.0;
-    for (auto &p : sw) tot += p.second;
+    for (size_t i = 0; i < n; i++) tot += (double)sw[i].second;
     double acc = 0.0;
-    for (auto &p : sw) {
-        acc += p.second;
-        if (acc / tot >= q) return p.first;
+    for (size_t i = 0; i < n; i++) {
+        acc += (double)sw[i].second;
+        if (acc / tot >= q) return sw[i].first;
     }
-    return sw.back().first;
+    return sw[n - 1].first;
+}
+
+[[maybe_unused]] static float weighted_quantile(std::vector<std::pair<float, float>> &sw, double q)
+{ return weighted_quantile(sw.data(), sw.size(), q); }
+
+/* single-pass calculation of 25%, 50%, and 75% weighted quantiles */
+static void weighted_quantiles_3(std::pair<float, float> *sw, size_t n, float &q25, float &q50, float &q75)
+{
+    if (n == 0) {
+        q25 = q50 = q75 = NAN;
+        return;
+    }
+    std::sort(sw, sw + n,
+              [](const std::pair<float, float> &a, const std::pair<float, float> &b) { return a.first < b.first; });
+    double tot = 0.0;
+    for (size_t i = 0; i < n; i++) tot += (double)sw[i].second;
+    double acc = 0.0;
+    bool have_25 = false, have_50 = false, have_75 = false;
+    for (size_t i = 0; i < n; i++) {
+        acc += (double)sw[i].second;
+        double ratio = acc / tot;
+        if (!have_25 && ratio >= 0.25) {
+            q25 = sw[i].first;
+            have_25 = true;
+        }
+        if (!have_50 && ratio >= 0.50) {
+            q50 = sw[i].first;
+            have_50 = true;
+        }
+        if (!have_75 && ratio >= 0.75) {
+            q75 = sw[i].first;
+            have_75 = true;
+        }
+    }
+    if (!have_25) q25 = sw[n - 1].first;
+    if (!have_50) q50 = sw[n - 1].first;
+    if (!have_75) q75 = sw[n - 1].first;
 }
 
 /* sum and sum of squares of (a - b) over a 16-wide row segment */
@@ -1283,6 +1320,8 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         int kn = 0, kc = 0, tn_max = 0, tc_max = 0, tiles_total = 0;
         f.edge_px = 0;
         std::vector<std::pair<int, int>> sx, sy;
+        sx.reserve(32);
+        sy.reserve(32);
         for (int oi = 0; oi < n_grid; oi++) {
             const int kx = grid_k[oi][0], ky = grid_k[oi][1];
             spans(ncx, x1 - x0, kx, sx);
@@ -1415,10 +1454,10 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         if (tv.empty()) {
             f.es_q50 = f.es_q75 = f.es_max = NAN;
         } else {
-            std::vector<float> t2(tv);
-            f.es_q50 = quantile_sorted(t2, 0.5);
-            f.es_q75 = quantile_sorted(t2, 0.75);
-            f.es_max = *std::max_element(tv.begin(), tv.end());
+            std::sort(tv.begin(), tv.end());
+            f.es_max = tv.back();
+            f.es_q50 = quantile_sorted(tv.data(), tv.size(), 0.5);
+            f.es_q75 = quantile_sorted(tv.data(), tv.size(), 0.75);
         }
         /* tiles_n / tiles_c: the most tiles that qualified at any offset (0 only when none did) */
         f.tiles_n = tn_max;
@@ -1501,6 +1540,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         if (std::isfinite(sn)) {
             const float tan225 = 0.41421356f;
             std::vector<std::pair<float, float>> sw;
+            sw.reserve(512);
             const float sf2 = P.ob_sf * P.ob_sf, sc2 = P.ob_sc * P.ob_sc;
             /* noise bias of the fine-gradient peak (the maximum over 7 samples along the normal):
              * twice the measured G2-gradient noise energy at the point's grey level; the white-noise
@@ -1519,6 +1559,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
                       hy1 = std::min(h, (y1 + 1) / 2);
             const VF vt = VF::set1(tan225), vzero = VF::zero(), vcoh = VF::set1(P.ob_coh);
             std::vector<uint32_t> hits;
+            hits.reserve(512);
 #if SHARP_KERNEL_MASK
             mc.points.clear();
 #endif
@@ -1615,10 +1656,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
             f.ob_cand = cand;
             f.ob_n = (int)sw.size();
             if (cand >= P.ob_min_cand && (int)sw.size() >= P.ob_min_n) {
-                std::vector<std::pair<float, float>> s2(sw);
-                f.ob_med = weighted_quantile(sw, 0.5);
-                f.ob_q25 = weighted_quantile(s2, 0.25);
-                f.ob_q75 = weighted_quantile(s2, 0.75);
+                weighted_quantiles_3(sw.data(), sw.size(), f.ob_q25, f.ob_med, f.ob_q75);
             }
         }
     }
