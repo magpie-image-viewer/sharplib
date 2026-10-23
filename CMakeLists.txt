@@ -22,7 +22,8 @@ FetchContent_Declare(imgcore
 FetchContent_MakeAvailable(imgcore)
 
 if(NOT DEFINED CMAKE_CXX_STANDARD)
-  set(CMAKE_CXX_STANDARD 23)
+  # C++17 default (A/B 2026-10-24 found no C++23 speed gain); override with -DCMAKE_CXX_STANDARD=N.
+  set(CMAKE_CXX_STANDARD 17)
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)

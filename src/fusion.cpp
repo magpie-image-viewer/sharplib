@@ -18,10 +18,6 @@
 #include <memory>
 #include <vector>
 
-#if defined(SHARP_HAS_SPAN)
-#include <span>
-#endif
-
 namespace sharp {
 namespace {
 
