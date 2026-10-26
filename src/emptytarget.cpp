@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Empty Target reading of one RAW target window: Magpie's field/emptytarget.py measure() (the numpy reference), see
  * include/sharp/rawfeat.h. The same operators in the same order, double precision: numpy's pairwise sums are reproduced
- * (a float64 .sum() equals 0 + pairwise(a)), the FFT is pocketfft like numpy's, so the readings agree with the reference to
- * rounding. One translation unit, no ISA paths: the work is two small FFTs. */
+ * (a float64 .sum() equals 0 + pairwise(a)), the FFT is pocketfft like numpy's (one packed transform of G1 + i G2 for both
+ * planes), so the readings agree with the reference to rounding. One translation unit, no ISA paths: the work is two small FFTs. */
 #include "api_util.h"
 #include "internal.h"
 #define POCKETFFT_NAMESPACE sharp_pocketfft_emptytarget
@@ -49,6 +49,14 @@ double pw(const double *a, size_t n)
     return pw(a, n2) + pw(a + n2, n - n2);
 }
 inline double pwsum(const double *a, size_t n) { return 0.0 + pw(a, n); }
+
+/* r2 lies within 1e-12 (relative) of one of the four squared band edges */
+inline bool near_edge(double r2, const double e2[4])
+{
+    for (int q = 0; q < 4; q++)
+        if (std::fabs(r2 - e2[q]) <= 1e-12 * e2[q]) return true;
+    return false;
+}
 
 /* numpy fftfreq(n)[k] */
 inline double freq(int k, int n) { return (double)(k < (n + 1) / 2 ? k : k - n) * (1.0 / (double)n); }
@@ -236,37 +244,45 @@ extern "C" SHARP_API ic_status sharp_raw_empty_target(const ic_image *win_img, i
             G1[i] *= win2[i];
             G2[i] *= win2[i];
         }
-        /* numpy's fft2 of a real plane is a complex transform, last axis first */
-        std::vector<cd> S1(n), S2(n);
-        for (size_t i = 0; i < n; i++) {
-            S1[i] = cd(G1[i], 0.0);
-            S2[i] = cd(G2[i], 0.0);
-        }
+        /* one complex transform of G1 + i G2 (numpy's fft2 order: last axis first) carries both planes' spectra:
+         * S1(k) = (Z(k) + conj Z(-k)) / 2, S2(k) = (Z(k) - conj Z(-k)) / (2 i). The values agree with two separate
+         * transforms to rounding (about 1e-15 relative in the band sums). */
+        std::vector<cd> Z(n);
+        for (size_t i = 0; i < n; i++) Z[i] = cd(G1[i], G2[i]);
         {
             const pf::shape_t shape{(size_t)H2, (size_t)W2};
             const pf::stride_t st{(ptrdiff_t)(W2 * sizeof(cd)), (ptrdiff_t)sizeof(cd)};
             const pf::shape_t axes{1, 0};
-            pf::c2c<double>(shape, st, st, axes, true, S1.data(), S1.data(), 1.0, 1);
-            pf::c2c<double>(shape, st, st, axes, true, S2.data(), S2.data(), 1.0, 1);
+            pf::c2c<double>(shape, st, st, axes, true, Z.data(), Z.data(), 1.0, 1);
         }
-        /* band bins of the spectrum, raster order (numpy gathers C[mask]) */
+        /* band bins of the spectrum, raster order (numpy gathers C[mask]); the half-pixel shift of G2 as separable
+         * twiddles exp(-2 pi i fyN dy) exp(-2 pi i fxN dx) */
         const double e[4] = {std::max(F_LO_MIN, 2.0 / (2.0 * (double)std::min(H2, W2))), F_E1, F_E2, F_HI + 1e-9};
+        const double e2[4] = {e[0] * e[0], e[1] * e[1], e[2] * e[2], e[3] * e[3]};
+        std::vector<cd> ty((size_t)H2), tx((size_t)W2);
+        for (int k = 0; k < H2; k++) ty[(size_t)k] = std::polar(1.0, (-2.0 * PI) * (freq(k, H2) * dy));
+        for (int k = 0; k < W2; k++) tx[(size_t)k] = std::polar(1.0, (-2.0 * PI) * (freq(k, W2) * dx));
         std::vector<double> band[3];
-        for (int ky = 0; ky < H2; ky++) {
-            const double fyN = freq(ky, H2), fy = fyN / 2.0;
-            for (int kx = 0; kx < W2; kx++) {
-                const double fxN = freq(kx, W2), fx = fxN / 2.0;
-                if (!(std::fabs(fy) > 0 && std::fabs(fx) > 0)) continue;
-                const double fr = std::hypot(fy, fx);
-                int k = -1;
-                for (int q = 0; q < 3; q++)
-                    if (fr >= e[q] && fr < e[q + 1]) k = q;
+        for (int ky = 1; ky < H2; ky++) { /* ky = 0 and kx = 0 have fy or fx 0: never in a band */
+            const double fy = freq(ky, H2) / 2.0;
+            const int my = (H2 - ky) % H2;
+            for (int kx = 1; kx < W2; kx++) {
+                const double fx = freq(kx, W2) / 2.0;
+                /* the band from the squared radius; within 1e-12 of an edge, from hypot as numpy does */
+                const double r2 = fy * fy + fx * fx;
+                int k;
+                if (near_edge(r2, e2)) {
+                    const double fr = std::hypot(fy, fx);
+                    k = -1;
+                    for (int q = 0; q < 3; q++)
+                        if (fr >= e[q] && fr < e[q + 1]) k = q;
+                } else k = (r2 < e2[0] || r2 >= e2[3]) ? -1 : (r2 < e2[1] ? 0 : (r2 < e2[2] ? 1 : 2));
                 if (k < 0) continue;
-                const cd f1 = S1[(size_t)ky * W2 + kx], f2 = S2[(size_t)ky * W2 + kx];
-                const double y = (-2.0 * PI) * (fyN * dy + fxN * dx);
-                const double c = std::cos(y), s = std::sin(y);
-                const double f2r = f2.real() * c - f2.imag() * s, f2i = f2.real() * s + f2.imag() * c;
-                band[k].push_back(f1.real() * f2r + f1.imag() * f2i);
+                const int mx = (W2 - kx) % W2;
+                const cd z = Z[(size_t)ky * W2 + kx], zm = std::conj(Z[(size_t)my * W2 + mx]);
+                const cd f1 = 0.5 * (z + zm), f2 = cd(0.0, -0.5) * (z - zm);
+                const cd f2s = f2 * (ty[(size_t)ky] * tx[(size_t)kx]);
+                band[k].push_back(f1.real() * f2s.real() + f1.imag() * f2s.imag());
             }
         }
         std::vector<double> sq(n);
