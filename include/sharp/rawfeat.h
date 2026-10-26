@@ -97,6 +97,58 @@ typedef struct sharp_noise_frame {
  * mosaic with its row stride in elements; cfa: the phase of its top-left pixel): per plane, the column means
  * are removed and the population variance of the rest is taken. width and height >= 2, else IC_E_SMALL. */
 SHARP_API ic_status sharp_raw_ob_variance(const ic_image *ob, int32_t cfa, double var[4]);
+
+/* Dark Strip of a frame (Magpie field/rawfeat.py _band: ob_measure, settle_rows, ob_measure again on the settled rows),
+ * measured on mosaic rows the caller has read from sensor column 0. The constants are the caller's (sharp_ob_params,
+ * names as in rawfeat.py). Method, per ob_measure: the mean of every column pair over the rows gives a profile; the
+ * reference dark level is the median of the pairs from margin - ref0 to margin - ref1 and its noise the median
+ * pair-to-pair step (x 1.048); the first two pairs past the reference by more than T = max(step_min, 6 s) mark the lit
+ * edge; the strip is (inset0, edge - guard), at most margin - inset1, even; the black level is the per-plane mean of the
+ * strip columns at the level next to the edge. settle_rows drops the leading block-row blocks whose mean lies more
+ * than settle_k standard errors from the median of the later half; when it drops rows and band_min rows are left, the
+ * measurement is repeated on them. Integer sums are exact and the scatter uses numpy's pairwise sum, so every output
+ * equals the numpy reference. */
+#define SHARP_OB_MEASURE_VERSION 1
+#define SHARP_OB_KIND_OK 0
+#define SHARP_OB_KIND_NARROW 1
+#define SHARP_OB_KIND_UNMEASURABLE 2
+#define SHARP_OB_WHY_NONE 0
+#define SHARP_OB_WHY_MARGIN_NARROW 1 /* the margin is too narrow for a min_w strip */
+#define SHARP_OB_WHY_NO_COVER 2 /* the rows read do not cover the margin + scan_past columns, or under 4 rows */
+#define SHARP_OB_WHY_NOT_FLAT 3 /* no flat dark level near the margin's inner edge */
+#define SHARP_OB_WHY_BLACK_NARROW 4 /* the dark area ends too early for a black level (edge set) */
+#define SHARP_OB_WHY_STRIP_NARROW 5 /* black measured, but the strip is under min_w columns (cols unset) */
+typedef struct sharp_ob_params {
+    int32_t inset0,
+        inset1; /* OB_INSET: the first inset0 columns are skipped; the strip ends inset1 before the margin */
+    int32_t min_w; /* OB_MIN_W: columns the read-noise strip needs */
+    int32_t guard; /* OB_GUARD: columns kept between the strip and the lit edge */
+    int32_t scan_past; /* OB_SCAN_PAST: the edge search reaches margin + scan_past */
+    int32_t ref0, ref1; /* OB_REF: reference columns margin - ref0 .. margin - ref1 */
+    int32_t black_min_w; /* OB_BLACK_MIN_W: columns the black level needs */
+    int32_t block; /* OB_BLOCK: rows per block of the settling profile */
+    int32_t band_min; /* OB_BAND_MIN: fewest settled rows a measurement may rest on */
+    double settle_k; /* OB_SETTLE_K: standard errors a settled block may lie off */
+    double step_min; /* OB_STEP_MIN: smallest column-mean step that counts (DN) */
+} sharp_ob_params;
+typedef struct sharp_ob_measure {
+    int32_t version; /* SHARP_OB_MEASURE_VERSION */
+    int32_t kind; /* SHARP_OB_KIND_* */
+    int32_t why; /* SHARP_OB_WHY_* */
+    int32_t has_black; /* black and black_cols are set */
+    int32_t has_cols; /* cols is set */
+    int32_t cols[2]; /* read-noise strip columns [x0, x1) */
+    int32_t black_cols[2]; /* black-level columns [x0, x1) */
+    int32_t edge; /* first lit column found (the margin when none), -1 when not reached */
+    int32_t skip; /* leading rows left out (a multiple of block) */
+    double black[4]; /* R, G1, G2, B mean of the black-level columns (DN) */
+    double reserved[4];
+} sharp_ob_measure;
+/*   m:    IC_U16, IC_CFA_RGGB Bayer mosaic of some rows from sensor column 0 (row stride in elements).
+ *   cfa:  phase of m's top-left pixel (SHARP_CFA_*).
+ *   left_margin: the decoder's first light-sensitive column (> 0). */
+SHARP_API ic_status sharp_raw_ob_measure(const ic_image *m, int32_t cfa, int32_t left_margin, const sharp_ob_params *p,
+                                         sharp_ob_measure *out);
 /* lum_r2post, lum_z2_log10 and diagnostics of one RAW window.
  *   win:     IC_U16, IC_CFA_RGGB Bayer mosaic (row stride in elements, negative accepted); an odd last row
  *            or column is ignored.
