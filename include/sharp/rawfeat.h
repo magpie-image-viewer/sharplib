@@ -125,6 +125,25 @@ SHARP_API ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, con
 SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band, int32_t cfa, const double black[4], double white,
                                           const double ob_var[4], const int32_t *exclude, sharp_noise_frame *out);
 
+#define SHARP_EMPTY_TARGET_VERSION 1
+/* The Empty Target reading of one target window (Magpie field/emptytarget.py measure): the variance of the structure the
+ * two green planes share in the coarse, mid and fine bands (DN^2), the bins per band, the plane pixel count, the window
+ * factor kappa and the mean level above black (DN). s[k] is NaN when band k has no bin. */
+typedef struct sharp_empty_target {
+    int32_t version; /* SHARP_EMPTY_TARGET_VERSION */
+    int32_t nb[3];   /* FFT bins per band */
+    double s[3];     /* band sums, coarse mid fine */
+    double n_px;     /* green-plane pixels (rows / 2 * cols / 2) */
+    double kappa;    /* sqrt(N sum w^4 / (sum w^2)^2) of the actual window */
+    double m;        /* mean level above black, DN */
+} sharp_empty_target;
+/* win: IC_U16, IC_CFA_RGGB mosaic, cfa: phase of its top-left pixel (SHARP_CFA_*), black: R, G1, G2, B (only G1 and G2
+ * are read). mask: NULL, or an IC_U8 IC_GREY image on the green-plane grid (at least rows / 2 x cols / 2; nonzero = in the
+ * target ROI) that weights the window (blurred by a 4 px box) and the plane fit. Returns IC_E_SMALL (out->version set,
+ * the rest zero) when the window is under 32 green-plane px a side or the mask covers under 32 x 32 px: the rule abstains. */
+SHARP_API ic_status sharp_raw_empty_target(const ic_image *win, int32_t cfa, const double black[4], const ic_image *mask,
+                                           sharp_empty_target *out);
+
 #ifdef __cplusplus
 }
 #endif
