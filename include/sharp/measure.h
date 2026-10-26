@@ -25,6 +25,14 @@ SHARP_API ic_status sharp_measure(const ic_image *img, const ic_box *box, float 
 SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, float iso, int32_t tile_px,
                                        sharp_features *out);
 
+/* sharp_measure (the 160 px tile; out as sharp_measure returns it) and, in the same pass, es_q75 at each of the
+ * n_tiles (0..8) tile sizes tiles[i] (as sharp_measure_tile: a multiple of 4 in 32..960, floors scaled by area):
+ * es_q75[i] is the es_q75 sharp_measure_tile(tiles[i]) returns (NaN when no tile qualifies, or when the call
+ * fails). The image conversion, blurs and gradients are computed once, and the extra tile sizes run only the legacy
+ * es_q* steps, so it costs far less than the separate calls. Additive: sharp_abi_version stays. */
+SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+                                        int32_t n_tiles, sharp_features *out, float *es_q75);
+
 #ifdef __cplusplus
 }
 #endif

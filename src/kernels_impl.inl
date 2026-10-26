@@ -478,15 +478,19 @@ static void local_range_half(const float *b, int w, int h, int kb, float *rng, f
 
 /* ------------------------------------------------------------------ statistics helpers */
 
+/* the quantile q of v by linear interpolation between the two neighbouring order statistics. The two values
+ * are the ones a full sort would put at v[lo] and v[lo + 1] (nth_element, then the minimum of the upper part),
+ * so the result is the same as sorting; v is only partially reordered. */
 static float quantile_sorted(float *v, size_t n, double q)
 {
     if (n == 0) return NAN;
-    std::sort(v, v + n);
     double pos = q * (double)(n - 1);
     size_t lo = (size_t)pos;
     double f = pos - (double)lo;
+    std::nth_element(v, v + lo, v + n);
     if (lo + 1 >= n) return v[lo];
-    return (float)((1.0 - f) * v[lo] + f * v[lo + 1]);
+    const float a = v[lo], b = *std::min_element(v + lo + 1, v + n);
+    return (float)((1.0 - f) * a + f * b);
 }
 
 static float quantile_sorted(std::vector<float> &v, double q) { return quantile_sorted(v.data(), v.size(), q); }
@@ -584,6 +588,170 @@ static inline void strip_diff_stats(const float *a, const float *b, int W, int y
 }
 
 /* ------------------------------------------------------------------ the measurement */
+
+#if !SHARP_KERNEL_MASK && !SHARP_KERNEL_DEBUG
+/* es_q75 (legacy Box Edges) of the box at another tile size, from the maps the measurement above has already
+ * computed: MG (|grad Y|, full res), RG (local range) and HA (coherence), the last two on the half grid. It runs the
+ * legacy steps of measure_crop (candidates per cell, tiles of 4 x 4 cells on every grid, top 10 % of the keys, tile
+ * median, 75th percentile of the qualifying tiles) with the same arithmetic and the same order, and nothing else:
+ * the grain, texture and es_n / es_c work of a full measurement does not enter es_q75. Returns NaN when no tile
+ * qualifies. The caller passes the tile constants of sharp_measure_tile (api_measure.cpp, tile_params). */
+static float legacy_es_q75(const float *MG, const float *RG, const float *HA, int W, int H, const int box[4],
+                           const Params &P, const LegacyReq &rq, Workspace &ws)
+{
+    const int x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
+    const int w = W / 2, h = H / 2;
+    const int tile = rq.tile;
+    const int CS = std::max(tile / 4, 1), CPT = tile / CS;
+    const int ncx = std::max((x1 - x0 + CS - 1) / CS, 1), ncy = std::max((y1 - y0 + CS - 1) / CS, 1);
+    const size_t tcap = (size_t)tile * tile + 2 * N;
+    const size_t rcap = (size_t)(x1 - x0) * (size_t)(y1 - y0) + 2 * N;
+    float *const lk = ws.buf(22, rcap), *const lv = ws.buf(23, rcap);
+    float *const tmp = ws.buf(31, tcap), *const tk = ws.buf(32, tcap), *const tvv = ws.buf(33, tcap);
+    uint16_t *const bin = ws.tbuf<uint16_t>(1, tcap);
+    size_t *const cell_l = ws.tbuf<size_t>(9, (size_t)ncx * ncy + 1);
+
+    auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl) {
+        const size_t hi = hr + (size_t)std::min(xx >> 1, w - 1), fi = (size_t)yy * W + xx;
+        const float m = MG[fi];
+        if (HA[hi] >= P.coh && RG[hi] >= P.floor) {
+            lk[cl] = m;
+            lv[cl] = m / RG[hi];
+            cl++;
+        }
+    };
+    auto collect = [&](int tx, int tf, int ty, int te, size_t &cl_ref) {
+        size_t cl = cl_ref;
+        const VF vcoh = VF::set1(P.coh), vfl = VF::set1(P.floor);
+        for (int yy = ty; yy < te; yy++) {
+            const size_t hr = (size_t)std::min(yy >> 1, h - 1) * w, fr = (size_t)yy * W;
+            int xx = tx;
+            if (N > 1 && yy >= 1 && yy < H - 1) {
+                if (xx & 1) collect_px(yy, xx++, hr, cl);
+                const int xe = std::min({tf, W - 1, 2 * w});
+                const float *mg = MG + fr;
+                for (; xx < xe && xx >= 1; xx += N) {
+                    const bool full = xx + N <= xe;
+                    if (!full && !(xx + N <= W - 1 && (xx >> 1) + N / 2 <= w)) break;
+                    const VM lm = full ? lanes_lt(N) : lanes_lt(xe - xx);
+                    const int xh = xx >> 1;
+                    const VF rg = dup_half(RG + hr + xh);
+                    const VM gl = mand(lm, mand(cmp_ge(dup_half(HA + hr + xh), vcoh), cmp_ge(rg, vfl)));
+                    if (!mbits(gl)) {
+                        if (!full) {
+                            xx = xe;
+                            break;
+                        }
+                        continue;
+                    }
+                    const VF m = VF::load(mg + xx);
+                    cl += (size_t)compress2(lk + cl, lv + cl, gl, m, m / rg);
+                    if (!full) {
+                        xx = xe;
+                        break;
+                    }
+                }
+            }
+            for (; xx < tf; xx++) collect_px(yy, xx, hr, cl);
+        }
+        cl_ref = cl;
+    };
+    size_t cl = 0;
+    for (int cy = 0; cy < ncy; cy++)
+        for (int cx = 0; cx < ncx; cx++) {
+            cell_l[(size_t)cy * ncx + cx] = cl;
+            const int ty = y0 + cy * CS, tx = x0 + cx * CS;
+            collect(tx, std::min(tx + CS, x1), ty, std::min(ty + CS, y1), cl);
+        }
+    cell_l[(size_t)ncx * ncy] = cl;
+
+    /* the values of the top (c - k) keys, k = 0.9 (c - 1); as top_values in measure_crop */
+    const int NBIN = 2048;
+    alignas(64) uint32_t hist[NBIN];
+    std::vector<float> sel;
+    sel.reserve(tcap);
+    auto top_values = [&](const float *dk, const float *dv, size_t c) {
+        const size_t k = (size_t)(0.9 * (double)(c - 1));
+        float mx = 0.0f;
+        for (size_t i = 0; i < c; i++) mx = std::max(mx, dk[i]);
+        const float sc = mx > 0.0f ? (float)(NBIN - 1) / mx : 0.0f;
+        std::memset(hist, 0, sizeof(hist));
+        for (size_t i = 0; i < c; i++) {
+            const int bi = bin_top(dk[i] * sc, NBIN - 1);
+            bin[i] = (uint16_t)bi;
+            hist[bi]++;
+        }
+        size_t cum = 0;
+        int bk = 0;
+        for (; bk < NBIN - 1 && cum + hist[bk] <= k; bk++) cum += hist[bk];
+        size_t nt = 0;
+        for (size_t i = 0; i < c; i++)
+            if (bin[i] == bk) tmp[nt++] = dk[i];
+        std::nth_element(tmp, tmp + (k - cum), tmp + nt);
+        const float thr = tmp[k - cum];
+        const size_t need = c - k;
+        sel.clear();
+        for (size_t i = 0; i < c; i++)
+            if (bin[i] >= bk && dk[i] > thr) sel.push_back(dv[i]);
+        for (size_t i = 0; i < c && sel.size() < need; i++)
+            if (dk[i] == thr) sel.push_back(dv[i]);
+    };
+    auto spans = [&](int nc, int extent, int k, std::vector<std::pair<int, int>> &out) {
+        out.clear();
+        for (int s = -k; s < nc; s += CPT) {
+            const int a = std::max(s, 0), b = std::min(s + CPT, nc);
+            if (b <= a) continue;
+            const int len = std::min(b * CS, extent) - a * CS;
+            if (len * 2 > tile || (a == 0 && b == nc)) out.emplace_back(a, b);
+        }
+    };
+    const int n_off = std::max(1, std::min(P.n_off, CPT));
+    const int n_grid = P.tile_indep ? n_off * n_off : n_off;
+    int grid_k[SHARP_MAX_GRIDS][2];
+    {
+        int g = 0;
+        for (int i = 0; i < n_off; i++) {
+            grid_k[g][0] = grid_k[g][1] = i * CPT / n_off;
+            g++;
+        }
+        if (P.tile_indep)
+            for (int j = 0; j < n_off; j++)
+                for (int i = 0; i < n_off; i++)
+                    if (i != j) {
+                        grid_k[g][0] = i * CPT / n_off;
+                        grid_k[g][1] = j * CPT / n_off;
+                        g++;
+                    }
+    }
+    std::vector<std::pair<int, int>> sx, sy;
+    sx.reserve(32);
+    sy.reserve(32);
+    std::vector<float> tv;
+    tv.reserve(256);
+    for (int oi = 0; oi < n_grid; oi++) {
+        spans(ncx, x1 - x0, grid_k[oi][0], sx);
+        spans(ncy, y1 - y0, grid_k[oi][1], sy);
+        for (const auto &ry : sy)
+            for (const auto &rx : sx) {
+                size_t c = 0;
+                for (int cy = ry.first; cy < ry.second; cy++)
+                    for (int cx = rx.first; cx < rx.second; cx++) {
+                        const size_t ci = (size_t)cy * ncx + cx, a = cell_l[ci], b = cell_l[ci + 1];
+                        std::copy(lk + a, lk + b, tk + c);
+                        std::copy(lv + a, lv + b, tvv + c);
+                        c += b - a;
+                    }
+                if ((int)c < rq.min_cand) continue;
+                top_values(tk, tvv, c);
+                if ((int)sel.size() < rq.min_edge_px) continue;
+                const float val = quantile_sorted(sel, 0.5);
+                if (std::isfinite(val)) tv.push_back(val);
+            }
+    }
+    if (tv.empty()) return NAN;
+    return quantile_sorted(tv.data(), tv.size(), 0.75);
+}
+#endif
 
 /* Noise model used by the noise-robust features. The grain of the embedded JPEG is not white and
  * its level depends on the grey level (Canon's noise reduction, demosaic and tone curve), so no
@@ -1481,6 +1649,11 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         f.tiles_c = tc_max;
         f.es_c50 = kc ? (float)(sc50 / kc) : NAN;
         f.es_c75 = kc ? (float)(sc75 / kc) : NAN;
+#if !SHARP_KERNEL_MASK && !SHARP_KERNEL_DEBUG
+        /* extra tile sizes asked for by the caller (sharp_measure_tiles): es_q75 only, from the maps above */
+        for (int i = 0; i < ws.n_legacy; i++)
+            ws.legacy[i].q75 = legacy_es_q75(MG, RG, HA, W, H, box, P, ws.legacy[i], ws);
+#endif
     }
     sw_.mark(2);
 
