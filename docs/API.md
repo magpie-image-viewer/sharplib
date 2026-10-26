@@ -37,6 +37,8 @@ ic_status sharp_isa_available(int32_t isa, int32_t *out);  const char *sharp_isa
 ic_status sharp_measure(const ic_image *img, const ic_box *box, float iso, sharp_features *out);
 /* same with the steepness tile of tile_px (multiple of 4, 32..960) instead of 160; the tile floors scale with the area */
 ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, float iso, int32_t tile_px, sharp_features *out);
+/* sharp_measure plus es_q75 at n_tiles (0..8) tile sizes in one pass: es_q75[i] equals sharp_measure_tile(tiles[i]).es_q75 */
+ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles, int32_t n_tiles, sharp_features *out, float *es_q75);
 /* same, from an in-memory JPEG (only the MCU rows covering the box are decoded) */
 ic_status sharp_measure_jpeg(const void *jpeg, size_t size, const ic_box *box, float iso, sharp_features *out);
 ic_status sharp_jpeg_size(const void *jpeg, size_t size, int32_t *width, int32_t *height);

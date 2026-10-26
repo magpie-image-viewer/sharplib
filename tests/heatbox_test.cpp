@@ -136,6 +136,26 @@ int main()
             CHECK(sharp_measure(&im, &box, 800.0f, &t160) == IC_OK &&
                       memcmp(&t160.es_q75, &f.es_q75, sizeof(float)) == 0,
                   "sharp_measure unchanged after tile calls");
+            /* sharp_measure_tiles: out is sharp_measure's, es_q75[i] is sharp_measure_tile's at tiles[i], bit for bit */
+            {
+                const int32_t tl[3] = {120, 240, 96};
+                float q[3] = {0, 0, 0};
+                sharp_features o;
+                sharp_features r[3];
+                CHECK(sharp_measure_tiles(&im, &box, 800.0f, tl, 3, &o, q) == IC_OK, "measure_tiles");
+                CHECK(memcmp(&o.es_q75, &f.es_q75, sizeof(float)) == 0 &&
+                          memcmp(&o.es_n75, &f.es_n75, sizeof(float)) == 0 &&
+                          memcmp(&o.noise_sigma, &f.noise_sigma, sizeof(float)) == 0 && o.tiles == f.tiles,
+                      "measure_tiles out equals sharp_measure");
+                for (int i = 0; i < 3; i++) {
+                    CHECK(sharp_measure_tile(&im, &box, 800.0f, tl[i], &r[i]) == IC_OK, "measure_tile %d", tl[i]);
+                    CHECK(memcmp(&q[i], &r[i].es_q75, sizeof(float)) == 0, "measure_tiles es_q75 tile %d: %.9g vs %.9g",
+                          tl[i], q[i], r[i].es_q75);
+                }
+                CHECK(sharp_measure_tiles(&im, &box, 800.0f, nullptr, 0, &o, nullptr) == IC_OK, "measure_tiles none");
+                const int32_t bad[1] = {150};
+                CHECK(sharp_measure_tiles(&im, &box, 800.0f, bad, 1, &o, q) != IC_OK, "measure_tiles tile 150 refused");
+            }
             CHECK(sharp_measure_tile(&im, &box, 800.0f, 150, &t120) != IC_OK, "tile 150 refused");
             CHECK(sharp_measure_tile(&im, &box, 800.0f, 16, &t120) != IC_OK, "tile 16 refused");
         }

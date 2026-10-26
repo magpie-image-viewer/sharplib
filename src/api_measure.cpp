@@ -328,6 +328,45 @@ SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, f
     });
 }
 
+SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+                                        int32_t n_tiles, sharp_features *out, float *es_q75)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(img && box && out, "null argument");
+        ic::require(n_tiles >= 0 && n_tiles <= 8, "n_tiles must be 0..8");
+        ic::require(n_tiles == 0 || (tiles && es_q75), "null argument");
+        LegacyReq rq[8];
+        for (int32_t i = 0; i < n_tiles; i++) {
+            ic::require(tiles[i] >= 32 && tiles[i] <= 960 && tiles[i] % 4 == 0,
+                        "tile_px must be a multiple of 4 in 32..960");
+            const Params P = tile_params(tiles[i]);
+            rq[i] = LegacyReq{tiles[i], P.min_cand, P.min_edge_px, NAN};
+        }
+        const IBox b(box);
+        Workspace &ws = tls().ws;
+        ws.legacy = rq;
+        ws.n_legacy = n_tiles;
+        int rc;
+        try {
+            if (img->pixel == IC_U8) {
+                auto v = view_of<const uint8_t>(img, IC_GREY);
+                rc = measure_u8_core(v.data, v.width, v.height, v.stride, b.v, iso, out);
+            } else {
+                auto v = view_of<const float>(img, IC_GREY);
+                rc = measure_f32_core(v.data, v.width, v.height, v.stride, b.v, iso, out);
+            }
+        } catch (...) {
+            ws.legacy = nullptr;
+            ws.n_legacy = 0;
+            throw;
+        }
+        ws.legacy = nullptr;
+        ws.n_legacy = 0;
+        for (int32_t i = 0; i < n_tiles; i++) es_q75[i] = rc == SHARP_OK ? rq[i].q75 : (float)NAN;
+        return to_status(rc);
+    });
+}
+
 SHARP_API void sharp_free_debug(sharp_debug *dbg)
 {
     if (dbg) debug_release(dbg);

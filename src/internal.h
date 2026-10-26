@@ -231,8 +231,16 @@ struct TexRaw {
 /* per-thread scratch buffers, grown on demand. buf and words are defined out of line in sharp.cpp, a
  * baseline unit: an inline member function that the ISA units call would be emitted by each of them, and
  * the linker would keep one of those copies (see tests/check_isa_symbols.py). */
+/* an extra tile size for the legacy es_q75 (kernels_impl.inl, legacy_es_q75): the tile constants in, the value out */
+struct LegacyReq {
+    int tile, min_cand, min_edge_px;
+    float q75;
+};
+
 struct Workspace {
     GrainBlocks grain;
+    LegacyReq *legacy = nullptr; /* n_legacy requests the next measurement fills; owned by the caller */
+    int n_legacy = 0;
     TexRaw tex;
     std::vector<std::vector<float>> bufs;
     std::vector<std::vector<uint64_t>> raw;
