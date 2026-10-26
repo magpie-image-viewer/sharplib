@@ -266,7 +266,7 @@ struct DebugTile {
     int off, x0, y0, x1, y1, cand_c, cand_n;
     float es_c, es_n;
 };
-/* one tile of the offset-0 grid that feeds es_q50 / es_q75 / es_max (crop pixels, clipped to the box): the gated
+/* one tile of the 16 grids that feed es_q50 / es_q75 / es_max (crop pixels, clipped to the box): the gated
  * candidates, the strongest-10 % count, and the tile median (NaN when the tile did not qualify) */
 struct DebugLegacyTile {
     int x0, y0, x1, y1, ncand, nsel;
@@ -292,7 +292,7 @@ struct DebugCapture {
     float es_c50_off[SHARP_MAX_GRIDS], es_n50_off[SHARP_MAX_GRIDS];
     int tiles_c_off[SHARP_MAX_GRIDS] = {0}, tiles_n_off[SHARP_MAX_GRIDS] = {0};
     std::vector<DebugTile> tiles;
-    std::vector<DebugLegacyTile> legacy; /* the tiles of the legacy es_q* (grid offset 0): every tile of that grid */
+    std::vector<DebugLegacyTile> legacy; /* the tiles of the legacy es_q* (all 16 grids): every tile of those grids */
     std::vector<uint8_t> edge_c, edge_n; /* W x H: 0, 1 candidate, 1 + k selected at k offsets */
     /* outline blur: every NMS candidate point with its blur estimate */
     std::vector<DebugPoint> points;
@@ -418,8 +418,9 @@ struct TLS {
     std::vector<float> Y;
 };
 TLS &tls();
+/* tp: the constants to measure with (default: params()); only sharp_measure_tile passes another tile size */
 int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const int bx[4], float iso,
-                    sharp_features *out);
+                    sharp_features *out, const Params *tp = nullptr);
 int measure_crop_f32(int W, int H, const int bx[4], float iso, sharp_features *out);
 void init_features(sharp_features *f);
 int measure_crop_debug(int W, int H, const int R[4], const int bx[4], float iso, sharp_features *out, sharp_debug *d,

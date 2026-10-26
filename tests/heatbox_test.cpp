@@ -117,6 +117,28 @@ int main()
         sharp_features f;
         CHECK(sharp_measure(&im, &box, 800.0f, &f) == IC_OK, "sharp_measure");
 
+        /* sharp_measure_tile: 160 px is sharp_measure bit for bit; other tiles read, repeat and refuse bad sizes */
+        {
+            sharp_features t160, t120, t120b, t240;
+            CHECK(sharp_measure_tile(&im, &box, 800.0f, 160, &t160) == IC_OK, "measure_tile 160");
+            CHECK(memcmp(&t160.es_q75, &f.es_q75, sizeof(float)) == 0 &&
+                      memcmp(&t160.es_q50, &f.es_q50, sizeof(float)) == 0 &&
+                      memcmp(&t160.es_max, &f.es_max, sizeof(float)) == 0 && t160.tiles == f.tiles &&
+                      memcmp(&t160.noise_sigma, &f.noise_sigma, sizeof(float)) == 0,
+                  "measure_tile 160 equals sharp_measure");
+            CHECK(sharp_measure_tile(&im, &box, 800.0f, 120, &t120) == IC_OK, "measure_tile 120");
+            CHECK(sharp_measure_tile(&im, &box, 800.0f, 120, &t120b) == IC_OK, "measure_tile 120 again");
+            CHECK(sharp_measure_tile(&im, &box, 800.0f, 240, &t240) == IC_OK, "measure_tile 240");
+            CHECK(memcmp(&t120.es_q75, &t120b.es_q75, sizeof(float)) == 0, "measure_tile repeats");
+            CHECK(std::isfinite(t120.es_q75) && t120.tiles > 0, "tile 120 reads (es_q75 %g, tiles %d)", t120.es_q75,
+                  t120.tiles);
+            CHECK(std::isfinite(t240.es_q75) || t240.tiles == 0, "tile 240 reading");
+            CHECK(sharp_measure(&im, &box, 800.0f, &t160) == IC_OK &&
+                      memcmp(&t160.es_q75, &f.es_q75, sizeof(float)) == 0,
+                  "sharp_measure unchanged after tile calls");
+            CHECK(sharp_measure_tile(&im, &box, 800.0f, 150, &t120) != IC_OK, "tile 150 refused");
+            CHECK(sharp_measure_tile(&im, &box, 800.0f, 16, &t120) != IC_OK, "tile 16 refused");
+        }
         std::vector<sharp_heatbox_edge_tile> tiles(256);
         sharp_heatbox_edges e;
         ic_status rc = sharp_heatbox_edge_map(&im, &box, 800.0f, &e, tiles.data(), (int32_t)tiles.size());

@@ -917,7 +917,7 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         /* Candidates are collected once, cell by cell (cells of tile/4 px anchored at the box corner), and
          * the 160 px tiles are assembled from 4 x 4 cells. es_n / es_c average their tile medians over the
          * grids of every pair of x and y offsets (0, 40, 80, 120 px each, 16 grids), so they do not depend
-         * on where the tile grid happens to fall on the subject; the legacy es_* use offset 0 only. */
+         * on where the tile grid happens to fall on the subject; the legacy es_* pool the qualifying tiles of all 16 grids. */
         const int CS = std::max(P.tile / 4, 1), CPT = P.tile / CS;
         const int ncx = std::max((x1 - x0 + CS - 1) / CS, 1), ncy = std::max((y1 - y0 + CS - 1) / CS, 1);
         const size_t tcap = (size_t)P.tile * P.tile + 2 * N;

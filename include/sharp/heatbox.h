@@ -18,8 +18,9 @@ extern "C" {
  * Rectangles are half-open and in pixels of the input image (for a RAW Box grey: the grey's own pixels).
  *
  *   1 edges   AF Box Edges. The es_q75 of sharp_measure is the 75 % quantile of the values of the qualifying tiles of
- *             the offset-0 grid (tile_px square tiles of 4 x 4 cells, from the box origin). The export returns every
- *             tile of that grid with its candidate count, its top-10 % count and its value (NaN when the tile did not
+ *             all 16 grids (tile_px square tiles of 4 x 4 cells; x and y offsets 0, 1/4, 1/2, 3/4 tile
+ *             independently; a tile that falls in several grids is listed once per grid). The export returns every
+ *             tile of those grids with its candidate count, its top-10 % count and its value (NaN when the tile did not
  *             qualify), and es_q50 / es_q75 / es_max recomputed from them with the scored quantile. Same input as
  *             sharp_measure (grey image, box, iso). The scored values from the very same kernel call come along
  *             (es_q75_scored ...), they equal the recomputed ones bit for bit and sharp_measure's by construction.
@@ -53,7 +54,7 @@ typedef struct sharp_heatbox_edge_tile {
 
 typedef struct sharp_heatbox_edges {
     int version; /* SHARP_HEATBOX_VERSION */
-    int32_t n_tiles; /* tiles of the offset-0 grid (the capacity needed) */
+    int32_t n_tiles; /* tiles of all 16 grids (the capacity needed) */
     int32_t n_qualified;
     int32_t tile_px; /* tile side, px */
     int32_t min_cand; /* candidate floor of a tile */

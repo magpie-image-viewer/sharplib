@@ -35,6 +35,8 @@ ic_status sharp_isa_available(int32_t isa, int32_t *out);  const char *sharp_isa
 /* measure the half-open box [x0, x1) x [y0, y1) of a grey image (IC_U8 or IC_F32); the box may exceed the
  * image, it is clipped */
 ic_status sharp_measure(const ic_image *img, const ic_box *box, float iso, sharp_features *out);
+/* same with the steepness tile of tile_px (multiple of 4, 32..960) instead of 160; the tile floors scale with the area */
+ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, float iso, int32_t tile_px, sharp_features *out);
 /* same, from an in-memory JPEG (only the MCU rows covering the box are decoded) */
 ic_status sharp_measure_jpeg(const void *jpeg, size_t size, const ic_box *box, float iso, sharp_features *out);
 ic_status sharp_jpeg_size(const void *jpeg, size_t size, int32_t *width, int32_t *height);
@@ -358,7 +360,7 @@ ic_status sharp_heatbox_noise_map(const ic_image *img, const ic_box *box, float 
 ```
 
 - AF Box Edges (`edge_map`): the input is that of `sharp_measure` (a grey `IC_U8` or `IC_F32` image, a box, the ISO).
-  The tiles are every tile of the offset-0 grid that feeds `es_q50` / `es_q75` / `es_max` (160 px tiles of 4 x 4
+  The tiles are every tile of the 16 grids (independent x and y offsets of 0, 1/4, 1/2, 3/4 tile) that feed `es_q50` / `es_q75` / `es_max` (160 px tiles of 4 x 4
   cells, from the box origin), with the candidate count, the top-10 % count and the tile value (NaN when the tile did not
   qualify). The three quantiles are recomputed from the tile list with the scored quantile; they equal `sharp_measure`'s
   bit for bit (the export runs the debug instantiation of the kernel, whose arithmetic is the scored one; the scored

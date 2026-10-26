@@ -247,20 +247,21 @@ SHARP_API const char *sharp_level_name(int32_t level)
 
 /* the measurement of a box of an 8-bit grey image; returns a core code */
 static int measure_u8_core(const uint8_t *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
-                           sharp_features *out)
+                           sharp_features *out, const Params *tp = nullptr)
 {
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
     int bx[4] = {b[0] - R[0], b[1] - R[1], b[2] - R[0], b[3] - R[1]};
     out->box = ic_box{b[0], b[1], b[2], b[3]};
-    return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out);
+    return measure_crop_u8(img + (ptrdiff_t)R[1] * stride + R[0], stride, R[2] - R[0], R[3] - R[1], bx, iso, out, tp);
 }
 
 /* the same for a float grey image; every value of the analysed crop must be finite */
 static int measure_f32_core(const float *img, int width, int height, ptrdiff_t stride, const int box[4], float iso,
-                            sharp_features *out)
+                            sharp_features *out, const Params *tp = nullptr)
 {
+    const Params &P = tp ? *tp : params();
     init_features(out);
     int b[4], R[4];
     if (!region(width, height, box, b, R)) return SHARP_E_SMALL;
@@ -277,8 +278,8 @@ static int measure_f32_core(const float *img, int width, int height, ptrdiff_t s
         memcpy(t.Y.data() + (size_t)y * W, img + (ptrdiff_t)(R[1] + y) * stride + R[0], sizeof(float) * (size_t)W);
     out->crop_w = W;
     out->crop_h = H;
-    kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
-    texture_finish(t.ws.tex, params(), out);
+    kt->measure(t.Y.data(), W, H, bx, iso, P, t.ws, *out);
+    texture_finish(t.ws.tex, P, out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
@@ -295,6 +296,35 @@ SHARP_API ic_status sharp_measure(const ic_image *img, const ic_box *box, float 
         }
         auto v = view_of<const float>(img, IC_GREY);
         return to_status(measure_f32_core(v.data, v.width, v.height, v.stride, b.v, iso, out));
+    });
+}
+
+/* the constants of sharp_measure with another tile size: the cell is tile / 4, and the candidate and top-10 % floors
+ * keep their density per pixel ((tile / 160)^2 of the 160 px floors, rounded to the nearest integer) */
+static Params tile_params(int32_t tile_px)
+{
+    Params P = params();
+    const double a = (double)tile_px * tile_px / (160.0 * 160.0);
+    P.tile = tile_px;
+    P.min_cand = (int)std::lround(params().min_cand * a);
+    P.min_edge_px = (int)std::lround(params().min_edge_px * a);
+    return P;
+}
+
+SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, float iso, int32_t tile_px,
+                                       sharp_features *out)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(img && box && out, "null argument");
+        ic::require(tile_px >= 32 && tile_px <= 960 && tile_px % 4 == 0, "tile_px must be a multiple of 4 in 32..960");
+        const IBox b(box);
+        const Params P = tile_params(tile_px);
+        if (img->pixel == IC_U8) {
+            auto v = view_of<const uint8_t>(img, IC_GREY);
+            return to_status(measure_u8_core(v.data, v.width, v.height, v.stride, b.v, iso, out, &P));
+        }
+        auto v = view_of<const float>(img, IC_GREY);
+        return to_status(measure_f32_core(v.data, v.width, v.height, v.stride, b.v, iso, out, &P));
     });
 }
 
