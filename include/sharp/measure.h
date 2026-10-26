@@ -33,6 +33,12 @@ SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, f
 SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
                                         int32_t n_tiles, sharp_features *out, float *es_q75);
 
+/* Percentiles of a u8 grey image box, as numpy.percentile(crop[y0:y1, x0:x1], q) returns them (linear interpolation,
+ * float64, bit-identical): the box is clipped to the image, q[i] in percent (n_q 1..16), out[i] the value. An empty
+ * clipped box gives NaN in every out[i] and IC_OK. Additive: sharp_abi_version stays. */
+SHARP_API ic_status sharp_u8_percentiles(const ic_image *img, const ic_box *box, const double *q, int32_t n_q,
+                                         double *out);
+
 #ifdef __cplusplus
 }
 #endif
