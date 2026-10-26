@@ -17,6 +17,14 @@ extern "C" {
  * 32 px a side. out->box is the measured box. */
 SHARP_API ic_status sharp_measure(const ic_image *img, const ic_box *box, float iso, sharp_features *out);
 
+/* sharp_measure with the steepness tile of tile_px (a multiple of 4 in 32..960; the cell is tile_px / 4) instead of the
+ * fixed 160 px. The candidate floor (400) and the top-10 % floor (40) of a tile scale with its area, by
+ * (tile_px / 160)^2, rounded to the nearest integer. Every field of out is measured with that tile (the es_q* and
+ * tiles fields are the ones Box Edges reads); tile_px 160 returns exactly what sharp_measure returns. The caller
+ * combines passes: the two-pass Box Edges is the mean of log2 es_q75 at 120 and 240. Additive: sharp_abi_version stays. */
+SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, float iso, int32_t tile_px,
+                                       sharp_features *out);
+
 #ifdef __cplusplus
 }
 #endif

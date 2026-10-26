@@ -178,8 +178,9 @@ TLS &tls()
 }
 
 int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const int bx[4], float iso,
-                    sharp_features *out)
+                    sharp_features *out, const Params *tp)
 {
+    const Params &P = tp ? *tp : params();
     auto t0 = std::chrono::steady_clock::now();
     const KernelTable *kt = table_for(current_isa());
     TLS &t = tls();
@@ -188,8 +189,8 @@ int measure_crop_u8(const uint8_t *crop, ptrdiff_t stride, int W, int H, const i
     kt->to_f32(crop, stride, W, H, t.Y.data());
     out->crop_w = W;
     out->crop_h = H;
-    kt->measure(t.Y.data(), W, H, bx, iso, params(), t.ws, *out);
-    texture_finish(t.ws.tex, params(), out);
+    kt->measure(t.Y.data(), W, H, bx, iso, P, t.ws, *out);
+    texture_finish(t.ws.tex, P, out);
     classify(out, iso, model());
     out->ms = (float)std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return SHARP_OK;
