@@ -47,6 +47,50 @@ SHARP_API ic_status sharp_u8_percentiles(const ic_image *img, const ic_box *box,
 SHARP_API ic_status sharp_tone_m(const ic_image *y, double mid, int32_t cap, double top, double top_q, ic_image *out,
                                  double *gain_out);
 
+/* The Blur Meter: the motion blur of a grey region (magpie's field/blurmeter.py rate_region). The region g (u8 or f32
+ * grey, full resolution) is binned to a working scale of at most work_max px (1, 2 or 4), cut into tiles of a third of
+ * its short side (tile_min..tile_max, a multiple of 8) on a grid centred on the region, and the tiles that lie to
+ * min_frac in the region (the mask dilated by pad px, the whole region without a mask or with an empty one) and hold
+ * enough strong edge pixels are measured, the max_tiles with most edge pixels at most. Per tile the increment variances at
+ * the lags ks along four directions give four crossovers of the log-log slope slope_x, fitted by an ellipse; a tile
+ * that does not fit, is flat or is a straight line is dropped. The frame's value is the top_q quantile of the
+ * anisotropic excess la - lc over the kept tiles when there are min_tiles of them, times cal[scale index] and the
+ * scale. mask: u8 grey of g's size, nonzero is the subject, may be NULL. Values are in working px unless named
+ * full-res. Additive: sharp_abi_version stays. */
+#define SHARP_BLUR_MAX_KS 24
+#define SHARP_BLUR_MAX_TILES 16
+#define SHARP_BLUR_MAX_CAPPED 256
+enum { SHARP_BLUR_KEPT = 0, SHARP_BLUR_FLAT = 1, SHARP_BLUR_MISFIT = 2, SHARP_BLUR_LINE = 3 };
+
+typedef struct sharp_blur_params {
+    int32_t n_ks, ks[SHARP_BLUR_MAX_KS]; /* lags in steps */
+    int32_t lag_full, tile_min, tile_max, work_max, pad, edge_min_floor, edge_min, min_tiles, max_tiles;
+    double slope_x, gate_g, noise_k, d_min, fit_tol, top_q;
+    double cal[3]; /* full-res px per px of excess at working scale 1, 2, 4 */
+} sharp_blur_params;
+
+typedef struct sharp_blur_tile {
+    int32_t ty, tx; /* tile row and column on the grid */
+    int32_t status; /* SHARP_BLUR_* */
+    double la, lc, u, c[4]; /* kept tiles: smooth lengths along and across the blur direction (working px), direction
+                               (deg), the four crossovers */
+} sharp_blur_tile;
+
+typedef struct sharp_blur_result {
+    int32_t scale, tile; /* working scale; tile side in full-res px */
+    int32_t tiles; /* kept tiles */
+    int32_t grid, edge_poor; /* tiles on the grid; those with too few edge pixels */
+    int32_t ox0, oy0; /* origin of the tile grid in working px */
+    int32_t n_cand, n_capped; /* measured candidates in cand[]; further candidates dropped by max_tiles */
+    int32_t median; /* index in cand[] of the tile that sets the frame value, -1 when none */
+    double blur_px, blur_dir, blur_la, blur_lc; /* full-res; NaN when fewer than min_tiles tiles were kept */
+    sharp_blur_tile cand[SHARP_BLUR_MAX_TILES];
+    int32_t capped[SHARP_BLUR_MAX_CAPPED][2]; /* ty, tx of the dropped candidates */
+} sharp_blur_result;
+
+SHARP_API ic_status sharp_blur_region(const ic_image *g, const ic_image *mask, double min_frac,
+                                      const sharp_blur_params *params, sharp_blur_result *out);
+
 #ifdef __cplusplus
 }
 #endif
