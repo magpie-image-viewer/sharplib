@@ -39,6 +39,14 @@ SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, 
 SHARP_API ic_status sharp_u8_percentiles(const ic_image *img, const ic_box *box, const double *q, int32_t n_q,
                                          double *out);
 
+/* The Scoring Tone: u8 grey of a linear luma window y (f32 grey), a gain that puts the median of y at `mid`, then the
+ * sRGB gamma, rounded. cap != 0 also caps the gain so that the top_q percentile lands at `top` at most (display only).
+ * out: u8 grey of y's size; gain_out (may be NULL) gets the gain. The median is exact; the gamma comes from a table, so
+ * a pixel on a rounding boundary may differ by one level from numpy's float32 power. IC_E_SMALL under 2 px, IC_E_FORMAT
+ * when y holds a NaN (the caller falls back). Additive: sharp_abi_version stays. */
+SHARP_API ic_status sharp_tone_m(const ic_image *y, double mid, int32_t cap, double top, double top_q, ic_image *out,
+                                 double *gain_out);
+
 #ifdef __cplusplus
 }
 #endif
