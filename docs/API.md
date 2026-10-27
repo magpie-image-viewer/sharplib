@@ -39,6 +39,10 @@ ic_status sharp_measure(const ic_image *img, const ic_box *box, float iso, sharp
 ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, float iso, int32_t tile_px, sharp_features *out);
 /* sharp_measure plus es_q75 at n_tiles (0..8) tile sizes in one pass: es_q75[i] equals sharp_measure_tile(tiles[i]).es_q75 */
 ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles, int32_t n_tiles, sharp_features *out, float *es_q75);
+/* same, with a per-sample range floor on the extra tile sizes: range_floor (IC_F32 grey on the half grid of img, values finite
+ * and >= 0) raises the local-range floor of each binned sample to max(40, its value); NULL = sharp_measure_tiles. The
+ * caller derives it from the frame's own noise (Magpie's Noise Range Floor). An addition within ABI 4: probe it */
+ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles, int32_t n_tiles, sharp_features *out, float *es_q75, const ic_image *range_floor);
 /* same, from an in-memory JPEG (only the MCU rows covering the box are decoded) */
 ic_status sharp_measure_jpeg(const void *jpeg, size_t size, const ic_box *box, float iso, sharp_features *out);
 ic_status sharp_jpeg_size(const void *jpeg, size_t size, int32_t *width, int32_t *height);

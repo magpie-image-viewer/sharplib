@@ -156,6 +156,35 @@ int main()
                 const int32_t bad[1] = {150};
                 CHECK(sharp_measure_tiles(&im, &box, 800.0f, bad, 1, &o, q) != IC_OK, "measure_tiles tile 150 refused");
             }
+            /* sharp_measure_tiles_nf: NULL and an all-zero floor give sharp_measure_tiles bit for bit (out and es_q75); a
+             * floor above every range leaves no tile (NaN), out unchanged; a negative or NaN floor is refused */
+            {
+                const int32_t tl[2] = {120, 240};
+                float q0[2], q1[2], q2[2], q3[2];
+                sharp_features o0, o1, o2, o3;
+                const int hw = (W + 1) / 2, hh = (H + 1) / 2;
+                std::vector<float> zv((size_t)hw * hh, 0.0f), hv((size_t)hw * hh, 1000.0f), bv((size_t)hw * hh, 0.0f);
+                ic_image zero = {zv.data(), hw, hh, (ptrdiff_t)hw, IC_F32, IC_GREY};
+                ic_image high = {hv.data(), hw, hh, (ptrdiff_t)hw, IC_F32, IC_GREY};
+                ic_image bad = {bv.data(), hw, hh, (ptrdiff_t)hw, IC_F32, IC_GREY};
+                ic_image small = {zv.data(), hw - 1, hh, (ptrdiff_t)hw, IC_F32, IC_GREY};
+                CHECK(sharp_measure_tiles(&im, &box, 800.0f, tl, 2, &o0, q0) == IC_OK, "tiles for nf");
+                CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o1, q1, nullptr) == IC_OK, "nf null");
+                CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o2, q2, &zero) == IC_OK, "nf zero");
+                CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o3, q3, &high) == IC_OK, "nf high");
+                CHECK(memcmp(q0, q1, sizeof(q0)) == 0 && memcmp(q0, q2, sizeof(q0)) == 0, "nf null / zero equal tiles");
+                o0.ms = o1.ms = o2.ms = o3.ms = 0.0f; /* wall time */
+                CHECK(memcmp(&o0, &o1, sizeof(o0)) == 0 && memcmp(&o0, &o2, sizeof(o0)) == 0 &&
+                          memcmp(&o0, &o3, sizeof(o0)) == 0,
+                      "nf out equals sharp_measure_tiles");
+                CHECK(std::isnan(q3[0]) && std::isnan(q3[1]), "nf high floor: no tile (%g, %g)", q3[0], q3[1]);
+                bv[7] = -1.0f;
+                CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o3, q3, &bad) != IC_OK, "nf negative refused");
+                bv[7] = NAN;
+                CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o3, q3, &bad) != IC_OK, "nf NaN refused");
+                CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o3, q3, &small) != IC_OK,
+                      "nf short map refused");
+            }
             CHECK(sharp_measure_tile(&im, &box, 800.0f, 150, &t120) != IC_OK, "tile 150 refused");
             CHECK(sharp_measure_tile(&im, &box, 800.0f, 16, &t120) != IC_OK, "tile 16 refused");
         }
