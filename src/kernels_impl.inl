@@ -1651,8 +1651,25 @@ static void measure_crop(const float *Y, int W, int H, const int box[4], float i
         f.es_c75 = kc ? (float)(sc75 / kc) : NAN;
 #if !SHARP_KERNEL_MASK && !SHARP_KERNEL_DEBUG
         /* extra tile sizes asked for by the caller (sharp_measure_tiles): es_q75 only, from the maps above */
-        for (int i = 0; i < ws.n_legacy; i++)
-            ws.legacy[i].q75 = legacy_es_q75(MG, RG, HA, W, H, box, P, ws.legacy[i], ws);
+        if (ws.n_legacy > 0) {
+            /* noise-relative floor (sharp_measure_tiles_nf): a half-res sample whose range is below the range its grey
+             * level's noise alone reaches gets range 0, so the legacy gate (RG >= P.floor) drops it; a sample that passes
+             * keeps its range, so its steepness m / RG is unchanged */
+            const float *RGl = RG;
+            if (ws.legacy_floor) {
+                float *const RGe = ws.buf(50, nh);
+                for (int hy = 0; hy < h; hy++) {
+                    const float *const lf =
+                        ws.legacy_floor + (ptrdiff_t)((ws.legacy_oy + 2 * hy) >> 1) * ws.legacy_floor_stride;
+                    const size_t r = (size_t)hy * w;
+                    for (int hx = 0; hx < w; hx++)
+                        RGe[r + hx] = RG[r + hx] >= lf[(ws.legacy_ox + 2 * hx) >> 1] ? RG[r + hx] : 0.0f;
+                }
+                RGl = RGe;
+            }
+            for (int i = 0; i < ws.n_legacy; i++)
+                ws.legacy[i].q75 = legacy_es_q75(MG, RGl, HA, W, H, box, P, ws.legacy[i], ws);
+        }
 #endif
     }
     sw_.mark(2);

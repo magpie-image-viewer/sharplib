@@ -33,6 +33,19 @@ SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, f
 SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
                                         int32_t n_tiles, sharp_features *out, float *es_q75);
 
+/* sharp_measure_tiles with a per-sample range floor on the extra tile sizes only: a pixel is an edge candidate of the
+ * es_q75[i] passes when its local range (the 11 x 11 max - min on the 2 x 2 binned grid, grey levels) is at least
+ * max(40, floor), floor the value of range_floor at the binned sample's top-left image pixel (x, y): range_floor is an
+ * IC_F32 grey image on the half grid of img (pixel (x >> 1, y >> 1); at least (width + 1) / 2 x (height + 1) / 2), every
+ * value finite and >= 0. The caller derives it from the frame's own noise (the range its noise alone reaches at that
+ * pixel, or a large value where the pixel's contrast is not coherent across independent samples); it keeps correlated
+ * noise that a tone gain has lifted past the fixed 40-level floor out of Box Edges. out (the 160 px measurement) is
+ * the same as sharp_measure_tiles; range_floor NULL gives exactly sharp_measure_tiles. Additive: sharp_abi_version
+ * stays. */
+SHARP_API ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+                                           int32_t n_tiles, sharp_features *out, float *es_q75,
+                                           const ic_image *range_floor);
+
 /* Percentiles of a u8 grey image box, as numpy.percentile(crop[y0:y1, x0:x1], q) returns them (linear interpolation,
  * float64, bit-identical): the box is clipped to the image, q[i] in percent (n_q 1..16), out[i] the value. An empty
  * clipped box gives NaN in every out[i] and IC_OK. Additive: sharp_abi_version stays. */

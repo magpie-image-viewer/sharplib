@@ -241,6 +241,9 @@ struct Workspace {
     GrainBlocks grain;
     LegacyReq *legacy = nullptr; /* n_legacy requests the next measurement fills; owned by the caller */
     int n_legacy = 0;
+    const float *legacy_floor = nullptr; /* half-grid range floor map of the image for the legacy requests, or none */
+    ptrdiff_t legacy_floor_stride = 0;   /* its row stride in floats */
+    int legacy_ox = 0, legacy_oy = 0;    /* image px of the analysed crop's (0, 0) */
     TexRaw tex;
     std::vector<std::vector<float>> bufs;
     std::vector<std::vector<uint64_t>> raw;

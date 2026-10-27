@@ -330,13 +330,28 @@ SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, f
     });
 }
 
-SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
-                                        int32_t n_tiles, sharp_features *out, float *es_q75)
+SHARP_API ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+                                           int32_t n_tiles, sharp_features *out, float *es_q75,
+                                           const ic_image *range_floor)
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(img && box && out, "null argument");
         ic::require(n_tiles >= 0 && n_tiles <= 8, "n_tiles must be 0..8");
         ic::require(n_tiles == 0 || (tiles && es_q75), "null argument");
+        const float *fl = nullptr;
+        ptrdiff_t fl_stride = 0;
+        if (range_floor) {
+            auto fv = view_of<const float>(range_floor, IC_GREY);
+            ic::require(fv.width >= (img->width + 1) / 2 && fv.height >= (img->height + 1) / 2,
+                        "range_floor must cover the half grid of img");
+            for (int y = 0; y < fv.height; y++)
+                for (int x = 0; x < fv.width; x++) {
+                    const float v = fv.data[(ptrdiff_t)y * fv.stride + x];
+                    ic::require(std::isfinite(v) && v >= 0.0f, "range_floor must be finite and >= 0");
+                }
+            fl = fv.data;
+            fl_stride = fv.stride;
+        }
         LegacyReq rq[8];
         for (int32_t i = 0; i < n_tiles; i++) {
             ic::require(tiles[i] >= 32 && tiles[i] <= 960 && tiles[i] % 4 == 0,
@@ -348,6 +363,16 @@ SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, 
         Workspace &ws = tls().ws;
         ws.legacy = rq;
         ws.n_legacy = n_tiles;
+        ws.legacy_floor = fl;
+        ws.legacy_floor_stride = fl_stride;
+        ws.legacy_ox = ws.legacy_oy = 0;
+        if (fl) { /* the analysed crop's origin in image px (measure_*_core crops to it) */
+            int bb[4], RR[4];
+            if (region(img->width, img->height, b.v, bb, RR)) {
+                ws.legacy_ox = RR[0];
+                ws.legacy_oy = RR[1];
+            }
+        }
         int rc;
         try {
             if (img->pixel == IC_U8) {
@@ -360,14 +385,20 @@ SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, 
         } catch (...) {
             ws.legacy = nullptr;
             ws.n_legacy = 0;
+            ws.legacy_floor = nullptr;
             throw;
         }
         ws.legacy = nullptr;
         ws.n_legacy = 0;
+        ws.legacy_floor = nullptr;
         for (int32_t i = 0; i < n_tiles; i++) es_q75[i] = rc == SHARP_OK ? rq[i].q75 : (float)NAN;
         return to_status(rc);
     });
 }
+
+SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+                                        int32_t n_tiles, sharp_features *out, float *es_q75)
+{ return sharp_measure_tiles_nf(img, box, iso, tiles, n_tiles, out, es_q75, nullptr); }
 
 SHARP_API void sharp_free_debug(sharp_debug *dbg)
 {
