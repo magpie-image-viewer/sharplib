@@ -330,12 +330,16 @@ SHARP_API ic_status sharp_measure_tile(const ic_image *img, const ic_box *box, f
     });
 }
 
-SHARP_API ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+SHARP_API ic_status sharp_measure_tiles_tp(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
                                            int32_t n_tiles, sharp_features *out, float *es_q75,
-                                           const ic_image *range_floor)
+                                           const ic_image *range_floor, float taper_alpha, float taper_wmin)
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(img && box && out, "null argument");
+        ic::require(std::isfinite(taper_alpha) && taper_alpha >= 0.0f && taper_alpha <= 1.0f,
+                    "taper_alpha must be in 0..1");
+        ic::require(taper_alpha == 0.0f || (std::isfinite(taper_wmin) && taper_wmin > 0.0f && taper_wmin <= 1.0f),
+                    "taper_wmin must be in (0, 1]");
         ic::require(n_tiles >= 0 && n_tiles <= 8, "n_tiles must be 0..8");
         ic::require(n_tiles == 0 || (tiles && es_q75), "null argument");
         const float *fl = nullptr;
@@ -357,7 +361,8 @@ SHARP_API ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *bo
             ic::require(tiles[i] >= 32 && tiles[i] <= 960 && tiles[i] % 4 == 0,
                         "tile_px must be a multiple of 4 in 32..960");
             const Params P = tile_params(tiles[i]);
-            rq[i] = LegacyReq{tiles[i], P.min_cand, P.min_edge_px, NAN};
+            rq[i] = LegacyReq{tiles[i], P.min_cand,  P.min_edge_px,
+                              NAN,      taper_alpha, taper_alpha > 0.0f ? taper_wmin : 1.0f};
         }
         const IBox b(box);
         Workspace &ws = tls().ws;
@@ -395,6 +400,11 @@ SHARP_API ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *bo
         return to_status(rc);
     });
 }
+
+SHARP_API ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+                                           int32_t n_tiles, sharp_features *out, float *es_q75,
+                                           const ic_image *range_floor)
+{ return sharp_measure_tiles_tp(img, box, iso, tiles, n_tiles, out, es_q75, range_floor, 0.0f, 1.0f); }
 
 SHARP_API ic_status sharp_measure_tiles(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
                                         int32_t n_tiles, sharp_features *out, float *es_q75)
