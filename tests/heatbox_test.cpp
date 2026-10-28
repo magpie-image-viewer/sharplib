@@ -184,6 +184,22 @@ int main()
                 CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o3, q3, &bad) != IC_OK, "nf NaN refused");
                 CHECK(sharp_measure_tiles_nf(&im, &box, 800.0f, tl, 2, &o3, q3, &small) != IC_OK,
                       "nf short map refused");
+                /* sharp_measure_tiles_tp: taper 0 is nf bit for bit; a taper leaves out unchanged and every tile finite
+                 * where nf has one; an alpha outside 0..1 or a w_min of 0 is refused */
+                float q4[2], q5[2];
+                sharp_features o4, o5;
+                CHECK(sharp_measure_tiles_tp(&im, &box, 800.0f, tl, 2, &o4, q4, &zero, 0.0f, 0.15f) == IC_OK, "tp off");
+                CHECK(memcmp(q2, q4, sizeof(q2)) == 0, "tp off equals nf tiles");
+                CHECK(sharp_measure_tiles_tp(&im, &box, 800.0f, tl, 2, &o5, q5, &zero, 0.25f, 0.15f) == IC_OK, "tp on");
+                o4.ms = o5.ms = 0.0f;
+                CHECK(memcmp(&o2, &o4, sizeof(o2)) == 0, "tp off out equals nf");
+                CHECK(memcmp(&o4, &o5, sizeof(o4)) == 0, "tp out unchanged by the taper");
+                CHECK(std::isfinite(q5[0]) == std::isfinite(q2[0]) && std::isfinite(q5[1]) == std::isfinite(q2[1]),
+                      "tp tiles finite where nf has them (%g %g vs %g %g)", q5[0], q5[1], q2[0], q2[1]);
+                CHECK(sharp_measure_tiles_tp(&im, &box, 800.0f, tl, 2, &o5, q5, nullptr, 1.5f, 0.15f) != IC_OK,
+                      "tp alpha 1.5 refused");
+                CHECK(sharp_measure_tiles_tp(&im, &box, 800.0f, tl, 2, &o5, q5, nullptr, 0.25f, 0.0f) != IC_OK,
+                      "tp w_min 0 refused");
             }
             CHECK(sharp_measure_tile(&im, &box, 800.0f, 150, &t120) != IC_OK, "tile 150 refused");
             CHECK(sharp_measure_tile(&im, &box, 800.0f, 16, &t120) != IC_OK, "tile 16 refused");

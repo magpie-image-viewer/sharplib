@@ -611,11 +611,29 @@ static float legacy_es_q75(const float *MG, const float *RG, const float *HA, in
     uint16_t *const bin = ws.tbuf<uint16_t>(1, tcap);
     size_t *const cell_l = ws.tbuf<size_t>(9, (size_t)ncx * ncy + 1);
 
+    /* Border Taper: the separable Tukey weights of the box columns and rows (wx[x - x0], wy[y - y0]); none when off */
+    const bool taper = rq.taper_alpha > 0.0f;
+    std::vector<float> twx, twy;
+    if (taper) {
+        auto tukey = [&](int n, std::vector<float> &o) {
+            o.assign((size_t)n + N, 1.0f);
+            const double PI_D = 3.14159265358979323846, a2 = 0.5 * (double)rq.taper_alpha, wm = (double)rq.taper_wmin;
+            for (int i = 0; i < n; i++) {
+                const double u = ((double)i + 0.5) / (double)n;
+                double r = 1.0;
+                if (u < a2) r = 0.5 * (1.0 - std::cos(PI_D * u / a2));
+                else if (u > 1.0 - a2) r = 0.5 * (1.0 - std::cos(PI_D * (1.0 - u) / a2));
+                o[(size_t)i] = (float)(wm + (1.0 - wm) * r);
+            }
+        };
+        tukey(x1 - x0, twx);
+        tukey(y1 - y0, twy);
+    }
     auto collect_px = [&](int yy, int xx, size_t hr, size_t &cl) {
         const size_t hi = hr + (size_t)std::min(xx >> 1, w - 1), fi = (size_t)yy * W + xx;
         const float m = MG[fi];
         if (HA[hi] >= P.coh && RG[hi] >= P.floor) {
-            lk[cl] = m;
+            lk[cl] = taper ? m * (twy[(size_t)(yy - y0)] * twx[(size_t)(xx - x0)]) : m;
             lv[cl] = m / RG[hi];
             cl++;
         }
@@ -645,7 +663,12 @@ static float legacy_es_q75(const float *MG, const float *RG, const float *HA, in
                         continue;
                     }
                     const VF m = VF::load(mg + xx);
-                    cl += (size_t)compress2(lk + cl, lv + cl, gl, m, m / rg);
+                    if (taper) {
+                        const VF tw = VF::load(twx.data() + (xx - x0)) * VF::set1(twy[(size_t)(yy - y0)]);
+                        cl += (size_t)compress2(lk + cl, lv + cl, gl, m * tw, m / rg);
+                    } else {
+                        cl += (size_t)compress2(lk + cl, lv + cl, gl, m, m / rg);
+                    }
                     if (!full) {
                         xx = xe;
                         break;

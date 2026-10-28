@@ -46,6 +46,16 @@ SHARP_API ic_status sharp_measure_tiles_nf(const ic_image *img, const ic_box *bo
                                            int32_t n_tiles, sharp_features *out, float *es_q75,
                                            const ic_image *range_floor);
 
+/* sharp_measure_tiles_nf with the Border Taper (proposed, experimental): taper_alpha in (0, 1] multiplies each candidate's
+ * selection key |grad Y| of the extra tile sizes by the separable Tukey weight of its place in the box,
+ * w = w(u_x) w(u_y), w(u) = taper_wmin + (1 - taper_wmin) tukey(u) with taper regions [0, alpha / 2] and [1 - alpha / 2, 1],
+ * u = (px + 0.5) / box side, so the top-10 % edge pixels of a tile lean to the box centre (an outline caught at the box
+ * border weighs less; the tile values themselves are unweighted). taper_alpha 0 is sharp_measure_tiles_nf bit for bit.
+ * taper_wmin in (0, 1]. out is unchanged by the taper. Additive: sharp_abi_version stays. */
+SHARP_API ic_status sharp_measure_tiles_tp(const ic_image *img, const ic_box *box, float iso, const int32_t *tiles,
+                                           int32_t n_tiles, sharp_features *out, float *es_q75,
+                                           const ic_image *range_floor, float taper_alpha, float taper_wmin);
+
 /* Percentiles of a u8 grey image box, as numpy.percentile(crop[y0:y1, x0:x1], q) returns them (linear interpolation,
  * float64, bit-identical): the box is clipped to the image, q[i] in percent (n_q 1..16), out[i] the value. An empty
  * clipped box gives NaN in every out[i] and IC_OK. Additive: sharp_abi_version stays. */
