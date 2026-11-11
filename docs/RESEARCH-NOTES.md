@@ -1086,3 +1086,28 @@ FFT, the cumulative-sum box mean), double precision, FMA off. Parity with the nu
 the synthetic window of the numpy self-test (all four CFA phases) and at most 2.7e-13 on 18 real 544 px windows of four
 shoots. The numpy version takes a median of about 3.9 ms per window, the C++ version about 3.4 ms on one thread: both are
 bound by the same pocketfft transforms (three forward and seven inverse 272 x 272 real FFTs).
+
+
+## Frame Noise slope refinement and Empty Target level moments
+
+Two formula errors found in a maths audit of Magpie's scoring path (2026-11-11; Magpie `notes/2026-11-11-maths-audit.md`).
+Both fixes are new exports; the first exports keep their values bit for bit, because callers store them under cache keys.
+
+`sharp_raw_noise_frame2`. The first estimator pairs, per bin of the tile mean, the lower quartile of the tile variances
+with the median tile mean. With `var = a m + b` the variance rises with the mean inside a bin, so that quartile belongs
+to a darker tile than the median and `a` reads low: 1.000 of the true slope for tile means over a 2x range, 0.99 over
+10x, 0.96 over 160x (numpy copy of the estimator on simulated tiles, at the noise lines of ISO 100, 12800 and 51200).
+The refinement re-reads each bin from the lower quartile of the mean-free ratio `v / (a m + b)` and refits; one pass
+brings the same simulation to 1.000 to 1.001 at every range, the export runs two. With 30 % of the tiles carrying
+extra (texture) variance both estimators read high, the refined one by 1.5 to 2.5 % at every range; the first one's
+error depended on the range (-1.5 to +2.5 %). No labelled evaluation: the change removes a dependence of the slope on
+the brightness range of the frame. Test: `rawfeat_test` (a level rising 250x along the diagonal: the refined slope is
+within 2.5 % and closer to the truth than the first).
+
+`sharp_raw_empty_target2`. The noise-only SD of a band sum of the cross spectrum is `kappa sigma^2 sqrt(nb) / N` for
+stationary noise. Sensor noise follows the level, so inside a window that holds dark and bright parts the band sum's
+variance carries `sum w^4 (a l + b)^2`, not `(a m + b)^2 sum w^4`. The export returns the two moments that make the
+SD exact for any noise line chosen later. Simulated SD over the old formula: 1.13 to 1.23 for a half-dark, half-bright
+window and 1.27 to 1.47 for a bright blob on dark (ISO 25600 and 12800), 1.0 with flat variance; the moments predict
+1.51 for the blob. On 869 real 480 px crops of Magpie's pair sets the ratio is 1.07 at the median and up to 2.07.
+

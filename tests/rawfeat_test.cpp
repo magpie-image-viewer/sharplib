@@ -345,6 +345,57 @@ int main()
         CHECK(sharp_raw_noise_frame(nullptr, cfa, bl4, white, ob4, nullptr, &nf) == IC_E_ARG, "noise frame NULL band");
     }
 
+    /* Frame Noise with the refined slope (sharp_raw_noise_frame2) on tile means over a 250x range, where the first
+     * estimator reads low; and the Empty Target reading with its level moments (sharp_raw_empty_target2), whose common
+     * fields equal sharp_raw_empty_target's */
+    {
+        const int W = 1024, H = 768, cfa = 0;
+        const double a_true = 6.0, b_true = 20.0, blk = 2048, white = 15000;
+        std::vector<uint16_t> m((size_t)W * H);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                /* the level rises along the diagonal, so the tiles of one bin of the mean hold many different means */
+                const double s = 30.0 * std::pow(250.0, 0.5 * (double)x / W + 0.5 * (double)y / H);
+                m[(size_t)y * W + x] = (uint16_t)std::round(blk + s + std::sqrt(a_true * s + b_true) * gauss());
+            }
+        const double bl4[4] = {blk, blk, blk, blk}, ob4[4] = {b_true, b_true, b_true, b_true};
+        const ic_image im = t_cfa_u16(m.data(), W, H, W);
+        sharp_noise_frame n1, n2;
+        CHECK(sharp_raw_noise_frame(&im, cfa, bl4, white, ob4, nullptr, &n1) == IC_OK && n1.status == SHARP_NF_OK &&
+                  sharp_raw_noise_frame2(&im, cfa, bl4, white, ob4, nullptr, &n2) == IC_OK && n2.status == SHARP_NF_OK,
+              "noise frame2 call");
+        CHECK(n1.version == SHARP_NOISE_FRAME_VERSION && n2.version == SHARP_NOISE_FRAME2_VERSION &&
+                  n2.n_tiles == n1.n_tiles && n2.n_bins == n1.n_bins,
+              "noise frame2 version and counts");
+        CHECK(near(n2.a, a_true, 0.025 * a_true) && n1.a < n2.a && std::fabs(n2.a - a_true) < std::fabs(n1.a - a_true),
+              "noise frame2 a %g against the first estimator's %g, true %g", n2.a, n1.a, a_true);
+        CHECK(n2.a_se > 0 && n2.a_se < 0.1 * a_true && n2.contam > 0.5 && n2.contam < 1.6,
+              "noise frame2 se %g contam %g", n2.a_se, n2.contam);
+        const ic_image small = t_cfa_u16(m.data(), 64, 64, W);
+        CHECK(sharp_raw_noise_frame2(&small, cfa, bl4, white, ob4, nullptr, &n2) == IC_E_SMALL && std::isnan(n2.a),
+              "noise frame2 small band");
+
+        const ic_image wi = t_cfa_u16(m.data() + 512, 256, 256, W);
+        sharp_empty_target e1;
+        sharp_empty_target2 e2;
+        CHECK(sharp_raw_empty_target(&wi, cfa, bl4, nullptr, &e1) == IC_OK &&
+                  sharp_raw_empty_target2(&wi, cfa, bl4, nullptr, &e2) == IC_OK &&
+                  e2.version == SHARP_EMPTY_TARGET2_VERSION,
+              "empty target2 call");
+        bool same = e1.n_px == e2.n_px && e1.kappa == e2.kappa && e1.m == e2.m;
+        for (int k = 0; k < 3; k++) same = same && e1.nb[k] == e2.nb[k] && e1.s[k] == e2.s[k];
+        CHECK(same, "empty target2 common fields equal the first export's");
+        CHECK(e2.m4 > 0.5 * e2.m && e2.m4 < 1.5 * e2.m && e2.s4 > e2.m4 * e2.m4,
+              "empty target2 moments m %g m4 %g s4 %g", e2.m, e2.m4, e2.s4);
+        CHECK(sharp_struct_size(SHARP_STRUCT_EMPTY_TARGET2) == (int32_t)sizeof(sharp_empty_target2),
+              "empty target2 struct size");
+        const ic_image tiny = t_cfa_u16(m.data(), 40, 40, W);
+        CHECK(sharp_raw_empty_target2(&tiny, cfa, bl4, nullptr, &e2) == IC_E_SMALL &&
+                  e2.version == SHARP_EMPTY_TARGET2_VERSION && e2.m4 == 0.0,
+              "empty target2 small window");
+        CHECK(sharp_raw_empty_target2(&wi, cfa, bl4, nullptr, nullptr) == IC_E_ARG, "empty target2 NULL out");
+    }
+
     if (fails) {
         printf("rawfeat_test: %d failures\n", fails);
         return 1;

@@ -176,13 +176,33 @@ double detrend_w(std::vector<double> &P, const std::vector<double> &wt, int h, i
     return wp / std::max(s, 1e-12);
 }
 
-} // namespace
-} // namespace sharp
+const int LEVEL_BOX = 8; /* green-plane px: box of the local level behind the moments m4 and s4 */
 
-using namespace sharp;
+/* mean of a over a k x k box, edges clamped: k / 2 samples before and k - k / 2 - 1 after (Magpie's emptytarget._box_blur) */
+void box_mean(const std::vector<double> &a, int H, int W, int k, std::vector<double> &out)
+{
+    const int lo = k / 2, hi = k - k / 2 - 1;
+    std::vector<double> t((size_t)H * W);
+    for (int i = 0; i < H; i++)
+        for (int j = 0; j < W; j++) {
+            double s = 0.0;
+            for (int d = -lo; d <= hi; d++) s += a[(size_t)i * W + (size_t)std::min(std::max(j + d, 0), W - 1)];
+            t[(size_t)i * W + j] = s;
+        }
+    out.resize((size_t)H * W);
+    for (int i = 0; i < H; i++)
+        for (int j = 0; j < W; j++) {
+            double s = 0.0;
+            for (int d = -lo; d <= hi; d++) s += t[(size_t)std::min(std::max(i + d, 0), H - 1) * W + j];
+            out[(size_t)i * W + j] = s / (double)(k * k);
+        }
+}
 
-extern "C" SHARP_API ic_status sharp_raw_empty_target(const ic_image *win_img, int32_t cfa, const double black[4],
-                                                      const ic_image *mask_img, sharp_empty_target *out)
+/* The reading behind both exports. mom: NULL (sharp_raw_empty_target), or two doubles that receive the level moments
+ * m4 = sum w^4 l / sum w^4 and s4 = sum w^4 l^2 / sum w^4 (sharp_raw_empty_target2), w the actual window and l the local
+ * level: the LEVEL_BOX box mean of (G1 + G2) / 2 above black, not below 0. The values of *out do not depend on mom. */
+ic_status empty_target(const ic_image *win_img, int32_t cfa, const double black[4], const ic_image *mask_img,
+                       sharp_empty_target *out, double *mom)
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(out && win_img && cfa >= 0 && cfa <= 3 && black && std::isfinite(black[1]) &&
@@ -206,6 +226,13 @@ extern "C" SHARP_API ic_status sharp_raw_empty_target(const ic_image *win_img, i
             }
         }
         const double dy = (double)(r2 - r1) / 2.0, dx = (double)(c2 - c1) / 2.0;
+        std::vector<double> lvl; /* the local level, taken before the planes lose their fitted plane */
+        if (mom) {
+            std::vector<double> g(n);
+            for (size_t i = 0; i < n; i++) g[i] = 0.5 * (G1[i] + G2[i]);
+            box_mean(g, H2, W2, LEVEL_BOX, lvl);
+            for (size_t i = 0; i < n; i++) lvl[i] = std::max(lvl[i], 0.0);
+        }
         {
             const std::vector<double> wy = tukey(H2), wx = tukey(W2);
             for (int i = 0; i < H2; i++)
@@ -298,6 +325,44 @@ extern "C" SHARP_API ic_status sharp_raw_empty_target(const ic_image *win_img, i
         out->n_px = N;
         out->kappa = std::sqrt((double)n * w4 / (W2s * W2s));
         out->m = 0.5 * (m1 + m2);
+        if (mom) {
+            std::vector<double> t(n);
+            for (size_t i = 0; i < n; i++) t[i] = sq[i] * lvl[i];
+            mom[0] = pwsum(t.data(), n) / w4;
+            for (size_t i = 0; i < n; i++) t[i] = (sq[i] * lvl[i]) * lvl[i];
+            mom[1] = pwsum(t.data(), n) / w4;
+        }
         return IC_OK;
     });
+}
+
+} // namespace
+} // namespace sharp
+
+using namespace sharp;
+
+extern "C" SHARP_API ic_status sharp_raw_empty_target(const ic_image *win_img, int32_t cfa, const double black[4],
+                                                      const ic_image *mask_img, sharp_empty_target *out)
+{ return empty_target(win_img, cfa, black, mask_img, out, nullptr); }
+
+extern "C" SHARP_API ic_status sharp_raw_empty_target2(const ic_image *win_img, int32_t cfa, const double black[4],
+                                                       const ic_image *mask_img, sharp_empty_target2 *out)
+{
+    if (!out) return IC_E_ARG;
+    sharp_empty_target o;
+    double mom[2] = {0.0, 0.0};
+    const ic_status rc = empty_target(win_img, cfa, black, mask_img, &o, mom);
+    std::memset(out, 0, sizeof(*out));
+    out->version = SHARP_EMPTY_TARGET2_VERSION;
+    if (rc != IC_OK) return rc;
+    for (int k = 0; k < 3; k++) {
+        out->nb[k] = o.nb[k];
+        out->s[k] = o.s[k];
+    }
+    out->n_px = o.n_px;
+    out->kappa = o.kappa;
+    out->m = o.m;
+    out->m4 = mom[0];
+    out->s4 = mom[1];
+    return rc;
 }

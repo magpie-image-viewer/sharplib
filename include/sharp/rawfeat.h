@@ -74,6 +74,7 @@ SHARP_API ic_status sharp_raw_noise_a(double iso, const sharp_raw_noise *table, 
  * after subtracting b_G = (b_G1 + b_G2) / 2 (weights n / q^2). The lower quartile keeps the estimate off textured
  * tiles. status SHARP_NF_OK, or why no a: too few tiles or bins. */
 #define SHARP_NOISE_FRAME_VERSION 1
+#define SHARP_NOISE_FRAME2_VERSION 2 /* the version field of a sharp_raw_noise_frame2 result (same struct) */
 #define SHARP_NF_OK 0
 #define SHARP_NF_FEW_TILES 1 /* fewer than 8 usable tiles */
 #define SHARP_NF_FEW_BINS 2  /* fewer than 2 bins with 8 tiles */
@@ -176,6 +177,13 @@ SHARP_API ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, con
  * Needs a band of at least 66 x 66 plane px, else IC_E_SMALL (out->status SHARP_NF_FEW_TILES). */
 SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band, int32_t cfa, const double black[4], double white,
                                           const double ob_var[4], const int32_t *exclude, sharp_noise_frame *out);
+/* sharp_raw_noise_frame with the slope refined: same arguments and struct (version SHARP_NOISE_FRAME2_VERSION). The first
+ * estimator pairs each bin's lower quartile of the tile variances with its median tile mean; the variance rises with the
+ * mean inside a bin, so a reads low (1 % for tile means over a 10x range, 4 % over 160x, synthetic). Here, after the first
+ * fit, each bin is re-read twice from the lower quartile of the mean-free ratio v / (a m + b_G), scaled back at the bin's
+ * median mean, and the line refitted; contam is the same ratio of quantiles of that mean-free ratio. */
+SHARP_API ic_status sharp_raw_noise_frame2(const ic_image *band, int32_t cfa, const double black[4], double white,
+                                           const double ob_var[4], const int32_t *exclude, sharp_noise_frame *out);
 
 #define SHARP_EMPTY_TARGET_VERSION 1
 /* The Empty Target reading of one target window (Magpie field/emptytarget.py measure): the variance of the structure the
@@ -183,18 +191,37 @@ SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band, int32_t cfa, con
  * factor kappa and the mean level above black (DN). s[k] is NaN when band k has no bin. */
 typedef struct sharp_empty_target {
     int32_t version; /* SHARP_EMPTY_TARGET_VERSION */
-    int32_t nb[3];   /* FFT bins per band */
-    double s[3];     /* band sums, coarse mid fine */
-    double n_px;     /* green-plane pixels (rows / 2 * cols / 2) */
-    double kappa;    /* sqrt(N sum w^4 / (sum w^2)^2) of the actual window */
-    double m;        /* mean level above black, DN */
+    int32_t nb[3]; /* FFT bins per band */
+    double s[3]; /* band sums, coarse mid fine */
+    double n_px; /* green-plane pixels (rows / 2 * cols / 2) */
+    double kappa; /* sqrt(N sum w^4 / (sum w^2)^2) of the actual window */
+    double m; /* mean level above black, DN */
 } sharp_empty_target;
 /* win: IC_U16, IC_CFA_RGGB mosaic, cfa: phase of its top-left pixel (SHARP_CFA_*), black: R, G1, G2, B (only G1 and G2
  * are read). mask: NULL, or an IC_U8 IC_GREY image on the green-plane grid (at least rows / 2 x cols / 2; nonzero = in the
  * target ROI) that weights the window (blurred by a 4 px box) and the plane fit. Returns IC_E_SMALL (out->version set,
  * the rest zero) when the window is under 32 green-plane px a side or the mask covers under 32 x 32 px: the rule abstains. */
-SHARP_API ic_status sharp_raw_empty_target(const ic_image *win, int32_t cfa, const double black[4], const ic_image *mask,
-                                           sharp_empty_target *out);
+SHARP_API ic_status sharp_raw_empty_target(const ic_image *win, int32_t cfa, const double black[4],
+                                           const ic_image *mask, sharp_empty_target *out);
+
+#define SHARP_EMPTY_TARGET2_VERSION 2
+/* sharp_empty_target plus the two level moments the exact noise-only SD of a band sum needs. With noise var = a l + b that
+ * follows the local level l, the band sum's SD is kappa sqrt(a^2 s4 + 2 a b m4 + b^2) sqrt(nb) / N; kappa (a m + b) sqrt(nb)
+ * / N, the level taken at its mean, is too small on a window that holds dark and bright parts. l: the 8 x 8 green-plane box
+ * mean of (G1 + G2) / 2 above black, not below 0; the weights are w^4 of the actual window. Same arguments, statuses and
+ * common fields as sharp_raw_empty_target. */
+typedef struct sharp_empty_target2 {
+    int32_t version; /* SHARP_EMPTY_TARGET2_VERSION */
+    int32_t nb[3]; /* FFT bins per band */
+    double s[3]; /* band sums, coarse mid fine */
+    double n_px; /* green-plane pixels (rows / 2 * cols / 2) */
+    double kappa; /* sqrt(N sum w^4 / (sum w^2)^2) of the actual window */
+    double m; /* mean level above black, DN */
+    double m4; /* sum w^4 l / sum w^4, DN */
+    double s4; /* sum w^4 l^2 / sum w^4, DN^2 */
+} sharp_empty_target2;
+SHARP_API ic_status sharp_raw_empty_target2(const ic_image *win, int32_t cfa, const double black[4],
+                                            const ic_image *mask, sharp_empty_target2 *out);
 
 #ifdef __cplusplus
 }
