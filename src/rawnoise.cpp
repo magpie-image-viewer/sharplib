@@ -116,14 +116,14 @@ void geom_edges(double lo, double hi, double *e)
     e[kBins] = hi;
 }
 
-} // namespace
-} // namespace sharp
-
-using namespace sharp;
-
-extern "C" SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band_img, int32_t cfa, const double black[4],
-                                                     double white, const double ob_var[4], const int32_t *exclude,
-                                                     sharp_noise_frame *out)
+/* The estimator behind both exports. passes = 0: the first estimator (sharp_raw_noise_frame), unchanged. passes > 0
+ * (sharp_raw_noise_frame2): after the first fit, each bin's point is re-read `passes` times from the lower quartile
+ * of the mean-free ratio u = v / (a m + b_G) of its tiles, y = q25(u) / kWhiteQ25 x (a x + b_G) at the bin's median
+ * mean x, and the line is refitted. The first estimator pairs the lower quartile of the tile variances with the
+ * median tile mean; the variance grows with the mean inside a bin, so that quartile belongs to a darker tile than the
+ * median and a reads low (1 % over a 10x range of tile means, 4 % over 160x; synthetic). */
+ic_status noise_frame(const ic_image *band_img, int32_t cfa, const double black[4], double white,
+                      const double ob_var[4], const int32_t *exclude, sharp_noise_frame *out, int passes)
 {
     return ic::api_guard([&]() -> ic_status {
         ic::require(out && band_img && cfa >= 0 && cfa <= 3 && black && ob_var && std::isfinite(white) && white > 0,
@@ -134,7 +134,7 @@ extern "C" SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band_img, i
         const double nan = std::numeric_limits<double>::quiet_NaN();
         sharp_noise_frame o;
         std::memset(&o, 0, sizeof(o));
-        o.version = SHARP_NOISE_FRAME_VERSION;
+        o.version = passes > 0 ? SHARP_NOISE_FRAME2_VERSION : SHARP_NOISE_FRAME_VERSION;
         o.status = SHARP_NF_FEW_TILES;
         o.a = o.a_se = o.resid = o.contam = o.m_lo = o.m_hi = nan;
         o.b_g = 0.5 * (ob_var[1] + ob_var[2]);
@@ -227,10 +227,15 @@ extern "C" SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band_img, i
         }
         const double r_noise = kWhiteQ10 / kWhiteQ25;
         std::vector<double> xb, yb, nb, cb;
+        std::vector<std::vector<double>> pm, pv; /* the tiles of each used bin, mean and variance paired (refinement) */
         for (int b = 0; b < kBins; b++) {
             auto &mv = bm[(size_t)b];
             auto &vv = bvv[(size_t)b];
             if (vv.size() < (size_t)kMinPerBin) continue;
+            if (passes > 0) {
+                pm.push_back(mv);
+                pv.push_back(vv);
+            }
             std::sort(mv.begin(), mv.end());
             std::sort(vv.begin(), vv.end());
             const double q25 = quantile_sorted(vv, 0.25), q10 = quantile_sorted(vv, 0.10);
@@ -248,13 +253,38 @@ extern "C" SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band_img, i
         /* weighted least squares of (q - b_G) = a m through the origin, weight n / q^2 */
         double sxy = 0, sxx = 0;
         std::vector<double> wt(nbin), yy(nbin);
-        for (size_t k = 0; k < nbin; k++) {
-            wt[k] = nb[k] / std::pow(std::max(yb[k], 1e-9), 2);
-            yy[k] = yb[k] - o.b_g;
-            sxy += wt[k] * xb[k] * yy[k];
-            sxx += wt[k] * xb[k] * xb[k];
+        auto fit = [&]() {
+            sxy = sxx = 0;
+            for (size_t k = 0; k < nbin; k++) {
+                wt[k] = nb[k] / std::pow(std::max(yb[k], 1e-9), 2);
+                yy[k] = yb[k] - o.b_g;
+                sxy += wt[k] * xb[k] * yy[k];
+                sxx += wt[k] * xb[k] * xb[k];
+            }
+            return sxy / sxx;
+        };
+        double a = fit();
+        for (int it = 0; it < passes && std::isfinite(a) && a > 0; it++) {
+            std::vector<double> yn(nbin), cn(nbin), u;
+            bool ok = true;
+            for (size_t k = 0; k < nbin && ok; k++) {
+                u.resize(pm[k].size());
+                for (size_t i = 0; i < u.size() && ok; i++) {
+                    const double den = a * pm[k][i] + o.b_g;
+                    ok = den > 0;
+                    u[i] = ok ? pv[k][i] / den : 0.0;
+                }
+                if (!ok) break;
+                std::sort(u.begin(), u.end());
+                const double q25 = quantile_sorted(u, 0.25), q10 = quantile_sorted(u, 0.10);
+                yn[k] = q25 / kWhiteQ25 * (a * xb[k] + o.b_g);
+                cn[k] = (q10 / std::max(q25, 1e-12)) / r_noise;
+            }
+            if (!ok) break; /* a tile whose modelled variance is not positive: keep the last fit */
+            yb = yn;
+            cb = cn;
+            a = fit();
         }
-        const double a = sxy / sxx;
         double rs = 0;
         for (size_t k = 0; k < nbin; k++) rs += wt[k] * std::pow(yy[k] - a * xb[k], 2);
         const double s2 = rs / (double)std::max<int>((int)nbin - 1, 1);
@@ -269,3 +299,18 @@ extern "C" SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band_img, i
         return finish(IC_OK);
     });
 }
+
+} // namespace
+} // namespace sharp
+
+using namespace sharp;
+
+extern "C" SHARP_API ic_status sharp_raw_noise_frame(const ic_image *band_img, int32_t cfa, const double black[4],
+                                                     double white, const double ob_var[4], const int32_t *exclude,
+                                                     sharp_noise_frame *out)
+{ return noise_frame(band_img, cfa, black, white, ob_var, exclude, out, 0); }
+
+extern "C" SHARP_API ic_status sharp_raw_noise_frame2(const ic_image *band_img, int32_t cfa, const double black[4],
+                                                      double white, const double ob_var[4], const int32_t *exclude,
+                                                      sharp_noise_frame *out)
+{ return noise_frame(band_img, cfa, black, white, ob_var, exclude, out, 2); }

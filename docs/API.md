@@ -214,6 +214,16 @@ ic_status sharp_raw_lum_features(const ic_image *win, int32_t cfa, const double 
   window). Returns `sharp_noise_frame`: `a`, `a_se`, `n_tiles`, `n_bins`, `resid`, `contam`, `b_g`, `m_lo`, `m_hi`,
   `total_ms` and a status (`SHARP_NF_OK`, `SHARP_NF_FEW_TILES`, `SHARP_NF_FEW_BINS`; `a` is NaN unless OK). One
   thread; no table of cameras.
+- `sharp_raw_noise_frame2` is the same call with the slope refined (same arguments and struct, `version` 2): after
+  the first fit each bin of the tile mean is re-read twice from the lower quartile of the mean-free ratio
+  `v / (a m + b)` of its tiles, scaled back at the bin's median mean, and the line is refitted. The first estimator
+  pairs the lower quartile of the tile variances with the median tile mean and reads `a` low when the tile means of
+  a frame span a wide range. `sharp_raw_noise_frame` is unchanged, for callers that stored its values.
+- `sharp_raw_empty_target2` is `sharp_raw_empty_target` (the shared green-pair structure of a target window in three
+  bands) plus two level moments, `m4` and `s4`: the w^4-weighted mean of the local level (an 8 x 8 plane-px box mean
+  of (G1 + G2) / 2 above black) and of its square. With them the noise-only SD of a band sum is
+  `kappa sqrt(a^2 s4 + 2 a b m4 + b^2) sqrt(nb) / N` for a noise line `var = a l + b` that follows the level; the
+  common fields equal those of the first export.
 
 ## RAW Edge Width
 
