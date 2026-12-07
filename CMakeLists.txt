@@ -38,7 +38,9 @@ option(SHARP_BUILD_TESTS "build the tests" ON)
 
 set(SHARP_X86 OFF)
 set(SHARP_NEON OFF)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86_64|AMD64|amd64|i[3-6]86|x86)")
+if(EMSCRIPTEN)
+  # WebAssembly: the Emscripten toolchain reports an x86 processor, but there are no AVX units; scalar path only
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86_64|AMD64|amd64|i[3-6]86|x86)")
   set(SHARP_X86 ON)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
   set(SHARP_NEON ON) # NEON is part of the AArch64 baseline: no extra compile options
