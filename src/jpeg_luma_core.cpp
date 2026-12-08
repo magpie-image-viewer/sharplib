@@ -966,7 +966,10 @@ template <typename T> int luma_crop(const uint8_t *j, size_t size, int x0, int y
             {   /* keep >= 32 KB of clean data ahead of the reader (an MCU needs far less) */
                 const size_t pos = (size_t)(r.p - cl.buf.data());
                 if (pos + 32768 > cl.len && !cl.done) cl.ensure(pos + 65536);
-                if (pos > cl.len) return -7;   /* past the data: corrupt stream (the caller falls back) */
+                /* past the data: corrupt stream (the caller falls back). The test is on the bits consumed,
+                 * 8 pos - n: the refill loads up to 7 bytes ahead of them, so pos alone passes the end of a
+                 * complete stream whose last MCUs take fewer bytes than that (a flat corner) */
+                if (8 * (uint64_t)pos - (uint64_t)r.n > 8 * (uint64_t)cl.len) return -7;
             }
             if (restart) {
                 if (todo == 0) {
