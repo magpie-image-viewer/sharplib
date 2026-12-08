@@ -11,6 +11,8 @@
  * SHARP_AVX512_YMM=1 builds the AVX-512 unit with the 256-bit type (AVX-512VL compress), for measuring
  * 512- against 256-bit vectors on double-pumped cores (Zen 4 / Zen 5 mobile).
  * SHARP_ISA_LEVEL 3 is NEON (AArch64, 4 lanes); only the image-map unit (vecops_neon.cpp) uses it so far.
+ * SHARP_ISA_LEVEL 4 is WebAssembly SIMD128 (4 lanes): the measurement kernels of an Emscripten build with -msimd128
+ * (kernels_wasm128*.cpp, SHARP_HAVE_WASM128), which then run in place of the scalar ones.
  * The image-map kernels (vecops_impl.inl) have no horizontal reduction and are bit-identical on every level.
  */
 #pragma once
@@ -27,6 +29,8 @@
 #include <immintrin.h>
 #elif SHARP_ISA_LEVEL == 3
 #include <arm_neon.h>
+#elif SHARP_ISA_LEVEL == 4
+#include <wasm_simd128.h>
 #endif
 
 #if defined(_MSC_VER)
@@ -294,6 +298,107 @@ static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
     float tk[4], tv[4];
     vst1q_f32(tk, k.v);
     vst1q_f32(tv, v.v);
+    uint32_t bits = mbits(m);
+    int c = 0;
+    while (bits) {
+        int b = ctz32(bits);
+        bits &= bits - 1u;
+        dk[c] = tk[b];
+        dv[c] = tv[b];
+        c++;
+    }
+    return c;
+}
+
+#elif SHARP_ISA_LEVEL == 4
+/* ---------------------------------------------------------------- WebAssembly SIMD128 (4 lanes; NEON as the template).
+ * Comparisons are ordered (false on NaN) as in C++; pmax / pmin are (a < b ? b : a) and (b < a ? b : a), the scalar
+ * path's operand choice; sqrt and div are the IEEE operations; there is no FMA. Element-wise results match the scalar
+ * path bit for bit; hsum and hmax reduce in their own order, as the other vector paths do. */
+struct VF {
+    static constexpr int N = 4;
+    v128_t v;
+    VF() = default;
+    explicit VF(v128_t x) : v(x) {}
+    static VF set1(float a) { return VF(wasm_f32x4_splat(a)); }
+    static VF zero() { return VF(wasm_f32x4_splat(0.0f)); }
+    static VF load(const float *p) { return VF(wasm_v128_load(p)); }
+    static VF load_u8(const uint8_t *p)
+    {
+        return VF(wasm_f32x4_convert_u32x4(
+            wasm_u32x4_extend_low_u16x8(wasm_u16x8_extend_low_u8x16(wasm_v128_load32_zero(p)))));
+    }
+    void store(float *p) const { wasm_v128_store(p, v); }
+    static VF loadn(const float *p, int n)
+    {
+        float t[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        memcpy(t, p, sizeof(float) * (size_t)n);
+        return load(t);
+    }
+    void storen(float *p, int n) const
+    {
+        float t[4];
+        wasm_v128_store(t, v);
+        memcpy(p, t, sizeof(float) * (size_t)n);
+    }
+    static VF loadn_u8(const uint8_t *p, int n)
+    {
+        uint8_t t[4] = {0, 0, 0, 0};
+        memcpy(t, p, (size_t)n);
+        return load_u8(t);
+    }
+};
+typedef v128_t VM;
+static inline VF operator+(VF a, VF b) { return VF(wasm_f32x4_add(a.v, b.v)); }
+static inline VF operator-(VF a, VF b) { return VF(wasm_f32x4_sub(a.v, b.v)); }
+static inline VF operator*(VF a, VF b) { return VF(wasm_f32x4_mul(a.v, b.v)); }
+static inline VF operator/(VF a, VF b) { return VF(wasm_f32x4_div(a.v, b.v)); }
+static inline VF vmax(VF a, VF b) { return VF(wasm_f32x4_pmax(a.v, b.v)); }
+static inline VF vmin(VF a, VF b) { return VF(wasm_f32x4_pmin(a.v, b.v)); }
+static inline VF vsqrt(VF a) { return VF(wasm_f32x4_sqrt(a.v)); }
+static inline VF vabs(VF a) { return VF(wasm_f32x4_abs(a.v)); }
+static inline VF vneg(VF a) { return VF(wasm_f32x4_neg(a.v)); }
+static inline VM cmp_ge(VF a, VF b) { return wasm_f32x4_ge(a.v, b.v); }
+static inline VM cmp_gt(VF a, VF b) { return wasm_f32x4_gt(a.v, b.v); }
+static inline VM cmp_lt(VF a, VF b) { return wasm_f32x4_lt(a.v, b.v); }
+static inline VM mand(VM a, VM b) { return wasm_v128_and(a, b); }
+static inline VM mor(VM a, VM b) { return wasm_v128_or(a, b); }
+static inline VM mandnot(VM a, VM b) { return wasm_v128_andnot(a, b); }   /* a and not b */
+static inline uint32_t mbits(VM m) { return (uint32_t)wasm_i32x4_bitmask(m); }
+static inline VF blend(VM m, VF a, VF b) { return VF(wasm_v128_bitselect(b.v, a.v, m)); }   /* m ? b : a */
+static inline float hsum(VF a)
+{
+    const v128_t s = wasm_f32x4_add(a.v, wasm_i32x4_shuffle(a.v, a.v, 2, 3, 2, 3));
+    return wasm_f32x4_extract_lane(s, 0) + wasm_f32x4_extract_lane(s, 1);
+}
+static inline float hmax(VF a)
+{
+    const v128_t s = wasm_f32x4_pmax(a.v, wasm_i32x4_shuffle(a.v, a.v, 2, 3, 2, 3));
+    const float x = wasm_f32x4_extract_lane(s, 0), y = wasm_f32x4_extract_lane(s, 1);
+    return y > x ? y : x;
+}
+static inline void mask_store(float *p, VM m, VF a)
+{
+    float t[4];
+    wasm_v128_store(t, a.v);
+    const uint32_t b = mbits(m);
+    for (int i = 0; i < 4; i++)
+        if (b >> i & 1u) p[i] = t[i];
+}
+static inline int popcnt32(uint32_t x) { return __builtin_popcount(x); }
+/* lanes p[0], p[0], p[1], p[1] (reads 2 floats) */
+static inline VF dup_half(const float *p)
+{
+    const v128_t h = wasm_v128_load64_zero(p);
+    return VF(wasm_i32x4_shuffle(h, h, 0, 0, 1, 1));
+}
+static inline VM lanes_lt(int m)
+{ return wasm_u32x4_lt(wasm_u32x4_make(0, 1, 2, 3), wasm_u32x4_splat((uint32_t)(m < 0 ? 0 : m))); }
+static inline int compress2(float *dk, float *dv, VM m, VF k, VF v)
+{
+    float tk[4], tv[4];
+    wasm_v128_store(tk, k.v);
+    wasm_v128_store(tv, v.v);
     uint32_t bits = mbits(m);
     int c = 0;
     while (bits) {
