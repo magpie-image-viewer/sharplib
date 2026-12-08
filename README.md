@@ -117,6 +117,7 @@ The same works on Linux for a libjpeg-turbo outside the system paths.
 | `SHARP_WITH_TURBOJPEG` | `ON` | Link turbojpeg for the JPEG and CR3 entry points. If turbojpeg is not found, the build continues without it and prints a warning. |
 | `SHARP_BUILD_CLI` | `ON` | Build `sharp_cli`. |
 | `SHARP_BUILD_TESTS` | `ON` | Build the tests and register them with CTest. |
+| `SHARP_WASM_SIMD` | `ON` | Emscripten builds only: the measurement kernels with WebAssembly SIMD128 (`src/kernels_wasm128*.cpp`, needs `-msimd128`) in place of the scalar ones. Element-wise results equal the scalar path; reductions differ in order, as the AVX paths do. `OFF` keeps the scalar kernels (bit-identical to native `SHARP_ISA=scalar`). |
 | `SHARP_SUBJ_TUNE` | `OFF` | Compile the subject finder's tuning hooks (`SHARP_SUBJ*` environment overrides, `sharp_subject_rgb_feat`). For research only. |
 | `SHARP_AVX512_OPTS` | `-mavx512f;-mavx512bw;-mavx512vl;-mavx512dq;-mpopcnt;-mfma;-mbmi;-mbmi2` | Compile options of the AVX-512 unit (GCC and Clang). MSVC uses `/arch:AVX512`. |
 | `SHARP_TEST_MANIFEST` | empty | A manifest CSV of real CR3 frames. When set (and turbojpeg is found), the extra test `debug_test_real` checks the debug API on those frames. |

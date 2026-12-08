@@ -38,8 +38,10 @@ option(SHARP_BUILD_TESTS "build the tests" ON)
 
 set(SHARP_X86 OFF)
 set(SHARP_NEON OFF)
+option(SHARP_WASM_SIMD "Emscripten: the measurement kernels with WebAssembly SIMD128 (needs -msimd128; OFF: scalar)" ON)
 if(EMSCRIPTEN)
-  # WebAssembly: the Emscripten toolchain reports an x86 processor, but there are no AVX units; scalar path only
+  # WebAssembly: the Emscripten toolchain reports an x86 processor, but there are no AVX units; the scalar path, or
+  # with SHARP_WASM_SIMD the SIMD128 measurement kernels (kernels_wasm128*.cpp) in its place
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86_64|AMD64|amd64|i[3-6]86|x86)")
   set(SHARP_X86 ON)
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
@@ -63,6 +65,8 @@ set(SHARP_AVX2_UNITS src/kernels_avx2.cpp src/kernels_avx2_dbg.cpp src/kernels_a
 set(SHARP_AVX512_UNITS src/kernels_avx512.cpp src/kernels_avx512_dbg.cpp src/kernels_avx512_mask.cpp
     src/kernels_avx512_mask_dbg.cpp src/rawfeat_avx512.cpp src/rawcross_avx512.cpp src/rawedge_avx512.cpp src/denoise_avx512.cpp src/vecops_avx512.cpp src/ptrack_ops_avx512.cpp)
 set(SHARP_NEON_UNITS src/vecops_neon.cpp)
+set(SHARP_WASM128_UNITS src/kernels_wasm128.cpp src/kernels_wasm128_dbg.cpp src/kernels_wasm128_mask.cpp
+    src/kernels_wasm128_mask_dbg.cpp)
 # The ISA units come after the baseline units. A function with external linkage that several units emit
 # (a COMDAT symbol: an inline function, or a template instantiation such as std::vector<float>::_M_default_append,
 # which the ISA namespaces cannot rename) is merged into one copy, and the linkers keep the first one in link
@@ -74,6 +78,8 @@ if(SHARP_X86)
   list(APPEND SHARP_SOURCES ${SHARP_AVX2_UNITS} ${SHARP_AVX512_UNITS})
 elseif(SHARP_NEON)
   list(APPEND SHARP_SOURCES ${SHARP_NEON_UNITS})
+elseif(EMSCRIPTEN AND SHARP_WASM_SIMD)
+  list(APPEND SHARP_SOURCES ${SHARP_WASM128_UNITS})
 endif()
 
 add_library(sharp SHARED ${SHARP_SOURCES})
@@ -87,6 +93,9 @@ if(SHARP_X86)
   target_compile_definitions(sharp PRIVATE SHARP_HAVE_X86=1)
 elseif(SHARP_NEON)
   target_compile_definitions(sharp PRIVATE SHARP_HAVE_NEON=1)
+elseif(EMSCRIPTEN AND SHARP_WASM_SIMD)
+  target_compile_definitions(sharp PRIVATE SHARP_HAVE_WASM128=1)
+  set_source_files_properties(${SHARP_WASM128_UNITS} PROPERTIES COMPILE_OPTIONS "-msimd128;-ffp-contract=off")
 endif()
 
 # Per-path flags. The paths agree within a tolerance, not bit for bit. The AVX-512 unit's options are

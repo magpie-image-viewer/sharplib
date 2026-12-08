@@ -398,6 +398,9 @@ SHARP_DECLARE_ISA(isa_scalar)
 SHARP_DECLARE_ISA(isa_avx2)
 SHARP_DECLARE_ISA(isa_avx512)
 #endif
+#if defined(SHARP_HAVE_WASM128)
+SHARP_DECLARE_ISA(isa_wasm128)
+#endif
 
 /* the subject finder with the Defocus Cue (src/subject_dfx.cpp; sharp_subject_dfx_rgb without the exception guard) */
 int subject_dfx(const uint8_t *rgb, int width, int height, ptrdiff_t stride, const int box[4], const uint8_t *seed,

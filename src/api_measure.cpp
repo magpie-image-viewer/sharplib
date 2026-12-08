@@ -65,6 +65,9 @@ const KernelTable *table_for(int isa)
 #if defined(SHARP_HAVE_X86)
     if (isa == SHARP_ISA_AVX512) return isa_avx512::table();
     if (isa == SHARP_ISA_AVX2) return isa_avx2::table();
+#elif defined(SHARP_HAVE_WASM128)
+    (void)isa; /* WebAssembly: one path, the SIMD128 kernels (an Emscripten build with -msimd128) */
+    return isa_wasm128::table();
 #else
     (void)isa; /* NEON uses the baseline kernel table; only vecops has NEON code */
 #endif
