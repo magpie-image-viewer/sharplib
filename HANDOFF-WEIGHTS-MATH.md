@@ -1,7 +1,7 @@
 # Handoff: Porting the Weights & Scoring Math into Sharplib
 
 Written 2026-10-21.
-**Target Directory for New Agent**: `/home/yaro/personal-repos/r52-viewer/sharplib`
+**Target Directory for New Agent**: this repository (`sharplib`)
 **Goal**: Move the core math of the Fusion Score and weights system from Magpie (`magpie/field/merged.py`) into the C++17 `sharplib` library layer.
 
 ---
@@ -23,7 +23,7 @@ Written 2026-10-21.
    - Sharplib must pass all existing 28 CTest targets (`ctest --test-dir build`).
    - Bit-equivalence or epsilon agreement ($\le 10^{-6}$) with Python `field/merged.py` on the evaluation suite.
 5. **Sibling Checkout**:
-   - Magpie repository is located at `../magpie` (or `/home/yaro/personal-repos/r52-viewer/magpie`).
+   - Magpie repository is located at `../magpie`.
    - Ground truth evaluation script: `../magpie/analysis-scripts/ssde/single_frame_eval.py`.
 
 ---
@@ -225,6 +225,6 @@ SHARP_API ic_status sharp_fusion_weight_at(
 ---
 
 ## 4. Key References
-- Magpie Fusion Score Reference: `/home/yaro/personal-repos/r52-viewer/magpie/field/merged.py`
-- Magpie Single Frame Evaluation Suite: `/home/yaro/personal-repos/r52-viewer/magpie/analysis-scripts/ssde/single_frame_eval.py`
-- Sharplib Architecture & ABI Guide: `/home/yaro/personal-repos/r52-viewer/sharplib/CLAUDE.md` and `/home/yaro/personal-repos/r52-viewer/sharplib/docs/API.md`
+- Magpie Fusion Score Reference: `../magpie/field/merged.py`
+- Magpie Single Frame Evaluation Suite: `../magpie/analysis-scripts/ssde/single_frame_eval.py`
+- Sharplib Architecture & ABI Guide: `CLAUDE.md` and `docs/API.md`

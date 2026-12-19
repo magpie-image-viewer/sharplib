@@ -32,14 +32,14 @@ In an independent, blind statistical evaluation conducted across interleaved tri
 ## 2. Architecture & Detailed Optimizations
 
 ### Phase 1: Static Gaussian Frequency-Response Precomputation
-- **File**: `src/bandladder.cpp` ([commit `a6d3a2e`](file:///home/yaro/personal-repos/r52-viewer/sharplib))
+- **File**: `src/bandladder.cpp` (commit `a6d3a2e`)
 - **Problem**: `bandladder` repeatedly evaluated 2D separable Gaussian frequency response curves across 6 octave scales ($\sigma \in \{0.5, 1.0, 2.0, 4.0, 8.0, 16.0\}$), invoking hundreds of expensive `std::cos()` calls per frame.
 - **Solution**:
   - Precomputed static 2D frequency weighting matrices for all 6 standard sigmas at module initialization inside `get_band_ladder_tables()`.
   - Maintained `#if defined(SHARP_BANDLADDER_FALLBACK)` guards to preserve fallback compatibility.
 
 ### Phase 2: C++23 Modernization, Zero-Allocation Fusion Scoring & SIMD Scan
-- **Files**: `src/fusion.cpp`, `src/rawnoise.cpp`, `include/sharp/target.h`, `include/sharp/view2d.h` ([commit `0a08599`](file:///home/yaro/personal-repos/r52-viewer/sharplib))
+- **Files**: `src/fusion.cpp`, `src/rawnoise.cpp`, `include/sharp/target.h`, `include/sharp/view2d.h` (commit `0a08599`)
 - **Problem**: Burst fusion scoring repeatedly reallocated dynamic intermediate arrays (`L`, `Z`, `P`, `airy`, `sn_ref`, `fa_tile75`) per burst, while `rawnoise` plane scanning relied on scalar indexing.
 - **Solution**:
   - Implemented `FusionBurstCache` containing pre-allocated contiguous vectors for zero-allocation burst evaluations.
@@ -47,7 +47,7 @@ In an independent, blind statistical evaluation conducted across interleaved tri
   - Added SIMD-vectorized `scan_plane` in `rawnoise.cpp` with AVX-512, AVX2, and Scalar fallbacks.
 
 ### Phase 3: Hot-Path Heap Elimination in Measurement Kernels
-- **Files**: `src/kernels_impl.inl`, `src/grain.cpp`, `src/greendetail.cpp`, `src/rawcutoff.cpp`, `src/internal.h` ([commit `7c1df25`](file:///home/yaro/personal-repos/r52-viewer/sharplib))
+- **Files**: `src/kernels_impl.inl`, `src/grain.cpp`, `src/greendetail.cpp`, `src/rawcutoff.cpp`, `src/internal.h` (commit `7c1df25`)
 - **Problem**:
   - `kernels_impl.inl`: Per-frame dynamic heap vectors for 2048-element histogram, `tx_s2`, `hb`, `rs`, `tx_blocks`, `cell_l`, `cell_n`, `cell_c`, and quantile buffers.
   - `grain.cpp`: Vector reallocated on every call in `grain_estimate`.
@@ -61,7 +61,7 @@ In an independent, blind statistical evaluation conducted across interleaved tri
   - Created `thread_local GreenScratch` in `greendetail.cpp` and `thread_local CutoffScratch` in `rawcutoff.cpp`, refactoring row/column filters, Tukey window generation, and detrending passes to operate directly on reusable memory.
 
 ### Phase 4: In-Place Quantiles, Single-Pass Weighted Quantiles & Scratch Memory
-- **Files**: `src/kernels_impl.inl`, `src/bandladder.cpp` ([commit `be58073`](file:///home/yaro/personal-repos/r52-viewer/sharplib))
+- **Files**: `src/kernels_impl.inl`, `src/bandladder.cpp` (commit `be58073`)
 - **Problem**:
   - `kernels_impl.inl`: Created dynamic vector copy `t2(tv)` followed by `std::max_element` despite `tv` being dead after quantile evaluation. Created duplicate vector `s2(sw)` and executed three separate $O(N \log N)$ sorts to evaluate 25%, 50%, and 75% weighted quantiles.
   - `bandladder.cpp`: Allocated over 4.5 MB of dynamic heap memory across 10+ vectors on every call despite all dimensions (`WIN_PL=272`, `ZONE_PL=144`, `MARGIN_PL=64`, `WC=137`, `NN=73,984`) being compile-time constants.
